@@ -6,6 +6,7 @@ from unittest import mock
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox
 from ElConfig import ElConfig
+from ElConstants import MATCHING_CONFIRMED_ROLE, PROJECT_MATCH_STATUS_COLUMN, PROJECT_ON_BOARD_COLUMN
 from ElData.ElDBScheme import DBFactory
 from ElMainWindow import MainWindow
 from ElPartsMatching import PartsMatching
@@ -71,7 +72,7 @@ class ExplicitMatchingTests(unittest.TestCase):
         app.processEvents()
         self.assertEqual(dialog.windowTitle(),'Сопоставление компонентов')
         self.assertEqual(dialog.ui.plainTextEdit.toPlainText(),log)
-        self.assertEqual(controller.componentsModel.headerData(4,Qt.Orientation.Horizontal),'Количество')
+        self.assertEqual(controller.componentsModel.headerData(5,Qt.Orientation.Horizontal),'Количество')
         self.assertEqual(list(self.factory.scheme.db.conn.iterdump()),before)
 
     def test_cancel_stops_scheduled_work(self):
@@ -180,6 +181,46 @@ class ExplicitMatchingTests(unittest.TestCase):
         self.assertEqual(self.repo.matches(self.project_id), {})
         dialog.reject()
         self.assertFalse(dialog.isVisible())
+
+    def test_restart_retains_confirmed_links_and_does_not_label_candidates_as_saved(self):
+        """Reopen the actual DB and restore every saved link while ambiguous candidates stay unconfirmed."""
+        from PyQt6.QtWidgets import QMainWindow
+        from ElParts import Ui_MainWindow
+        from ElProjWindow import ProjWindow
+        self.factory.createPart(self.section, {'part_num': 'Second', 'value': 7, 'units': 'кОм'})
+        self.factory.createPart(self.section, {'part_num': 'Duplicate', 'value': 7, 'units': 'кОм'})
+        dialog = self.runPass()
+        model = self.window.projWindow.componentsModel
+        self.assertEqual(model.index(1, PROJECT_MATCH_STATUS_COLUMN).data(), 'Candidates: 2')
+        dialog.accept()
+        expected = self.repo.matches(self.project_id)
+        self.assertEqual(len(expected), 1)
+        self.assertTrue(model.index(0, PROJECT_MATCH_STATUS_COLUMN).data(MATCHING_CONFIRMED_ROLE))
+        self.assertFalse(model.index(1, PROJECT_MATCH_STATUS_COLUMN).data(MATCHING_CONFIRMED_ROLE))
+        reopened = DBFactory(self.factory.db_file)
+        self.addCleanup(reopened.disconnect)
+        fresh = QMainWindow()
+        # The controller expects generated widgets as attributes of its owner.
+        form = Ui_MainWindow()
+        form.setupUi(fresh)
+        for name, widget in vars(form).items():
+            setattr(fresh, name, widget)
+        self.addCleanup(fresh.close)
+        controller = ProjWindow(reopened, fresh)
+        self.assertEqual(ProjectRepository(reopened.scheme).matches(self.project_id), expected)
+        statuses = {controller.componentsModel.index(row, 1).data():
+                    controller.componentsModel.index(row, PROJECT_MATCH_STATUS_COLUMN)
+                    for row in range(controller.componentsModel.rowCount())}
+        self.assertEqual(statuses['R1'].data(), 'YES')
+        self.assertTrue(statuses['R1'].data(MATCHING_CONFIRMED_ROLE))
+        self.assertEqual(statuses['R2'].data(), 'NO')
+        self.assertFalse(statuses['R2'].data(MATCHING_CONFIRMED_ROLE))
+        for view in (fresh.prj_parts_all, fresh.no_matched_tbl):
+            self.assertTrue(view.isColumnHidden(PROJECT_ON_BOARD_COLUMN))
+        controller.refresh()
+        controller.retranslate()
+        for view in (fresh.prj_parts_all, fresh.no_matched_tbl):
+            self.assertTrue(view.isColumnHidden(PROJECT_ON_BOARD_COLUMN))
 
     def test_native_database_dialog_cancel_and_file_selection(self):
         """Use the standard file picker and preserve the current DB on cancellation.

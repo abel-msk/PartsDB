@@ -112,3 +112,16 @@ def visibleHeaders(factory, type_id):
     headers = factory.getHeadersByType(type_id)
     return sorted((headers[field] for field in ELEMENT_FLD_NAMES[2:] if not headers[field]['hidden']),
                   key=lambda header: header['position'])
+
+
+def searchParts(factory, pattern):
+    """Run shared catalog search. @param factory [DBFactory]; pattern [str] literal text.
+
+    @return [list[Part]] Matching stock cards from all sections.
+    """
+    return list(factory.search(pattern))
+
+
+def reservedQuantities(factory):
+    """Read catalog demand. @param factory [DBFactory]. @return [dict[int,int]] Reserved totals."""
+    return factory.scheme.reservedQuantities()

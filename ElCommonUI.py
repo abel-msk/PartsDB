@@ -663,3 +663,46 @@ class IconCellDelegate(QStyledItemDelegate):
             QApplication.restoreOverrideCursor()
         if error is not None:
             self.dropFailed.emit(error)
+
+
+class PropertyValueDelegate(IconCellDelegate):
+    """Render property values as text, reusing catalog icons when UserRole contains a Part.
+
+    @attr defaultIcons [DefaultPartIcons, None] Catalog fallback resolver inherited from IconCellDelegate.
+    @attr iconsDir [str] Base directory for relative icon paths, inherited from IconCellDelegate.
+    """
+
+    def paint(self, painter, option, index):
+        """Draw an icon for stock-card cells and ordinary text for other property values.
+
+        @param painter [QPainter] Active cell painter.
+        @param option [QStyleOptionViewItem] Cell geometry and style.
+        @param index [QModelIndex] Value cell; only icon cells carry a Part in UserRole.
+        """
+        if index.data(Qt.ItemDataRole.UserRole) is not None:
+            return super().paint(painter, option, index)
+        return QStyledItemDelegate.paint(self, painter, option, index)
+
+    def sizeHint(self, option, index):
+        """Reserve catalog icon height only for icon cells.
+
+        @param option [QStyleOptionViewItem] Cell geometry and style.
+        @param index [QModelIndex] Property value cell.
+        @return [QSize] Icon dimensions or the standard text size.
+        """
+        if index.data(Qt.ItemDataRole.UserRole) is not None:
+            return super().sizeHint(option, index)
+        return QStyledItemDelegate.sizeHint(self, option, index)
+
+    def helpEvent(self, event, view, option, index):
+        """Reuse catalog image previews for icons and standard tooltips for other values.
+
+        @param event [QHelpEvent] Tooltip event.
+        @param view [QAbstractItemView] Property table.
+        @param option [QStyleOptionViewItem] Cell geometry and style.
+        @param index [QModelIndex] Property value cell.
+        @return [bool] Whether the tooltip event was handled.
+        """
+        if index.data(Qt.ItemDataRole.UserRole) is not None:
+            return super().helpEvent(event, view, option, index)
+        return QStyledItemDelegate.helpEvent(self, event, view, option, index)

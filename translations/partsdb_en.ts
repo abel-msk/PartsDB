@@ -180,6 +180,10 @@ p, li { white-space: pre-wrap; }
       <translation>-</translation>
     </message>
     <message>
+      <source>...</source>
+      <translation>...</translation>
+    </message>
+    <message>
       <source>Add</source>
       <translation>Add</translation>
     </message>
@@ -194,6 +198,14 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Attach Document</source>
       <translation>Attach Document</translation>
+    </message>
+    <message>
+      <source>Auto Link Part</source>
+      <translation>Auto Link Part</translation>
+    </message>
+    <message>
+      <source>Candidats</source>
+      <translation>Candidats</translation>
     </message>
     <message>
       <source>Catalog</source>
@@ -220,10 +232,6 @@ p, li { white-space: pre-wrap; }
       <translation>Imported by</translation>
     </message>
     <message>
-      <source>LInk Part</source>
-      <translation>LInk Part</translation>
-    </message>
-    <message>
       <source>Last Import</source>
       <translation>Last Import</translation>
     </message>
@@ -232,16 +240,16 @@ p, li { white-space: pre-wrap; }
       <translation>Link</translation>
     </message>
     <message>
-      <source>Link Part</source>
-      <translation>Link Part</translation>
-    </message>
-    <message>
       <source>Open App</source>
       <translation>Open App</translation>
     </message>
     <message>
       <source>Parts</source>
       <translation>Parts</translation>
+    </message>
+    <message>
+      <source>Parts in Catalog</source>
+      <translation>Parts in Catalog</translation>
     </message>
     <message>
       <source>Parts not in store</source>
@@ -282,6 +290,14 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Remove project</source>
       <translation>Remove project</translation>
+    </message>
+    <message>
+      <source>Reserve parts</source>
+      <translation>Reserve parts</translation>
+    </message>
+    <message>
+      <source>Reset</source>
+      <translation>Reset</translation>
     </message>
     <message>
       <source>Search</source>
@@ -762,6 +778,10 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Rename type</translation>
     </message>
     <message>
+      <source>Reserved</source>
+      <translation>Reserved</translation>
+    </message>
+    <message>
       <source>SQLite databases (*.sqlite *.sqlite3 *.db);;All files (*)</source>
       <translation>SQLite databases (*.sqlite *.sqlite3 *.db);;All files (*)</translation>
     </message>
@@ -887,8 +907,8 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Cancel</translation>
     </message>
     <message>
-      <source>Catalog match found</source>
-      <translation>Catalog match found</translation>
+      <source>Candidates: {}</source>
+      <translation>Candidates: {}</translation>
     </message>
     <message>
       <source>Change</source>
@@ -909,10 +929,6 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>Footprint</source>
       <translation>Footprint</translation>
-    </message>
-    <message>
-      <source>Found in catalog: {}</source>
-      <translation>Found in catalog: {}</translation>
     </message>
     <message>
       <source>Import cancelled</source>
@@ -967,16 +983,8 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Link {} to the selected stock part?</translation>
     </message>
     <message>
-      <source>Matching status</source>
-      <translation>Matching status</translation>
-    </message>
-    <message>
       <source>NO</source>
       <translation>NO</translation>
-    </message>
-    <message>
-      <source>No catalog match found</source>
-      <translation>No catalog match found</translation>
     </message>
     <message>
       <source>No log entries</source>
@@ -1055,16 +1063,16 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Removed</translation>
     </message>
     <message>
-      <source>Review needed</source>
-      <translation>Review needed</translation>
-    </message>
-    <message>
       <source>Save</source>
       <translation>Save</translation>
     </message>
     <message>
       <source>Shipment tracking</source>
       <translation>Shipment tracking</translation>
+    </message>
+    <message>
+      <source>Status</source>
+      <translation>Status</translation>
     </message>
     <message>
       <source>Stock match</source>
@@ -1185,12 +1193,36 @@ Document files will remain on disk. The icon file in the icons folder will be de
   <context>
     <name>ProjectSelector</name>
     <message>
+      <source>Candidates</source>
+      <translation>Candidates</translation>
+    </message>
+    <message>
+      <source>Could not change ignore state</source>
+      <translation>Could not change ignore state</translation>
+    </message>
+    <message>
+      <source>Do not ignore</source>
+      <translation>Do not ignore</translation>
+    </message>
+    <message>
       <source>First select a project component and a catalog part.</source>
       <translation>First select a project component and a catalog part.</translation>
     </message>
     <message>
+      <source>Ignore</source>
+      <translation>Ignore</translation>
+    </message>
+    <message>
+      <source>Ignored</source>
+      <translation>Ignored</translation>
+    </message>
+    <message>
       <source>Link</source>
       <translation>Link</translation>
+    </message>
+    <message>
+      <source>No</source>
+      <translation>No</translation>
     </message>
     <message>
       <source>Parts</source>
@@ -1199,6 +1231,22 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>Properties</source>
       <translation>Properties</translation>
+    </message>
+    <message>
+      <source>Release reservations</source>
+      <translation>Release reservations</translation>
+    </message>
+    <message>
+      <source>Reservation error</source>
+      <translation>Reservation error</translation>
+    </message>
+    <message>
+      <source>Reserve parts</source>
+      <translation>Reserve parts</translation>
+    </message>
+    <message>
+      <source>Reset</source>
+      <translation>Reset</translation>
     </message>
     <message>
       <source>Sections</source>
@@ -1211,6 +1259,10 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>This component already has matches. Replace the match?</source>
       <translation>This component already has matches. Replace the match?</translation>
+    </message>
+    <message>
+      <source>Yes</source>
+      <translation>Yes</translation>
     </message>
   </context>
   <context>

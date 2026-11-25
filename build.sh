@@ -54,7 +54,7 @@ fi
 
 if [ $RUN_UI -eq 1 ]; then
     echo "=== Generate UI and Qt resources ==="
-    ./updateui.sh || exit $?
+    ./tools/updateui.sh || exit $?
 fi
 
 if [ $RUN_TESTS -eq 1 ]; then

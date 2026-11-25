@@ -1,0 +1,204 @@
+# Plugin and Projects interface
+
+[Русская версия](plugins-ui.md)
+
+Updated: November 25, 2026. Plugin management, import execution, previews,
+saving and manual matching are connected to the interface.
+
+Workflow: [installing and running importers (Russian)](plugin-runtime.md).
+API: [plugin architecture (Russian)](plugin-architecture-and-api.md).
+Schema: [project imports (Russian)](database-migrations.md).
+
+## Plugin manager
+
+Open **Setup → Plugins...**. The source form is `qt/ElPluginsWnd.ui`, behavior
+is implemented in `ElPluginsDialog.py`, and Russian/English captions are supplied
+by `pluginsDialogTexts()` in `ElWindowTexts.py`.
+
+| Control | Action |
+|---|---|
+| Install from file | Select a wheel, inspect metadata, and install or update it |
+| Plugin list | Name and functional type; the card on the right shows description, author, type, system and version |
+| Enabled | Allow or prevent new importer runs |
+| Remove | Remove the installation after confirmation; project data is preserved |
+| Logs | Show the current environment's log |
+| Settings | Disabled: API 1 has no declarative settings schema |
+| Application path / Arguments | Configure the external application for opening projects; `{file}` is replaced with the project path |
+| Close | Save launch settings and close; Escape and the system close button work too |
+
+Installing a new ID with the same type and system lets you replace an existing
+importer or keep both. Installing the same ID updates the existing plugin.
+Installation and removal are completed operations; closing the manager does not undo them.
+
+After installation, the plugin is selected automatically and its card is populated.
+The list and card are read from the current database's `PLUGINS` table through
+`PluginDataStore` and `PluginData` in `ElData/ElDBDataPlagins.py`. Before reading,
+the manager synchronizes the table with the installed-environment registry.
+SQL lives in `ElData/ElDBScheme.py`; the form does not execute queries directly.
+
+Disabled plugins remain listed. Reopening the manager restores their saved state.
+Refreshing the list or changing language preserves the selected plugin; row tooltips
+include ID, version and description. An empty list clears the card and disables
+selection-dependent actions. Installation errors preserve the previous card and
+appear in the status area and a separate message.
+
+## Projects tab
+
+`ProjList` reads cards from `PROJECTS`. Selecting a project fills its name,
+description, last successful import date and component tables. Buttons connect
+to `ProjectImports` in `ElPluginMgr/ElProjectImports.py`:
+
+| Button | Action |
+|---|---|
+| Add Project | Choose an enabled importer and file/URI, read the source and preview it |
+| Reload Data | Reimport the existing source and preview changes |
+| Remove project | Delete the project and its links after confirmation, preserving stock |
+
+Reading runs in the background without blocking Qt event processing. Importing
+can be cancelled. Cancellation is unavailable while preparing the installation
+environment. Database writes begin only after **Save** in the preview.
+
+## Preview
+
+`ImportPreview` shows the component count and counts of added, changed and removed
+items. The table includes change status, reference, kind, original value, footprint,
+and BOM/DNP flags. Missing items appear as removed. Plugin warnings are displayed
+in a separate text block.
+
+**Save** passes data to `ProjectRepository`; **Cancel** retains the previous project.
+Read errors, cancellation and failed transactions do not replace saved data.
+
+## Component tables and stock
+
+**Auto Link Part** starts candidate searching according to the
+[matching rules](parts-matching.en.md). When it finishes, click **Save** in the log
+to persist unique matches and close the window. Confirmed links remain unchanged;
+ambiguous results need manual selection. **Cancel** closes without writing and
+stops the search if it is still running. Save is disabled during the search.
+
+The leftmost **Status** column uses plain colored text: green `YES` for saved
+links, amber `Candidates: N` for unsaved candidates, red `NO` for missing results,
+and a disabled grey **Ignored** status for excluded positions. The hidden
+`on_board` values remain in the model and participate in grouping. Tooltips show
+matching key text; internal identities stay in model roles.
+
+**Used Parts** shows every group. **Unmatched parts** (`no_matched_tbl`) contains
+only active `NO` rows. Selecting an active row previews its confirmed card or
+first candidate. With no link or candidates, the first section matching `kind`
+and its descendant cards are loaded; unknown kinds clear the selectors.
+Selection does not save a link.
+When candidates exist, the right panel shows a **Candidates** dropdown. Choosing
+one updates the section, card and properties without saving a link. Without
+candidates, the dropdown and caption are hidden; component tables remain visible.
+
+To link manually, select a project component, choose **Sections** and a card in
+**Parts** on the right, inspect **Properties**, and click **Link**. Card labels
+join visible key values with spaces and sort ascending by the effective
+**Sorted** header, using labels if no header is marked. Properties appear in a table with the field
+name in the left column and its value in the right column. **Icon Link** shows
+the image; an empty path uses the default icon according to the catalog parts
+table rules. Missing selections
+produce a warning. Existing links or candidates require confirmation before
+replacement. The panel width is saved in the configuration.
+
+For detailed steps and selector behavior, see
+[manual matching in the right panel](parts-matching.en.md#manual-matching-in-the-right-panel).
+
+The component context menu in the main table also supports linking to the card
+selected on the catalog tab, or **Clear stock match**. Clearing removes only
+the selected component's link.
+
+Importing does not change stock quantities. Reimporting preserves internal
+component IDs and links; changed requirements receive `needs_review=1`.
+
+Drag a header boundary to resize any visible column in either component table.
+Widths are saved separately for each table. Hidden columns retain their stored
+settings: their zero on-screen width is not written to the database. Persistence
+errors are logged without closing the application.
+
+## Search, Reset, Ignore and reservations
+
+Both `search_cmd/search_pattern` and `searchBtn/searchStr` use the common catalog
+substring search. Results appear in the sidebar's **Parts** list. **Reset**
+clears sidebar search and reloads sections, candidates, cards and properties for
+the selected position. See [search rules](parts-matching.en.md#shared-catalog-search-and-reset).
+
+Right-click **Used Parts → Ignore / Do not ignore**. The **Ignore** column shows
+Yes/No. Ignored rows are disabled but still have a context menu; they are excluded
+from matching, the unmatched queue, reservations and purchases. The local flag
+survives reimport of retained positions. Confirmed links are retained.
+
+**Reserve parts** creates reservations and purchase shortages; its caption changes
+to **Release reservations**. Catalog **Reserved** totals include full reserved
+demand. Release is required before changing links or reimporting. Toggling Ignore
+on a reserved project atomically rebuilds its demand without releasing the project.
+See [reservation rules](project-reservations.en.md); purchase UI is not implemented.
+
+## Project list metadata
+
+`ProjectListModel.setPlugins(plugins)` accepts the complete metadata dictionary:
+
+```python
+proj_list.model.setPlugins({
+    'org.partsdb.kicad': {
+        'type': 'KiCad',
+        'name': 'KiCad Importer',
+    },
+})
+```
+
+`ProjectImports.refresh_plugins()` obtains data from `PluginManager.metadata()`
+when the window opens and after closing the manager. The `type` field comes
+from the manifest's `system_name`.
+
+Project names use a 16 px font, falling back to `source_uri`, then the project ID.
+The second line uses a gray 10 px font and contains the plugin type or name.
+If the installed plugin is absent, the second line is empty.
+
+## Controller interfaces
+
+| Class | Methods / signals |
+|---|---|
+| `ProjectListModel` | `setProjects`, `clear`, `setPlugins`; roles `DisplayRole`, `UserRole`, `ToolTipRole`, `TypeRole` |
+| `ProjectListDelegate` | `fonts`, `sizeHint`, `paint`: two-line list rendering |
+| `ProjList` | `load`, `setFactory`, `getSelected`, `selectByID`, `projectSelected` |
+| `ProjWindow` | `refresh`, `setFactory`, `retranslate`, `loadComponents`, `matchMenu`; add, remove and reimport signals |
+| `ProjectImports` | `add`, `reload`, `remove`, `import_source`, `refresh_plugins` |
+
+Refreshing retains the selected ID if the project still exists. Switching databases
+resets selection. Changing language updates captions without rereading components
+from the database or modifying project data.
+
+The type (project import, parts ordering or shipment tracking) is declared by
+the plugin and stored in `PLUGINS.plugin_type`. Other types are hidden when choosing
+an importer. The manifest, `get_plugin_type()` and expected operation type are
+checked before execution; an unsuitable plugin cannot save results to the database.
+
+## Launching the project application
+
+`d_prj_open_cmd` calls `ProjWindow.onOpenProject`: the program and arguments are
+read from the plugin card in the current database. Launching is detached from
+PartsDB. For settings, path substitution and macOS behavior, see the
+[external application guide (Russian)](units-and-project-applications.md#внешнее-приложение-проекта).
+
+## Quantities and native file dialogs
+
+The preview and project tables show groups with a **Quantity** column instead
+of `in_bom`. Items outside the BOM are not saved; DNP quantities are grouped
+separately. Grouping compares `kind`, `value_raw`, `footprint`, `model`,
+`on_board` and `dnp`. `symbol_id` is ignored: otherwise identical capacitors
+using `Device:C` and `Device:C_Small` are combined. Different values, footprints
+or assembly flags still create separate groups. For existing projects, apply
+the new rule by reimporting with **Reload Data**.
+
+Opening databases, documents, applications and import sources uses
+the standard `QFileDialog`. The custom `ElOpenFileDialog` was removed. Document
+links can still be added by dragging URLs.
+
+## Basic type icons
+
+In the reference editor, the first visible column of `b_types_tbl` uses the shared
+`IconCellDelegate` from `ElCommonUI.py`. Drag an image into a cell to save a PNG in
+`<data_path>/el_icons`; **Save** commits the path to `BASIC_TYPES.icon`. Empty cells
+are allowed. **Cancel** discards pending changes and new PNG files.
+See [paths, saving and initial setup (Russian)](units-and-project-applications.md#что-даёт-базовый-тип-секции-и-назначенная-ему-единица-си).

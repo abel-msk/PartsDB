@@ -10,8 +10,9 @@ LIST_FONT_DEFAULTS = {
     'title_size': 16, 'subtitle_size': 10,
     'title_color': 'palette', 'subtitle_color': 'gray',
 }
-PROJECT_TABLE_FIELDS = ('reference', 'kind', 'value_raw', 'footprint', 'quantity',
-                        'on_board', 'dnp', 'stock_part', 'needs_review')
+PROJECT_TABLE_FIELDS = ('stock_part', 'reference', 'kind', 'value_raw', 'footprint', 'quantity',
+                        'on_board', 'dnp', 'ignored')
+PROJECT_ON_BOARD_COLUMN = PROJECT_TABLE_FIELDS.index('on_board')
 PROJECT_TABLE_DEFAULT_WIDTH = 100
 PROJECT_TABLE_ALL = 'project_components'
 PROJECT_TABLE_UNMATCHED = 'project_unmatched'
@@ -46,6 +47,7 @@ MATCHING_KIND_NAMES = {
 MATCHING_NUMBER_PATTERN = r'[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?'
 MATCHING_QUANTITY_PATTERN = r'\s*(' + MATCHING_NUMBER_PATTERN + r')\s*(\S(?:.*\S)?)\s*'
 MATCHING_MOUNTING_PATTERN = r'(SMD|THT|TNT)'
+MATCHING_PACKAGE_TOKEN_PATTERN = r'[_\s]+'
 SI_OHM_UNIT_NAMES = ('ohm', 'ом')
 SI_OHM_ALIAS_SUFFIXES = ('R', 'Ω', 'Ohm', 'Ом')
 UNIT_ALIAS_COLUMN = len(UNIT_FIELDS)
@@ -57,12 +59,16 @@ MATCHING_SYMBOL_TRANSLATION = {'µ': 'u', 'μ': 'u', 'Ω': 'Ω'}
 PROJECT_MATCH_STATUS_COLUMN = PROJECT_TABLE_FIELDS.index('stock_part')
 MATCHING_STATUS_ROLE = Qt.ItemDataRole.UserRole + 4
 MATCHING_LABEL_ROLE = Qt.ItemDataRole.UserRole + 5
+MATCHING_CONFIRMED_ROLE = Qt.ItemDataRole.UserRole + 6
+CATALOG_SORT_ROLE = Qt.ItemDataRole.UserRole + 7
+PROJECT_IGNORED_ROLE = Qt.ItemDataRole.UserRole + 8
+PROJECT_IGNORED_COLUMN = PROJECT_TABLE_FIELDS.index('ignored')
 PROJECT_MATCHED_COLOR = '#008000'
+PROJECT_CANDIDATE_COLOR = '#a66a00'
 PROJECT_UNMATCHED_COLOR = '#d32f2f'
-PROJECT_MATCH_BUTTON_STYLE = 'QPushButton {{ color: {}; padding: 0px 3px; }}'
 
 # Import aggregation preserves exact electrical identity and assembly flags.
-COMPONENT_GROUP_FIELDS = ('kind', 'value_raw', 'footprint', 'model', 'symbol_id', 'on_board', 'dnp')
+COMPONENT_GROUP_FIELDS = ('kind', 'value_raw', 'footprint', 'model', 'on_board', 'dnp')
 COMPONENT_MEMBER_IDS = 'source_external_ids'
 COMPONENT_MEMBER_REFERENCES = 'source_references'
 BASIC_TYPE_ICONS_DIR = 'el_icons'

@@ -8,10 +8,11 @@ in a single SQLite file.
 
 ![Catalog: Main window.](docs/images/main_win.png)
 
-Version 2.1 adds manual matching in the Projects sidebar and explicit saving of
-unique automatic matches from the log. It also documents plugin-based schematic
-imports and matching in English and Russian. Database schema: **12**.
-See the [2.1 changelog](CHANGELOG.md#21--2026-11-24).
+The latest published release is **2.1**. The current working tree uses database
+schema **14** and adds grouped project quantities, shared catalog search,
+ignored positions, reservations and purchase requirements.
+See the [unreleased changes](CHANGELOG.md#unreleased) and the
+[reservation guide](docs/project-reservations.en.md).
 
 ## Features
 
@@ -29,11 +30,13 @@ See the [2.1 changelog](CHANGELOG.md#21--2026-11-24).
   falling back to built-in defaults. Editing an inherited column saves an override for the current section.
 - **Part pictures.** The *Icon Link* column shows a picture of the part with a larger preview in the tooltip.
   Parts without their own picture get a default icon chosen by section and package (SMD or through-hole).
-- **Search** across all parts from the search field above the table. A found part can be opened in its own section.
+- **Search.** Both search controls use the same literal substring search across the catalog.
+  Results appear in the Projects sidebar's **Parts** list, sorted by the section's **Sorted** header.
+  **Reset** repopulates the sidebar for the selected project position.
 - **Adding, deleting and moving parts.** *Add Part* and the table context menu add and delete parts.
   *Delete Part* asks for confirmation, removes the selected part and its document links,
   and deletes its icon from the icons folder. Document files remain on disk.
-  Parts with legacy project links cannot be deleted. For imported-project matches, confirmation
+  Parts with legacy project links or active reservations cannot be deleted. For imported-project matches, confirmation
   removes the matches while keeping the project positions for another stock selection.
   Drag selected rows onto another section in the tree to move them there.
 - **Documents.** Every part has a list of linked documents: datasheets, schematics, images, KiCad files or
@@ -52,6 +55,15 @@ See the [2.1 changelog](CHANGELOG.md#21--2026-11-24).
   review its properties, and click **Link**. Existing matches or candidates require confirmation before replacement.
   [Step-by-step instructions](docs/parts-matching.en.md#manual-matching-in-the-right-panel).
   Importing never changes stock quantities; remove confirmed links from the component context menu.
+- **Grouped quantities and exclusions.** Identical requirements are combined independently of
+  `symbol_id`; source IDs and references are retained. DNP and on-board flags remain separate.
+  Right-click **Used Parts → Ignore / Do not ignore** to disable or restore a position.
+  The **Ignore** column shows Yes/No; ignored positions are excluded from matching and demand.
+- **Reservations and purchases.** **Reserve parts** saves project demand; the button becomes
+  **Release reservations**. The catalog shows each card's total **Reserved** quantity.
+  Shortages and unmatched requirements create purchase records; there is no purchase UI yet.
+  Ignored, DNP and unmounted positions are excluded. Stock quantities do not decrease.
+  [Rules and examples](docs/project-reservations.en.md).
 - **Plugin management.** Install and update from wheel, replace an importer for the same external system,
   enable/disable or remove it, and view its log. Plugins run in separate Python environments and processes.
   The standalone application needs an installed Python 3.9+ to create plugin environments.
@@ -59,7 +71,7 @@ See the [2.1 changelog](CHANGELOG.md#21--2026-11-24).
 - **Units and basic types.** **Setup → Units and basic types...** edits the SI unit and
   component type references. Each prefixed unit points to its base unit; a component type
   can have a base unit or no unit. Deletions require confirmation; Save commits both tables
-  together and Cancel discards edits. [Reference editor and schema](docs/units-and-project-applications.md).
+  together and Cancel discards edits. [Reference editor and schema](docs/database-schema.en.md#si_units).
 - **Open projects in an external application.** Set the application path and arguments for
   an importer in **Setup → Plugins...**, then use **Open App** on its project. `{file}` is
   replaced with the project source path. The application keeps running after PartsDB closes.
@@ -80,7 +92,7 @@ components and matches them against your catalog.
    KiCad importer from source, run `./build.sh -p`; the package appears in `dist/plugins/`.
 2. On the **Projects** tab, click **Add Project**, choose the importer and a project
    or schematic file, review the preview, and save the import.
-3. Select the imported project and click **Link Part**. PartsDB searches for
+3. Select the imported project and click **Auto Link Part**. PartsDB searches for
    candidates using the component kind, original schematic value and configured
    section key columns, taking SI units and mounting into account. The log shows
    progress and results for each component group.
@@ -93,13 +105,13 @@ components and matches them against your catalog.
 
 Imports and matching do not change stock quantities. The search includes catalog
 cards regardless of availability, so a match does not establish that enough parts
-are in stock. After editing the schematic, use **Reload Data**; existing links are
-retained and changed requirements are marked for review. Click **Link Part** again
+are in stock. Release reservations before reimporting or changing links. After editing the schematic, use **Reload Data**; existing links are
+retained and changed requirements are marked for review. Click **Auto Link Part** again
 to run a new search.
 
 Documentation: [automatic matching](docs/parts-matching.en.md#using-automatic-matching),
 [manual part selection](docs/parts-matching.en.md#manual-matching-in-the-right-panel),
-and [plugin installation and imports (Russian)](docs/plugins-ui.md).
+and [plugin installation and imports](docs/plugins-ui.en.md).
 
 ## Installation
 
@@ -154,7 +166,7 @@ test fails.
 Plugin sources are in `ElPartsPluginSrc/kicad`.
 The SDK defines `project_import`, `parts_order` and `shipment_tracking` types.
 Each plugin declares its type in the manifest and `get_plugin_type()`; it is
-validated before use and stored in SQLite `PLUGINS` (current database schema: 12).
+validated before use and stored in SQLite `PLUGINS` (current database schema: 14).
 
 
 Use `./build.sh -p` to build the KiCad plugin wheel in `dist/plugins/`, or
@@ -162,7 +174,7 @@ Use `./build.sh -p` to build the KiCad plugin wheel in `dist/plugins/`, or
 is independent of application builds (`-b` and `-a`).
 Use `./build.sh -tpb` to test, clean test databases, then build the application and plugin.
 Building wheels requires pip and setuptools with `bdist_wheel` support (or the wheel package).
-Installation and project imports: [runtime guide](docs/plugin-runtime.md).
+Installation and project imports: [plugin guide](docs/plugins-ui.en.md).
 
 PyInstaller creates `dist/ElPartsDB` and, on macOS, `dist/ElPartsDB.app`.
 Copy the `.app` to `/Applications`.
@@ -250,7 +262,7 @@ Forms are edited in Qt Designer (`qt/*.ui`). The generated files `ElParts.py`, `
 `ElLogWnd.py`, `ElHdrEditWnd.py`, `ElPluginsWnd.py`, `ElUnitsWnd.py` and `resources.py` must not be edited by hand. Regenerate them:
 
 ```bash
-./updateui.sh
+./tools/updateui.sh
 ```
 
 Generated files contain only generator output. Do not add edits, comments or docstrings,
@@ -271,24 +283,21 @@ The source `tests/imported.sqlite`, input data and archived fixtures are preserv
 For direct unittest runs, use `python tools/cleanup_test_databases.py --success`
 after success or `--failed` after failure.
 
-### Plugin documentation
+### Documentation
 
-- [Automatic and manual part matching (English)](docs/parts-matching.en.md) · [Русская версия](docs/parts-matching.md).
-- [Installation, imports, configuration and test cleanup](docs/plugin-runtime.md).
-- [Architecture and public API](docs/plugin-architecture-and-api.md).
-- [Plugin manager and Projects UI](docs/plugins-ui.md).
-- [SI references and external project applications](docs/units-and-project-applications.md).
-- [All database tables and reference data](docs/database-schema.md).
-- [Database migrations](docs/database-migrations.md).
-- [KiCad importer and API output examples](docs/kicad-importer.md).
-- [KiCad importer sources and commands](ElPartsPluginSrc/kicad/README.md).
+- [Automatic and manual matching, search and ignored positions](docs/parts-matching.en.md).
+- [Step-by-step matching examples](docs/parts-matching-algorithm-examples.en.md).
+- [Plugin installation and Projects interface](docs/plugins-ui.en.md).
+- [Reservations and purchase requirements](docs/project-reservations.en.md).
+- [All database tables, reference data and import storage](docs/database-schema.en.md).
+- [Database migrations 1–14](docs/database-migrations.en.md).
 
 ### Database access rules
 
 Application SQL is implemented in `ElData/ElDBScheme.py`. SQLite connections,
 transactions, PRAGMA and system metadata are handled by `ElData/ElDBConnect.py`.
 Tests may use SQLite directly; the root `connector.py` has been removed.
-UI and import services call the database layer. [SQLite driver methods](docs/sqlite-driver.md).
+UI and import services call the database layer. See [storage and transactions](docs/database-schema.en.md#transactions-and-deletion).
 Further data-module naming, constants and class/method documentation rules are
 recorded in [AGENTS.md](AGENTS.md). Existing data classes and general constants
 will be moved only on a separate request.
@@ -314,4 +323,4 @@ Compilation requires Qt Linguist's `lrelease` (or `pyside6-lrelease`) on PATH or
 translations. The extractor supports Python 3.14, where pylupdate6 6.10.0 still relies on removed AST APIs.
 
 Catalog matching keys, basic component types, shared list rendering and persisted
-project table widths: [catalog and layout documentation](docs/catalog-keys-and-layout.md) (Russian).
+project table widths: [catalog and layout reference](docs/database-schema.en.md#headers).

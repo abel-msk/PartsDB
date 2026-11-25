@@ -46,10 +46,14 @@ def projWindowTexts(window):
     ui.label_3.setText(translate("MainWindow", "Imported by"))
     ui.label_4.setText(translate('ProjectSelector', 'Sections'))
     ui.label_7.setText(translate('ProjectSelector', 'Parts'))
+    ui.label_8.setText(translate('MainWindow', 'Parts in Catalog'))
     ui.label_6.setText(translate('ProjectSelector', 'Properties'))
     ui.p_link_cmd.setText(translate('ProjectSelector', 'Link'))
+    ui.candidat_lbl.setText(translate('ProjectSelector', 'Candidates'))
     ui.label_5.setText(translate("MainWindow", "Refresh date"))
-    ui.d_proj_link_cmd.setText(translate("MainWindow", "Link Part"))
+    ui.d_proj_link_cmd.setText(translate("MainWindow", "Auto Link Part"))
+    ui.reset_cmd.setText(translate('ProjectSelector', 'Reset'))
+    ui.search_cmd.setToolTip(translate('MainWindow', 'Search'))
 
 
 def pluginsDialogTexts(window):
@@ -154,23 +158,9 @@ def projectComponentHeaders():
 
     @return [list[str]] Identity, quantity, assembly flags and matching status captions.
     """
-    return componentHeaders()[:4] + [translate('PluginWorkflow', 'Quantity'),
+    return [translate('PluginWorkflow', 'Status')] + componentHeaders()[:4] + [translate('PluginWorkflow', 'Quantity'),
         translate('PluginWorkflow', 'On board'), translate('PluginWorkflow', 'DNP'),
-        translate('PluginWorkflow', 'Matching status'), translate('PluginWorkflow', 'Review needed')]
-
-
-def projectMatchingButtonTexts(button, found, label=''):
-    """Apply the matching action caption and a status tooltip without exposing IDs.
-
-    @param button [QPushButton] Matching action in either project component table.
-    @param found [bool] True when candidates or a confirmed catalog link exist.
-    @param label [str] Human-readable catalog key of the preferred match; may be empty.
-    @return [None] Update text while preserving button metadata and click connections.
-    """
-    button.setText(translate('PluginWorkflow', 'YES') if found else translate('PluginWorkflow', 'NO'))
-    button.setToolTip(translate('PluginWorkflow', 'Found in catalog: {}').format(label) if found and label
-                      else translate('PluginWorkflow', 'Catalog match found') if found
-                      else translate('PluginWorkflow', 'No catalog match found'))
+        translate('ProjectSelector', 'Ignore')]
 
 
 def importPreviewTexts(window):
@@ -383,3 +373,18 @@ def matchingSaveErrorTexts(message):
     """
     return (translate('MatchingLog', 'Could not save matches'),
             translate('MatchingLog', 'Matches were not saved. Run matching again if the project or database changed.\n{}').format(message))
+
+
+def projectIgnoreTexts(ignored):
+    """Translate local ignore controls. @param ignored [bool] Current exclusion state.
+
+    @return [tuple[str,str,str]] Context action, Yes/No cell and ignored status caption.
+    """
+    return (translate('ProjectSelector', 'Do not ignore') if ignored else translate('ProjectSelector', 'Ignore'),
+            translate('ProjectSelector', 'Yes') if ignored else translate('ProjectSelector', 'No'),
+            translate('ProjectSelector', 'Ignored'))
+
+
+def projectIgnoreErrorTexts(message):
+    """Format ignore-update errors. @param message [str] Diagnostic. @return [tuple[str,str]] Title and message."""
+    return translate('ProjectSelector', 'Could not change ignore state'), str(message)

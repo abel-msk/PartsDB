@@ -1,12 +1,16 @@
 """Find catalog candidates by component value, basic type, SI units and mounting."""
 from decimal import Decimal, InvalidOperation
 import re
+import ElCommon
 
 from ElConstants import (MATCHING_KIND_NAMES, MATCHING_NUMBER_PATTERN,
-                         MATCHING_QUANTITY_PATTERN, MATCHING_MOUNTING_PATTERN,
+                         MATCHING_QUANTITY_PATTERN, MATCHING_PACKAGE_TOKEN_PATTERN,
                          MATCHING_MOUNTING_TRANSLATION, MATCHING_SYMBOL_TRANSLATION)
 from ElData import ElDBDataParts
 from ElData.ElDBDataUnits import UnitsDataStore
+
+
+logger = ElCommon.setLogger(__name__)
 
 
 class PartsMatching:
@@ -90,6 +94,7 @@ class PartsMatching:
         @param kind [str] Imported category such as capacitor, ic, connector or a custom alias name.
         @return [tuple[int]] Deterministically ordered IDs used as recursive section roots.
         """
+        # --- B. Найти базовый тип по Kind и включить его алиасы. ---
         normalized = self._name(kind)
         direct = [row[0] for row in self.basic_types.values() if self._name(row[1]) == normalized]
         if not direct:
@@ -144,6 +149,7 @@ class PartsMatching:
         @param value [str] Complete component value or catalog key, for example 100nF or 4.7k.
         @return [tuple[Decimal, tuple[tuple]], None] Number and all matching SI rows, or None.
         """
+        # --- E. Распознать число и завершающую единицу СИ в полном Value. ---
         match = re.fullmatch(MATCHING_QUANTITY_PATTERN, self._symbol(value))
         if match is None:
             return None
@@ -158,35 +164,44 @@ class PartsMatching:
         @param right [tuple[Decimal, tuple[tuple]]] Candidate numeric value and matching SI reference rows.
         @return [bool] True when an interpretation pair has the same base unit and equal scaled values.
         """
+        # --- F. Сравнить размерности и числа, приведённые к основным единицам. ---
         left_number, left_units = left
         right_number, right_units = right
         return any((left_unit[6] or left_unit[0]) == (right_unit[6] or right_unit[0]) and
                    left_number * Decimal(str(left_unit[5])) == right_number * Decimal(str(right_unit[5]))
                    for left_unit in left_units for right_unit in right_units)
 
-    @staticmethod
-    def _mounting(value):
-        """Determine declared mounting, defaulting populated strings without a marker to SMD.
-
-        @param value [str, None] Footprint or visible package text; empty text has no mounting constraint.
-        @return [set[str]] Explicit SMD/THT variants, default SMD, or an empty set for blank input.
-        """
-        text = str(value or '').strip().upper().translate(str.maketrans(MATCHING_MOUNTING_TRANSLATION))
-        if not text:
-            return set()
-        markers = {('THT' if match == 'TNT' else match)
-                   for match in re.findall(MATCHING_MOUNTING_PATTERN, text)}
-        return markers or {'SMD'}
-
     def _compatibleMounting(self, footprint, package):
-        """Apply the final mounting filter only when both strings contain a value.
+        """Check full package containment, then containment of every underscore/space-separated token.
 
-        @param footprint [str, None] Imported footprint; populated unmarked strings mean SMD.
-        @param package [str, None] Visible catalog package; blank packages are not compared.
-        @return [bool] Whether the mounting sets intersect or either side is unspecified.
+        @param footprint [str, None] Imported footprint text; blank input keeps the existing unrestricted behavior.
+        @param package [str, None] Visible catalog package; a blank value skips the check.
+        @return [bool] True for the full package substring or all nonempty tokens, ignoring case.
         """
-        source, catalog = self._mounting(footprint), self._mounting(package)
-        return not source or not catalog or bool(source & catalog)
+        # --- I. Подготовить Footprint и package к проверке корпуса. ---
+        translation = str.maketrans(MATCHING_MOUNTING_TRANSLATION)
+        source = self._text(footprint).upper().translate(translation)
+        catalog = self._text(package).upper().translate(translation)
+
+        # --- K. Пустое поле: проверка корпуса пропущена. ---
+        if not source or not catalog:
+            logger.debug('Package check skipped: footprint=%r package=%r', footprint, package)
+            return True
+
+        # --- I.1. Сначала найти полную строку package внутри Footprint. ---
+        if catalog in source:
+            logger.debug('Package matched: mode=full footprint=%r package=%r', footprint, package)
+            return True
+
+        # --- I.2. Если полной строки нет, найти каждый токен package. ---
+        tokens = tuple(token for token in re.split(MATCHING_PACKAGE_TOKEN_PATTERN, catalog) if token)
+        missing = tuple(token for token in tokens if token not in source)
+
+        # --- K. Корпус совместим, только если непустые токены найдены все. ---
+        matched = bool(tokens) and not missing
+        logger.debug('Package check: mode=tokens footprint=%r package=%r tokens=%s missing=%s matched=%s',
+                     footprint, package, tokens, missing, matched)
+        return matched
 
     @staticmethod
     def _shortestEqual(left, right):
@@ -200,22 +215,27 @@ class PartsMatching:
         length = min(len(left), len(right))
         return bool(length) and left[:length] == right[:length]
 
-    def _matchingFields(self, card, value, quantity, kind_types):
+    def _matchingFields(self, card, value, quantity, kind_types, allow_prefix=True):
         """Find visible keys matching the component's literal value or SI quantity.
 
         @param card [dict] Stock values and inherited key configuration from the data layer.
         @param value [str] Original imported value, never the model or normalized nominal field.
         @param quantity [tuple, None] Recognized numeric value and unit, or literal comparison mode.
         @param kind_types [tuple[int]] Basic types selected for the component, including aliases.
+        @param allow_prefix [bool] Include shortest-string part_num fallback when True.
         @return [tuple[str]] Matching key names in their configured display order.
         """
         values, keys = card['values'], card['keys']
+
+        # --- G. Ветка без СИ: ключи целиком, part_num — по кратчайшей строке. ---
         if quantity is None:
             number = self._number(value)
             return tuple(field for field in keys if self._text(values[field]) and
-                         ((field == 'part_num' and self._shortestEqual(self._text(values[field]), value)) or
+                         ((allow_prefix and field == 'part_num' and self._shortestEqual(self._text(values[field]), value)) or
                           self._text(values[field]).casefold() == value.casefold() or
                           (number is not None and self._number(values[field]) == number)))
+
+        # --- F.1. Ветка СИ: получить единицы из ключей, units или базового типа. ---
         units = [unit for field in keys for unit in self._unit(self._text(values[field]))]
         units.extend(self._unit(self._text(card['units'])))
         if not units and not self._text(card['units']):
@@ -224,10 +244,12 @@ class PartsMatching:
                 base_id = self.basic_types[type_id][4]
                 if base_id in self.units:
                     units.append(self.units[base_id])
+
+        # --- F.2. Проверить номинал каждого ключа с учётом размерности и множителя. ---
         matched = []
         for field in keys:
             text = self._text(values[field])
-            if field == 'part_num' and self._shortestEqual(text, value):
+            if allow_prefix and field == 'part_num' and self._shortestEqual(text, value):
                 matched.append(field)
                 continue
             with_unit = self._quantity(text)
@@ -244,8 +266,12 @@ class PartsMatching:
         """Return all matching stock IDs and the first matching key's display value.
 
         @param component [dict, ImportedComponent] Component with kind, value/value_raw and footprint.
-        @return [list[CatalogMatch]] Candidates in catalog ID order; never writes confirmed links.
+        @return [list[CatalogMatch]] Package-matched candidates in ID order; blank-package fallback only if none exist.
         """
+        if isinstance(component, dict) and component.get('ignored'):
+            logger.debug('Skipping ignored component matching: component=%s', component.get('id'))
+            return []
+        # --- A. Получить исходные Value, kind и Footprint компонента. ---
         if isinstance(component, dict):
             kind = self._text(component.get('kind'))
             value = self._text(component.get('value', component.get('value_raw')))
@@ -254,20 +280,58 @@ class PartsMatching:
             kind = self._text(component.kind)
             value = self._text(getattr(component, 'value', getattr(component, 'value_raw', '')))
             footprint = component.footprint
+
+        # --- B. Найти соответствующий базовый тип и его алиасы. ---
         kind_types = self._kindTypes(kind)
+
+        # --- J. Без области поиска или исходного Value кандидатов нет. ---
         if not kind_types or not value:
             return []
+
+        # --- C / D. Загрузить разделы с потомками и карточки с видимыми ключами. ---
+        # Отдельные блоки C и D находятся в DBScheme.loadMatchingCatalog / _matchingCardRows.
         if kind_types not in self.catalogs:
             self.catalogs[kind_types] = ElDBDataParts.matchingCatalog(self.factory, kind_types)
             self.cards.update((card['id'], card) for card in self.catalogs[kind_types])
+
+        # --- E. Определить ветку сравнения: число с единицей СИ либо исходный текст. ---
         quantity = self._quantity(value)
         found = []
+        unspecified = []
         for card in self.catalogs[kind_types]:
+            # --- F / G. Сравнить Value с ключами по выбранной ветке. ---
             fields = self._matchingFields(card, value, quantity, kind_types)
-            if fields and self._compatibleMounting(footprint, card['package']):
-                found.append(ElDBDataParts.CatalogMatch(card['id'], card['type_id'],
+
+            if (
+                # --- H. Продолжить только при совпадении хотя бы одного ключа. ---
+                fields
+                # --- I. Проверить полный package, затем его токены; K — итог проверки. ---
+                and self._compatibleMounting(footprint, card['package'])
+            ):
+                # --- L. Сохранить совпадение по корпусу отдельно от запасных карточек без package. ---
+                target = found if self._text(card['package']) else unspecified
+                target.append(ElDBDataParts.CatalogMatch(card['id'], card['type_id'],
+                              self._text(card['values'][fields[0]]), fields))
+            # --- J. Иначе карточка пропускается; цикл проверяет следующую. ---
+        # --- L. Пустой package используем, только если совпадений с заполненным package нет. ---
+        candidates = found + unspecified
+        exact = []
+        for candidate in candidates:
+            card = self.cards[candidate.part_id]
+            # Remove prefix-only part_num matches; other matching keys retain their full/SI semantics.
+            fields = self._matchingFields(card, value, quantity, kind_types, allow_prefix=False)
+            if fields:
+                exact.append(ElDBDataParts.CatalogMatch(candidate.part_id, candidate.type_id,
                              self._text(card['values'][fields[0]]), fields))
-        return found
+        logger.debug('Exact candidate priority: kind=%s value=%r all=%s exact=%s',
+                     kind, value, len(candidates), len(exact))
+        if exact:
+            found = [candidate for candidate in exact if self._text(self.cards[candidate.part_id]['package'])]
+            unspecified = [candidate for candidate in exact if not self._text(self.cards[candidate.part_id]['package'])]
+        selected = found or unspecified
+        logger.debug('Package priority: kind=%s value=%r footprint=%r specified=%s blank=%s selected=%s',
+                     kind, value, footprint, len(found), len(unspecified), len(selected))
+        return selected
 
     def keyText(self, part_id):
         """Read the first visible nonempty key of an explicitly confirmed stock card.

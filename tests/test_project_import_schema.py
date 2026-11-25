@@ -9,7 +9,9 @@ from ElData import ElDBScheme as db
 
 
 class TestProjectImportSchema(unittest.TestCase):
+    """Verify isolated current and legacy import schemas; stores a temporary schema and connection."""
     def setUp(self):
+        """Create an isolated schema and enable foreign key checks. @return [None]."""
         temp = tempfile.TemporaryDirectory(prefix='partsdb-import-')
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / 'test.sqlite'
@@ -21,12 +23,15 @@ class TestProjectImportSchema(unittest.TestCase):
         self.conn.execute('PRAGMA foreign_keys=ON')
 
     def columns(self, table):
+        """Read ordered column names. @param table [str] Fixture table. @return [list[str]]."""
         return [r[1] for r in self.conn.execute('PRAGMA table_info(' + table + ')')]
 
     def tables(self):
+        """Read fixture table names. @return [set[str]] Current schema tables."""
         return {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 
     def seed(self):
+        """Insert a stock card, project, component and confirmed link. @return [None]."""
         with self.conn:
             self.conn.execute("INSERT INTO TYPES(id, name) VALUES (1, 'R')")
             self.conn.execute("INSERT INTO PARTS(id, type_id) VALUES (1, 1)")
@@ -37,7 +42,10 @@ class TestProjectImportSchema(unittest.TestCase):
             self.conn.execute('INSERT INTO PROJECT_COMPONENT_MATCHES(component_id, part_id) VALUES (1, 1)')
 
     def make_v4(self):
+        """Replace project tables with the version 4 fixture. @return [None] Leave catalog cards intact."""
         with self.conn:
+            self.conn.execute('DROP TABLE PROJECT_PURCHASES')
+            self.conn.execute('DROP TABLE PROJECT_RESERVATIONS')
             self.conn.execute('DROP TABLE PROJECT_COMPONENT_MATCHES')
             self.conn.execute('DROP TABLE PROJECT_COMPONENTS')
             self.conn.execute('DROP TABLE PROJECTS')
@@ -46,15 +54,17 @@ class TestProjectImportSchema(unittest.TestCase):
             self.conn.execute("UPDATE ENVIRONMENT SET value='4' WHERE name='db_version'")
 
     def test_new_schema_and_idempotent_creation(self):
+        """Check all current project columns and repeatable schema creation. @return [None]."""
         self.scheme.createTables()
         self.assertEqual(self.columns('PROJECTS'), ['id', 'name', 'descr', 'plugin_id', 'external_id',
-                         'source_uri', 'last_imported_at', 'needs_reload', 'properties_json'])
-        self.assertTrue({'PROJECT_COMPONENTS', 'PROJECT_COMPONENT_MATCHES'} <= self.tables())
+                         'source_uri', 'last_imported_at', 'needs_reload', 'properties_json', 'reserved'])
+        self.assertTrue({'PROJECT_COMPONENTS', 'PROJECT_COMPONENT_MATCHES', 'PROJECT_RESERVATIONS', 'PROJECT_PURCHASES'} <= self.tables())
         self.assertTrue({'PROJECT_SOURCES', 'PROJECT_IMPORTS'}.isdisjoint(self.tables()))
         self.assertNotIn('sheet_path', self.columns('PROJECT_COMPONENTS'))
         self.assertEqual(self.scheme.getDBVersion(), db.DB_VERSION)
 
     def test_defaults_unknown_fields_and_exact_nominal(self):
+        """Check default flags, timestamp format and lossless nominal text. @return [None]."""
         self.seed()
         self.assertEqual(self.conn.execute('SELECT last_imported_at, needs_reload, properties_json '
                                           'FROM PROJECTS').fetchone(), (None, 1, '{}'))
@@ -64,6 +74,7 @@ class TestProjectImportSchema(unittest.TestCase):
         self.assertTrue(self.conn.execute('SELECT matched_at FROM PROJECT_COMPONENT_MATCHES').fetchone()[0].endswith('Z'))
 
     def test_component_unique_within_project(self):
+        """Reject duplicate external IDs within one project only. @return [None]."""
         self.seed()
         with self.assertRaises(sqlite3.IntegrityError):
             self.conn.execute("INSERT INTO PROJECT_COMPONENTS(project_id, external_id, reference) VALUES (1, 'uuid-1', 'R2')")
@@ -71,8 +82,9 @@ class TestProjectImportSchema(unittest.TestCase):
         self.conn.execute("INSERT INTO PROJECT_COMPONENTS(project_id, external_id, reference) VALUES (2, 'uuid-1', 'R1')")
 
     def test_constraints(self):
+        """Reject invalid boolean flags and foreign references. @return [None]."""
         self.seed()
-        for table, field in [('PROJECTS', 'needs_reload'),
+        for table, field in [('PROJECTS', 'needs_reload'), ('PROJECTS', 'reserved'),
                              ('PROJECT_COMPONENTS', 'on_board'), ('PROJECT_COMPONENTS', 'dnp'),
                              ('PROJECT_COMPONENT_MATCHES', 'needs_review')]:
             with self.subTest(table=table, field=field), self.assertRaises(sqlite3.IntegrityError):
@@ -83,6 +95,7 @@ class TestProjectImportSchema(unittest.TestCase):
             self.conn.execute('UPDATE PROJECT_COMPONENT_MATCHES SET part_id=999')
 
     def test_delete_project_cascades_and_preserves_stock(self):
+        """Delete project requirements and links while retaining catalog stock. @return [None]."""
         self.seed()
         self.conn.execute('DELETE FROM PROJECTS WHERE id=1')
         self.assertEqual(self.conn.execute('SELECT count(*) FROM PROJECT_COMPONENTS').fetchone()[0], 0)
@@ -90,6 +103,7 @@ class TestProjectImportSchema(unittest.TestCase):
         self.assertEqual(self.conn.execute('SELECT count(*) FROM PARTS').fetchone()[0], 1)
 
     def test_delete_stock_unlinks_but_keeps_component(self):
+        """Delete unreserved stock and its match without deleting requirements. @return [None]."""
         self.seed()
         self.conn.execute('PRAGMA foreign_keys=OFF')
         self.scheme.delPart(1)
@@ -97,6 +111,7 @@ class TestProjectImportSchema(unittest.TestCase):
         self.assertEqual(self.conn.execute('SELECT reference FROM PROJECT_COMPONENTS').fetchall(), [('R1',)])
 
     def test_failed_stock_delete_rolls_back_matches(self):
+        """Retain links when a stock deletion trigger aborts. @return [None]."""
         self.seed()
         self.conn.execute("CREATE TRIGGER stop_delete BEFORE DELETE ON PARTS "
                           "BEGIN SELECT RAISE(ABORT, 'blocked'); END;")
@@ -105,6 +120,7 @@ class TestProjectImportSchema(unittest.TestCase):
         self.assertEqual(self.scheme.countProjectComponentMatches(1), 1)
 
     def test_migrate_v4_preserves_cards_links_uris_and_sequences(self):
+        """Upgrade legacy project paths without changing cards, links or sequences. @return [None]."""
         self.make_v4()
         with self.conn:
             self.conn.execute("INSERT INTO TYPES(id, name) VALUES (1, 'R')")
@@ -132,6 +148,7 @@ class TestProjectImportSchema(unittest.TestCase):
         self.assertNotIn('schematic_path', self.columns('PROJECTS'))
 
     def test_failed_migration_is_atomic_and_retryable(self):
+        """Inject migration SQL failure, verify rollback and retry successfully. @return [None]."""
         self.make_v4()
         with self.conn:
             self.conn.execute("INSERT INTO PROJECTS VALUES (1, 'Old', NULL, '/tmp/board.sch')")

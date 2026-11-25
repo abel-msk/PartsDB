@@ -141,7 +141,7 @@ class SiUnitAliasesTests(unittest.TestCase):
         window = MainWindow(self.factory, config)
         self.addCleanup(window.close)
         self.addCleanup(window.languageManager.close)
-        self.assertEqual(window.projWindow.componentsModel.item(0, 7).text(), 'NO')
+        self.assertEqual(window.projWindow.componentsModel.item(0, 0).text(), 'NO')
         self.assertEqual(window.projWindow.unmatchedModel.rowCount(), 1)
 
         def save_alias(dialog):
@@ -164,8 +164,11 @@ class SiUnitAliasesTests(unittest.TestCase):
         for _ in range(20):
             app.processEvents()
         self.addCleanup(window.projWindow.matchingLog.close)
-        self.assertEqual(window.projWindow.componentsModel.item(0, 7).text(), 'YES')
-        self.assertEqual(window.projWindow.componentsModel.item(0, 7).data(MATCHING_LABEL_ROLE), '1.0')
+        self.assertEqual(window.projWindow.componentsModel.item(0, 0).text(), 'Candidates: 1')
+        self.assertEqual(ProjectRepository(self.factory.scheme).matches(window.projWindow.project.id), {})
+        window.projWindow.matchingLog.accept()
+        self.assertEqual(window.projWindow.componentsModel.item(0, 0).text(), 'YES')
+        self.assertEqual(window.projWindow.componentsModel.item(0, 0).data(MATCHING_LABEL_ROLE), '1.0')
         self.assertEqual(window.projWindow.unmatchedModel.rowCount(), 0)
 
     def test_v11_migration_rolls_back_table_seed_and_version_then_preserves_existing_units(self):

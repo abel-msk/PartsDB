@@ -4,8 +4,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QMessageBox
+from PyQt6.QtCore import Qt, QRect
+from PyQt6.QtGui import QImage, QPainter, QColor
+from PyQt6.QtWidgets import QMessageBox, QStyleOptionViewItem
 from ElConfig import ElConfig
 from ElData.ElDBScheme import DBFactory
 from ElHdrEditDialog import HeaderEditDialog
@@ -67,20 +68,116 @@ class ProjectSelectorTests(unittest.TestCase):
     def test_keys_properties_link_and_row_synchronization(self):
         """Join keys, hide private fields and persist a link from the unmatched table."""
         self.window.no_matched_tbl.setCurrentIndex(self.controller.unmatchedModel.index(0, 2))
-        self.assertEqual(self.window.section_list.currentIndex(), -1)
+        self.assertEqual(self.window.section_list.currentData(), self.section.recId)
         self.choose(self.first)
         self.assertEqual(self.window.parts_list.currentIndex().data(), 'First 1.0')
-        values = [self.controller.propertyModel.index(row, 0).data()
+        values = [self.controller.propertyModel.index(row, 1).data()
                   for row in range(self.controller.propertyModel.rowCount())]
         self.assertFalse(any('hidden' in value for value in values))
-        self.assertTrue(any(value.endswith(': First') for value in values))
-        self.assertTrue(all(': ' in value and '\n' not in value for value in values))
+        self.assertIn('First', values)
+        self.assertEqual(self.controller.propertyModel.columnCount(), 2)
+        names = [self.controller.propertyModel.index(row, 0).data()
+                 for row in range(self.controller.propertyModel.rowCount())]
+        self.assertTrue(all(name and not name.endswith(':') for name in names))
+        self.window.languageManager.setLanguage('ru')
+        app.processEvents()
+        self.assertEqual([self.controller.propertyModel.index(row, 1).data()
+                          for row in range(self.controller.propertyModel.rowCount())], values)
         self.window.p_link_cmd.click()
         self.assertEqual(self.repo.matches(self.project_id)[self.component_id]['part_id'], self.first.id)
         self.assertEqual(self.controller.unmatchedModel.rowCount(), 0)
         self.choose(self.second)
         self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 2))
         self.assertEqual(self.window.parts_list.currentIndex().data(Qt.ItemDataRole.UserRole).id, self.first.id)
+
+    def propertyIndex(self, field):
+        """Find a property's value cell. @param field [str] Catalog field name. @return [QModelIndex]."""
+        for row in range(self.controller.propertyModel.rowCount()):
+            if self.controller.propertyModel.item(row, 0).data(Qt.ItemDataRole.UserRole)[1] == field:
+                return self.controller.propertyModel.index(row, 1)
+        self.fail('Property missing: ' + field)
+
+    def test_property_icon_uses_catalog_default_without_expanding_text_rows(self):
+        """Use the same fallback as the parts table while leaving other values as compact text."""
+        self.choose(self.first)
+        index = self.propertyIndex('icon')
+        delegate = self.window.prop_list.itemDelegateForColumn(1)
+        option = QStyleOptionViewItem()
+        self.assertEqual(delegate.imagePath(index), '')
+        self.assertEqual(index.data(Qt.ItemDataRole.UserRole).id, self.first.id)
+        fallback = delegate.defaultIconPath(index)
+        self.assertTrue(fallback)
+        self.assertEqual(fallback, self.window.partsTable.iconDelegate.defaultIconPath(index))
+        self.assertIsNotNone(delegate.pixmap(fallback, delegate.iconSize))
+        self.assertGreater(delegate.sizeHint(option, index).height(),
+                           delegate.sizeHint(option, self.propertyIndex('part_num')).height())
+        self.assertIsNone(self.propertyIndex('part_num').data(Qt.ItemDataRole.UserRole))
+
+    def test_property_icon_renders_relative_file_as_an_image(self):
+        """Render a real icon from the catalog icon directory instead of its filename."""
+        icons = Path(self.factory.getIconsDir())
+        icons.mkdir(parents=True, exist_ok=True)
+        source = QImage(20, 20, QImage.Format.Format_ARGB32)
+        source.fill(QColor('red'))
+        self.assertTrue(source.save(str(icons / 'property-test.png')))
+        card = self.factory.createPart(self.child, {'part_num': 'Picture', 'icon': 'property-test.png'})
+        self.choose(card)
+        index = self.propertyIndex('icon')
+        delegate = self.window.prop_list.itemDelegateForColumn(1)
+        self.assertEqual(delegate.imagePath(index), str(icons / 'property-test.png'))
+        option = QStyleOptionViewItem()
+        option.initFrom(self.window.prop_list)
+        option.widget = self.window.prop_list
+        option.rect = QRect(0, 0, 80, 80)
+        rendered = QImage(80, 80, QImage.Format.Format_ARGB32)
+        rendered.fill(QColor('white'))
+        painter = QPainter(rendered)
+        try:
+            delegate.paint(painter, option, index)
+        finally:
+            painter.end()
+        self.assertTrue(any(rendered.pixelColor(x, y) == QColor('red')
+                            for x in range(80) for y in range(80)))
+
+    def test_candidate_menu_previews_cards_and_hides_when_selection_is_cleared(self):
+        """Show candidates for a selected component and preview choices without saving links."""
+        from ElData.ElDBDataParts import CatalogMatch
+        combo = self.window.candidats_list
+        label = self.window.candidat_lbl
+        self.assertTrue(combo.isHidden())
+        self.assertTrue(label.isHidden())
+        self.controller.matchingCandidates[self.component_id] = [
+            CatalogMatch(self.first.id, self.child.recId, 'First', ('part_num',)),
+            CatalogMatch(self.second.id, self.child.recId, 'Second', ('part_num',))]
+        self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 0))
+        self.assertFalse(combo.isHidden())
+        self.assertFalse(label.isHidden())
+        self.assertEqual(combo.count(), 2)
+        combo.setCurrentIndex(combo.findData(self.second.id))
+        self.assertEqual(self.window.parts_list.currentIndex().data(Qt.ItemDataRole.UserRole).id, self.second.id)
+        self.assertEqual(self.window.section_list.currentData(), self.child.recId)
+        self.assertIn('Second', [self.controller.propertyModel.index(row, 1).data()
+                                 for row in range(self.controller.propertyModel.rowCount())])
+        self.assertEqual(self.repo.matches(self.project_id), {})
+        self.controller.selectComponentById(None)
+        self.assertTrue(combo.isHidden())
+        self.assertTrue(label.isHidden())
+        self.assertEqual(combo.count(), 0)
+
+    def test_row_without_candidates_hides_only_candidate_controls(self):
+        """Selecting an unmatched row hides the dropdown and caption, preserving both tables."""
+        from ElData.ElDBDataParts import CatalogMatch
+        self.controller.matchingCandidates[self.component_id] = [
+            CatalogMatch(self.first.id, self.child.recId, 'First', ('part_num',))]
+        self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 0))
+        self.assertFalse(self.window.candidats_list.isHidden())
+        self.controller.matchingCandidates[self.component_id] = []
+        self.window.no_matched_tbl.setCurrentIndex(self.controller.unmatchedModel.index(0, 0))
+        self.assertTrue(self.window.candidats_list.isHidden())
+        self.assertTrue(self.window.candidat_lbl.isHidden())
+        self.assertEqual(self.window.candidats_list.count(), 0)
+        self.assertFalse(self.window.prj_parts_all.isHidden())
+        self.assertFalse(self.window.no_matched_tbl.isHidden())
 
     def test_missing_selection_and_replacement_confirmation(self):
         """Warn about absent choices and retain the existing link when replacement is rejected."""
@@ -142,6 +239,8 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertEqual(self.controller.catalogModel.rowCount(), 0)
         self.assertEqual(self.controller.propertyModel.rowCount(), 0)
         self.assertIsNone(self.controller.selectedComponentId)
+        self.assertTrue(self.window.candidats_list.isHidden())
+        self.assertTrue(self.window.candidat_lbl.isHidden())
 
     def test_right_width_is_saved_and_restored(self):
         """Persist the actual right panel width and use it when the project tab first appears."""
@@ -158,3 +257,48 @@ class ProjectSelectorTests(unittest.TestCase):
         self.window.restoreProjectWidth()
         app.processEvents()
         self.assertAlmostEqual(self.window.project_split.sizes()[2], width, delta=1)
+
+    def test_search_reset_sort_and_reservation_controls(self):
+        """Share both searches, restore sidebar on Reset, sort numeric values and persist reservation state."""
+        self.window.no_matched_tbl.setCurrentIndex(self.controller.unmatchedModel.index(0, 0))
+        header = self.child.refreshHeaders()['value']
+        header['sort'] = True
+        header.save()
+        third = self.factory.createPart(self.child, {'part_num': 'Before', 'value': 10})
+        self.controller.sectionSelector.select(self.child.recId)
+        ids = [self.controller.catalogModel.index(row, 0).data(Qt.ItemDataRole.UserRole).id
+               for row in range(self.controller.catalogModel.rowCount())]
+        self.assertEqual(ids, [self.first.id, self.second.id, third.id])
+        self.window.search_pattern.setText('Second')
+        self.window.search_cmd.click()
+        self.assertEqual(self.controller.catalogModel.rowCount(), 1)
+        self.assertEqual(self.controller.catalogModel.index(0, 0).data(Qt.ItemDataRole.UserRole).id, self.second.id)
+        self.window.searchStr.setText('First')
+        self.window.searchBtn.click()
+        self.assertEqual(self.controller.catalogModel.rowCount(), 1)
+        self.assertEqual(self.controller.catalogModel.index(0, 0).data(Qt.ItemDataRole.UserRole).id, self.first.id)
+        self.window.reset_cmd.click()
+        self.assertEqual(self.window.search_pattern.text(), '')
+        self.assertEqual(self.window.section_list.currentData(), self.section.recId)
+        self.assertEqual(self.controller.catalogModel.rowCount(), 3)
+        self.repo.set_match(self.component_id, self.first.id)
+        self.window.reserve_cmd.click()
+        self.assertTrue(self.factory.scheme.projectReserved(self.project_id))
+        self.assertEqual(self.window.reserve_cmd.text(), 'Release reservations')
+        self.assertFalse(self.window.p_link_cmd.isEnabled())
+        self.assertEqual(self.factory.scheme.reservedQuantities(), {self.first.id: 1})
+        self.window.reserve_cmd.click()
+        self.assertFalse(self.factory.scheme.projectReserved(self.project_id))
+        self.assertEqual(self.window.reserve_cmd.text(), 'Reserve parts')
+        self.assertTrue(self.window.p_link_cmd.isEnabled())
+
+    def test_reserved_catalog_column_can_resize_without_saving_a_stock_header(self):
+        """Resize derived totals without indexing past physical stock fields or creating Headers rows."""
+        from ElPartsTable import PARTS_COLUMN_COUNT
+        self.window.partsTable.loadData(self.child)
+        table = self.window.partsTable
+        table.header.resizeSection(PARTS_COLUMN_COUNT, 140)
+        table.saveHeaderWidth(PARTS_COLUMN_COUNT)
+        self.assertNotIn(PARTS_COLUMN_COUNT, table.timestamp)
+        self.assertEqual(table.tableModel.index(0, PARTS_COLUMN_COUNT).data(), 0)
+        self.assertFalse(table.tableModel.setData(table.tableModel.index(0, PARTS_COLUMN_COUNT), 7))

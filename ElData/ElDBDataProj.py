@@ -1,4 +1,4 @@
-"""Data access for persisted project table layout preferences."""
+"""Data access for project table layouts, grouped imports, matches and reservations."""
 import ElCommon
 
 
@@ -16,7 +16,7 @@ def saveColumnWidths(factory, table_name, widths):
 
 
 def groupedComponents(rows):
-    """Aggregate accepted import rows without losing their source identities.
+    """Aggregate accepted import rows independently of their graphical symbol IDs.
 
     @param rows [list[dict]] Raw component rows; missing in_bom means already accepted.
     @return [list[dict]] One row per exact identity and assembly state, with quantity and member lists.
@@ -24,6 +24,8 @@ def groupedComponents(rows):
     import json
     from ElConstants import COMPONENT_GROUP_FIELDS, COMPONENT_MEMBER_IDS, COMPONENT_MEMBER_REFERENCES
     groups = {}
+    logger.debug('Grouping imported components: rows=%s fields=%s; symbol_id ignored',
+                 len(rows), COMPONENT_GROUP_FIELDS)
     for source in sorted(rows, key=lambda row: row['external_id']):
         if not source.get('in_bom', True):
             logger.debug('Skipping component outside BOM: reference=%s', source['reference'])
@@ -83,3 +85,18 @@ def saveAutomaticMatches(factory, project_id, results):
     @return [int] Newly confirmed unique matches; existing links are retained.
     """
     return factory.scheme.saveAutomaticMatches(project_id, results)
+
+
+def projectReserved(factory, project_id):
+    """Read reservation state. @param factory [DBFactory]; project_id [int] project identity."""
+    return factory.scheme.projectReserved(project_id)
+
+
+def setProjectReserved(factory, project_id, reserved):
+    """Change reservation state. @param factory [DBFactory]; project_id [int]; reserved [bool]."""
+    factory.scheme.setProjectReserved(project_id, reserved)
+
+
+def setComponentIgnored(factory, component_id, ignored):
+    """Set a project's local ignore flag. @param factory [DBFactory]; component_id [int]; ignored [bool]."""
+    factory.scheme.setProjectComponentIgnored(component_id, ignored)

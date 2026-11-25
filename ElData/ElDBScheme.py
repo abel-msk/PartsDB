@@ -400,6 +400,7 @@ CREATE TABLE IF NOT EXISTS PROJECT_COMPONENTS (
     quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),
     on_board INTEGER NOT NULL DEFAULT 1 CHECK (on_board IN (0, 1)),
     dnp INTEGER NOT NULL DEFAULT 0 CHECK (dnp IN (0, 1)),
+    ignored INTEGER NOT NULL DEFAULT 0 CHECK (ignored IN (0, 1)),
     properties_json TEXT NOT NULL DEFAULT '{}',
     UNIQUE (project_id, external_id)
 );
@@ -422,8 +423,36 @@ PROJECT_IMPORT_SCHEMA_SQL = (
 
 
 def _createProjectImportTables(conn):
+    """Initialize imported requirements and their catalog links.
+
+    @param conn [SQLiteConnector] Active connection; caller controls commits.
+    @return [None] Create missing tables and indexes without replacing existing rows.
+    """
     for sql in PROJECT_IMPORT_SCHEMA_SQL:
         conn.execute(sql)
+
+def _createReservationTables(conn):
+    """Create project reservation state and demand snapshots.
+
+    @param conn [SQLiteConnector] Connected schema; caller owns the transaction.
+    @return [None] Preserve existing reservations when initializing a database.
+    """
+    if 'reserved' not in {row[1] for row in conn.table_info('PROJECTS')}:
+        conn.execute('ALTER TABLE PROJECTS ADD COLUMN reserved INTEGER NOT NULL DEFAULT 0 CHECK(reserved IN (0,1))')
+    conn.execute("""CREATE TABLE IF NOT EXISTS PROJECT_RESERVATIONS (
+        project_id INTEGER NOT NULL REFERENCES PROJECTS(id) ON DELETE CASCADE,
+        component_id INTEGER PRIMARY KEY REFERENCES PROJECT_COMPONENTS(id) ON DELETE CASCADE,
+        part_id INTEGER NOT NULL REFERENCES PARTS(id) ON DELETE RESTRICT,
+        quantity INTEGER NOT NULL CHECK(quantity>0))""")
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_reservations_part ON PROJECT_RESERVATIONS(part_id)')
+    conn.execute("""CREATE TABLE IF NOT EXISTS PROJECT_PURCHASES (
+        project_id INTEGER NOT NULL REFERENCES PROJECTS(id) ON DELETE CASCADE,
+        component_id INTEGER PRIMARY KEY REFERENCES PROJECT_COMPONENTS(id) ON DELETE CASCADE,
+        part_id INTEGER REFERENCES PARTS(id) ON DELETE SET NULL,
+        quantity INTEGER NOT NULL CHECK(quantity>0),
+        value_raw TEXT NOT NULL, footprint TEXT, properties_json TEXT NOT NULL,
+        model TEXT, description TEXT, nominal_value TEXT, nominal_unit TEXT)""")
+
 
 EL_BY_PROJECT_TABLE_SQL = "CREATE TABLE IF NOT EXISTS " + EL_BY_PROJECT_TABLE + " (" \
                 "id INTEGER PRIMARY KEY AUTOINCREMENT," \
@@ -441,7 +470,7 @@ ENVIRONMENT_TABLE_SQL = "CREATE TABLE IF NOT EXISTS " + ENVIRONMENT_TABLE + " ("
 # Current DB structure version, stored in ENVIRONMENT under ENV_DB_VERSION.
 # On every scheme change: bump DB_VERSION and add a step for the new number to MIGRATIONS
 # (see the end of this class section). Steps run one by one from the DB's version up to DB_VERSION.
-DB_VERSION = 12
+DB_VERSION = 14
 BASE_DB_VERSION = 1  # Version of a DB that has no ENV_DB_VERSION row (made before versioning)
 
 ENV_DB_VERSION = "db_version"
@@ -509,6 +538,7 @@ class DBScheme:
             _createSiUnitAliases(self.db)
             self.db.exec(PROJECTS_TABLE_SQL)
             _createProjectImportTables(self.db)
+            _createReservationTables(self.db)
             self.db.exec(EL_BY_PROJECT_TABLE_SQL)
             self.db.exec(ENVIRONMENT_TABLE_SQL)
             self.db.commit()
@@ -685,6 +715,7 @@ class DBScheme:
         @param basic_type_ids [list[int], tuple[int]] Basic type IDs, including configured aliases.
         @return [list[dict]] Cards with raw values, visible key fields and matching metadata; no writes.
         """
+        # --- C. По базовым типам выбрать соответствующие разделы и всех потомков. ---
         identifiers = tuple(dict.fromkeys(int(value) for value in basic_type_ids))
         if not identifiers:
             return []
@@ -695,6 +726,8 @@ class DBScheme:
             'UNION SELECT child.id FROM TYPES child JOIN sections parent ON child.parent_id=parent.id) '
             'SELECT ' + ','.join('p.' + field for field in ELEMENT_FLD_NAMES) +
             ' FROM PARTS p JOIN sections s ON p.type_id=s.id ORDER BY p.id;', identifiers).fetchall()
+
+        # --- D. Для выбранных карточек получить эффективные видимые ключевые колонки. ---
         return self._matchingCardRows(rows)
 
     def loadMatchingPart(self, part_id):
@@ -713,6 +746,7 @@ class DBScheme:
         @param rows [list[tuple]] PARTS rows in ELEMENT_FLD_NAMES order.
         @return [list[dict]] Cards; hidden columns are excluded from keys and unit/package metadata.
         """
+        # --- D. Исключить скрытые поля, выбрать ключи и сохранить их порядок. ---
         from ElConstants import MATCHING_KEY_METADATA
         configurations = {}
         cards = []
@@ -830,8 +864,14 @@ class DBScheme:
         return recId
 
     def ensurePartNotInProjects(self, partId):
+        """Reject deletion of legacy project stock or active reservations.
+
+        @param partId [int] Catalog card identity.
+        @raise [PartInProjectsError] The stock card is still required by a project.
+        """
         row = self.db.execute(
-            "SELECT 1 FROM EL_BY_PROJECT WHERE part_id = ? LIMIT 1;", (partId,)).fetchone()
+            "SELECT 1 FROM EL_BY_PROJECT WHERE part_id = ? "
+            "UNION ALL SELECT 1 FROM PROJECT_RESERVATIONS WHERE part_id = ? LIMIT 1;", (partId, partId)).fetchone()
         if row is not None:
             raise PartInProjectsError(QT_TRANSLATE_NOOP("PartsDB", 'This part is used in projects and cannot be deleted.'))
 
@@ -847,6 +887,7 @@ class DBScheme:
                 self.db.begin(immediate=True)
             self.ensurePartNotInProjects(partId)
             self.db.execute("DELETE FROM PROJECT_COMPONENT_MATCHES WHERE part_id = ?;", (partId,))
+            self.db.execute("UPDATE PROJECT_PURCHASES SET part_id=NULL WHERE part_id=?", (partId,))
             self.db.execute("DELETE FROM DATASHEETS WHERE part_id = ?;", (partId,))
             self.db.execute("DELETE FROM PARTS WHERE id = ?;", (partId,))
 
@@ -913,11 +954,18 @@ class DBScheme:
         return partId
 
     def partSearch(self, searchStr):
-        #"select * from tovari where [ИмяПоля] like '%" + TextBox.Text + "%'"
-        sql = "SELECT " + get_parts_fld_str() + " FROM " + PARTS_TABLE_NAME + \
-              " WHERE part_num LIKE ? OR device_code LIKE ? OR description LIKE ?;"
-        pattern = "%" + searchStr + "%"
-        return self.db.select_params(sql, [pattern, pattern, pattern]).fetchall()
+        """Search catalog text using one shared, parameterized mechanism.
+
+        @param searchStr [str] Literal substring; blank returns all catalog cards.
+        @return [list[tuple]] Stock rows in catalog ID order.
+        """
+        fields = ('part_num', 'device_code', 'value', 'units', 'description', 'package')
+        pattern = '%' + str(searchStr).strip().replace('!', '!!').replace('%', '!%').replace('_', '!_') + '%'
+        sql = 'SELECT ' + get_parts_fld_str() + ' FROM PARTS WHERE ' + ' OR '.join(
+            "CAST(" + field + " AS TEXT) LIKE ? ESCAPE '!'" for field in fields) + ' ORDER BY id;'
+        rows = self.db.select_params(sql, [pattern] * len(fields)).fetchall()
+        logger.debug('Catalog search: pattern=%r results=%s', searchStr, len(rows))
+        return rows
 
     def disconnect(self):
         self.db.disconnect()
@@ -949,6 +997,106 @@ class DBScheme:
         with self.db.transaction(require_idle=True, foreign_keys=True if foreign_keys else None):
             yield self
 
+    def projectReserved(self, project_id):
+        """Read persisted reservation state. @param project_id [int] Existing project ID.
+
+        @return [bool] True after reservation, including projects without stock links.
+        """
+        row = self.db.execute('SELECT reserved FROM PROJECTS WHERE id=?', (project_id,)).fetchone()
+        return bool(row and row[0])
+
+    def reservedQuantities(self):
+        """Read aggregate catalog demand. @return [dict[int,int]] Stock IDs and reserved totals."""
+        return dict(self.db.execute('SELECT part_id,SUM(quantity) FROM PROJECT_RESERVATIONS GROUP BY part_id'))
+
+    def setProjectReserved(self, project_id, reserved):
+        """Reserve current assembly requirements or release all project snapshots atomically.
+
+        @param project_id [int] Existing project identity.
+        @param reserved [bool] True creates an idempotent snapshot; False removes it.
+        @return [None] Persist state, reservations and shortages in one transaction.
+        """
+        logger.debug('Changing project reservation: project=%s reserved=%s', project_id, reserved)
+        try:
+            with self.db.transaction(require_idle=True, foreign_keys=True, immediate=True):
+                row = self.db.execute('SELECT reserved FROM PROJECTS WHERE id=?', (project_id,)).fetchone()
+                if row is None:
+                    raise ValueError('Project no longer exists')
+                if bool(row[0]) == bool(reserved):
+                    logger.debug('Reservation unchanged: project=%s', project_id)
+                    return
+                self._storeProjectReservation(project_id, reserved)
+        except Exception:
+            logger.exception('Project reservation failed: project=%s', project_id)
+            raise
+        logger.debug('Project reservation committed: project=%s reserved=%s', project_id, reserved)
+
+    def _storeProjectReservation(self, project_id, reserved):
+        """Rebuild reservation and purchase snapshots in the caller's transaction.
+
+        @param project_id [int] Existing project; reserved [bool] True rebuilds, False releases.
+        @return [None] Update state together with active component demand.
+        """
+        self.db.execute('DELETE FROM PROJECT_PURCHASES WHERE project_id=?', (project_id,))
+        self.db.execute('DELETE FROM PROJECT_RESERVATIONS WHERE project_id=?', (project_id,))
+        if reserved:
+            totals = self.reservedQuantities()
+            matches = self.loadProjectMatches(project_id)
+            for component in self.loadProjectComponents(project_id).values():
+                if component['ignored'] or component['dnp'] or not component['on_board']:
+                    logger.debug('Skipping ignored/non-assembly component: component=%s', component['id'])
+                    continue
+                match = matches.get(component['id'])
+                part_id = match['part_id'] if match else None
+                quantity = component['quantity']
+                shortage = quantity
+                if part_id is not None:
+                    stock = self.db.execute('SELECT quantity FROM PARTS WHERE id=?', (part_id,)).fetchone()[0]
+                    available = max(0, float(stock or 0) - totals.get(part_id, 0))
+                    shortage = max(0, quantity - int(available))
+                    self.db.execute('INSERT INTO PROJECT_RESERVATIONS VALUES(?,?,?,?)',
+                                    (project_id, component['id'], part_id, quantity))
+                    totals[part_id] = totals.get(part_id, 0) + quantity
+                if shortage:
+                    self.db.execute('INSERT INTO PROJECT_PURCHASES '
+                        '(project_id,component_id,part_id,quantity,value_raw,footprint,properties_json,'
+                        'model,description,nominal_value,nominal_unit) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                        (project_id, component['id'], part_id, shortage, component['value_raw'],
+                         component['footprint'], component['properties_json'], component['model'],
+                         component['description'], component['nominal_value'], component['nominal_unit']))
+                logger.debug('Reserved component: component=%s part=%s demand=%s purchase=%s',
+                             component['id'], part_id, quantity, shortage)
+        self.db.execute('UPDATE PROJECTS SET reserved=? WHERE id=?', (int(reserved), project_id))
+
+    def setProjectComponentIgnored(self, component_id, ignored):
+        """Persist local ignore state and refresh an already reserved project's demand atomically.
+
+        @param component_id [int] Existing project position; ignored [bool] Exclude when True.
+        @return [None] Retain confirmed links for restoration when ignoring is cancelled.
+        """
+        logger.debug('Changing component ignore state: component=%s ignored=%s', component_id, ignored)
+        try:
+            with self.db.transaction(require_idle=True, foreign_keys=True, immediate=True):
+                row = self.db.execute('SELECT project_id,ignored FROM PROJECT_COMPONENTS WHERE id=?',
+                                      (component_id,)).fetchone()
+                if row is None:
+                    raise ValueError('Project component no longer exists')
+                if bool(row[1]) == bool(ignored):
+                    logger.debug('Component ignore state unchanged: component=%s', component_id)
+                    return
+                self.db.execute('UPDATE PROJECT_COMPONENTS SET ignored=? WHERE id=?', (int(ignored), component_id))
+                if self.projectReserved(row[0]):
+                    self._storeProjectReservation(row[0], True)
+        except Exception:
+            logger.exception('Could not change component ignore state: component=%s', component_id)
+            raise
+        logger.debug('Component ignore state saved: component=%s ignored=%s', component_id, ignored)
+
+    def _ensureProjectUnreserved(self, project_id):
+        """Protect reserved snapshots from requirement changes. @param project_id [int,None] Project ID."""
+        if project_id is not None and self.projectReserved(project_id):
+            raise ValueError('Release project reservations before changing requirements or stock links')
+
     def loadProjectRows(self) -> list:
         """Return project tuples ordered by name/id; no parameters or writes."""
         return self.db.execute(
@@ -967,8 +1115,8 @@ class DBScheme:
         if project_id is None:
             return {}
         rows = self.db.execute('SELECT id, ' + ', '.join(COMPONENT_FIELDS) +
-                                    ' FROM PROJECT_COMPONENTS WHERE project_id=? ORDER BY id', (project_id,)).fetchall()
-        keys = ('id', *COMPONENT_FIELDS)
+                                    ', ignored FROM PROJECT_COMPONENTS WHERE project_id=? ORDER BY id', (project_id,)).fetchall()
+        keys = ('id', *COMPONENT_FIELDS, 'ignored')
         return {row[1]: dict(zip(keys, row)) for row in rows}
 
     @staticmethod
@@ -988,6 +1136,7 @@ class DBScheme:
         now = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
         conn = self.db
         with self.transaction(foreign_keys=True):
+            self._ensureProjectUnreserved(project_id)
             previous = self.loadProjectComponents(project_id)
             values = (project['name'], project['descr'], plugin_id, project['external_id'],
                       source_uri, now, project['properties_json'])
@@ -1041,6 +1190,11 @@ class DBScheme:
     def setProjectMatch(self, component_id: int, part_id=None):
         """Confirm a match to an int stock ID, or delete it when part_id is None."""
         with self.transaction(foreign_keys=True):
+            project = self.db.execute('SELECT project_id,ignored FROM PROJECT_COMPONENTS WHERE id=?', (component_id,)).fetchone()
+            if project:
+                self._ensureProjectUnreserved(project[0])
+                if project[1] and part_id is not None:
+                    raise ValueError('Ignored components cannot be matched')
             if part_id is None:
                 self.db.execute('DELETE FROM PROJECT_COMPONENT_MATCHES WHERE component_id=?', (component_id,))
             else:
@@ -1060,7 +1214,8 @@ class DBScheme:
         saved = 0
         logger.debug('Saving automatic matches: project=%s groups=%s', project_id, len(results))
         with self.transaction(foreign_keys=True):
-            current = {row['id']: row for row in self.loadProjectComponents(project_id).values()}
+            self._ensureProjectUnreserved(project_id)
+            current = {row['id']: row for row in self.loadProjectComponents(project_id).values() if not row['ignored']}
             expected = {row['id']: row for row, _ in results}
             if current != expected:
                 raise ValueError('Project components changed since matching started')
@@ -1683,6 +1838,29 @@ def _migrate_to_12(scheme: DBScheme):
         conn.set_foreign_keys(previous_fk)
 
 
+def _migrate_to_13(scheme):
+    """Add reservation and purchase tables atomically.
+
+    @param scheme [DBScheme] Connected version 12 schema.
+    @return [None] Commit the schema extension; migration runner records its version.
+    """
+    with scheme.db.transaction(require_idle=True, immediate=True):
+        _createReservationTables(scheme.db)
+
+
+def _migrate_to_14(scheme):
+    """Add persisted local component ignore state, defaulting to active.
+
+    @param scheme [DBScheme] Connected version 13 database.
+    @return [None] Atomically add the column and record the new version.
+    """
+    with scheme.db.transaction(require_idle=True, immediate=True):
+        if 'ignored' not in {row[1] for row in scheme.db.table_info('PROJECT_COMPONENTS')}:
+            scheme.db.execute('ALTER TABLE PROJECT_COMPONENTS ADD COLUMN ignored '
+                              'INTEGER NOT NULL DEFAULT 0 CHECK(ignored IN (0,1))')
+        scheme.db.execute("UPDATE ENVIRONMENT SET value='14' WHERE name=?", (ENV_DB_VERSION,))
+
+
 MIGRATIONS = {
     2: _migrate_to_2,
     3: _migrate_to_3,
@@ -1695,6 +1873,8 @@ MIGRATIONS = {
     10: _migrate_to_10,
     11: _migrate_to_11,
     12: _migrate_to_12,
+    13: _migrate_to_13,
+    14: _migrate_to_14,
 }
 
 
@@ -2394,6 +2574,11 @@ class DBFactory:
         return part
 
     def search(self, searchStr):
+        """Load stock cards matching the common catalog search.
+
+        @param searchStr [str] Literal substring; blank lists every catalog card.
+        @return [Parts] Matching cards with their actual section IDs.
+        """
         partsList: Parts = Parts(self.scheme)
         rows = self.scheme.partSearch(searchStr)
         parts = self._loadParts(partsList, rows)

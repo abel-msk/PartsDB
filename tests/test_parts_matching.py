@@ -7,7 +7,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QMainWindow
 
 from ElConstants import (MATCHING_CANDIDATES_ROLE, MATCHING_LABEL_ROLE, MATCHING_STATUS_ROLE,
-                         PROJECT_MATCHED_COLOR, PROJECT_UNMATCHED_COLOR)
+                         PROJECT_MATCHED_COLOR, PROJECT_UNMATCHED_COLOR, PROJECT_CANDIDATE_COLOR, MATCHING_CONFIRMED_ROLE)
 from ElData.ElDBScheme import DBFactory
 from ElParts import Ui_MainWindow
 from ElPartsMatching import PartsMatching
@@ -132,11 +132,11 @@ class PartsMatchingTests(unittest.TestCase):
         section = self.section('Power ICs', 6)
         self.keys(section, ['device_code', 'part_num'])
         expected = self.part(section, part_num='Different model', device_code='AMS1117-3.3', package='SOT-223')
-        suffix = self.part(section, part_num='AMS1117-3.3-extra')
+        suffix = self.part(section, part_num='AMS1117-3.3-extra', package='SOT-223')
         self.part(section, part_num='Other', description='AMS1117-3.3')
         before = list(self.conn.iterdump())
-        found = self.candidates('ic', 'ams1117-3.3', 'Package_SOT:SOT223')
-        self.assertEqual([item.part_id for item in found], [expected.id, suffix.id])
+        found = self.candidates('ic', 'ams1117-3.3', 'Package_SOT:SOT-223')
+        self.assertEqual([item.part_id for item in found], [expected.id])
         self.assertEqual((found[0].key_text, found[0].matched_fields), ('AMS1117-3.3', ('device_code',)))
         self.assertEqual(list(self.conn.iterdump()), before)
 
@@ -199,7 +199,7 @@ class PartsMatchingTests(unittest.TestCase):
         self.part(section, value=1, units='мОм', package='SMD_0603')
         for source, expected in [('1K', '1.0'), ('4.7K', '4.7'), ('10k', '10.0'), ('1M', '1.0')]:
             with self.subTest(source=source):
-                found = self.candidates('resistor', source, 'Resistor_SMD:R_0805')
+                found = self.candidates('resistor', source, 'Resistor_SMD:R_0603')
                 self.assertEqual(len(found), 1)
                 self.assertEqual(found[0].key_text, expected)
 
@@ -218,10 +218,10 @@ class PartsMatchingTests(unittest.TestCase):
                               (100, 'Custom resistor', 'CR', 3))
         self.assertEqual([item.part_id for item in self.candidates('custom_resistor', '1kR')], [expected.id])
 
-    def test_mounting_filters_both_branches_and_defaults_populated_strings_to_smd(self):
-        """Apply the clarified SMD default, explicit THT markers and the blank-package exception.
+    def test_package_full_string_and_all_tokens_filter_both_value_branches(self):
+        """Check literal package containment and all-token matching after nominal/model matching.
 
-        @return [None] Check mounting rules with SI and literal component values.
+        @return [None] Reject differing package details even when both cards are SMD.
         """
         for kind, basic_type_id, value, fields in [('capacitor', 2, '100nF', ['value']),
                                                  ('ic', 6, 'CHIP', ['part_num'])]:
@@ -229,14 +229,44 @@ class PartsMatchingTests(unittest.TestCase):
                 section = self.section(kind, basic_type_id)
                 kwargs = {fields[0]: value}
                 smd = self.part(section, **kwargs, package='SMD 0805')
-                default_smd = self.part(section, **kwargs, package='SOT-23')
+                sot = self.part(section, **kwargs, package='SOT-23')
                 tht = self.part(section, **kwargs, package='ТНТ DIP-8')
                 blank = self.part(section, **kwargs, package='')
-                self.assertEqual([item.part_id for item in self.candidates(kind, value, 'UnmarkedFootprint')],
-                                 [smd.id, default_smd.id, blank.id])
-                self.assertEqual([item.part_id for item in self.candidates(kind, value, 'Device_THT:Thing')],
-                                 [tht.id, blank.id])
-                self.assertEqual(len(self.candidates(kind, value, '')), 4)
+                self.assertEqual([item.part_id for item in self.candidates(kind, value, 'UnmarkedFootprint')], [blank.id])
+                self.assertEqual([item.part_id for item in self.candidates(kind, value, 'Device_SMD:C_0805')],
+                                 [smd.id])
+                self.assertEqual([item.part_id for item in self.candidates(kind, value, 'Package_SOT:SOT-23')],
+                                 [sot.id])
+                self.assertEqual([item.part_id for item in self.candidates(kind, value, 'Device_THT:DIP-8')],
+                                 [tht.id])
+                self.assertEqual([item.part_id for item in self.candidates(kind, value, 'Device_THT:Thing')], [blank.id])
+                self.assertEqual(len(self.candidates(kind, value, '')), 3)
+
+    def test_package_token_order_separators_case_and_debug_reasons(self):
+        """Require every token regardless of its position; retain exact hyphens and diagnostic reasons.
+
+        @return [None] Verify full-string priority, mixed separators, missing tokens and blank exceptions.
+        """
+        matcher = PartsMatching(self.factory)
+        with self.assertLogs('ElPartsMatching', level='DEBUG') as log:
+            self.assertTrue(matcher._compatibleMounting('Package_SOT:SOT-23', ' sot-23 '))
+        self.assertIn('mode=full', '\n'.join(log.output))
+        with self.assertLogs('ElPartsMatching', level='DEBUG') as log:
+            self.assertTrue(matcher._compatibleMounting('Resistor_SMD:R_0805', '0805__  smd'))
+        self.assertIn('mode=tokens', '\n'.join(log.output))
+        cases = [('Resistor_SMD:R_0805', 'SMD_0805', True),
+                 ('Capacitor_THT:C_0805', '0805', True),
+                 ('Resistor_SMD:R_0805', 'SMD_0603', False),
+                 ('Resistor_THT:R_0805', 'SMD_0805', False),
+                 ('X_SMD:SOIC_8', 'SMD SOIC_8', True),
+                 ('X_SMD:SOIC_8', 'SMD SOIC_16', False),
+                 ('Package_SOT:SOT23', 'SOT-23', False),
+                 ('Device_SMD:R_0805', '___  ', False),
+                 ('Device_THT:DIP-8', 'ТНТ_DIP-8', True),
+                 ('Device_SMD:R_0805', None, True), ('', 'SMD', True)]
+        for footprint, package, expected in cases:
+            with self.subTest(footprint=footprint, package=package):
+                self.assertEqual(matcher._compatibleMounting(footprint, package), expected)
 
     def test_bare_decimal_value_matches_without_using_normalized_nominal_or_model(self):
         """Use source Value text and numeric equality only when there is no recognized SI suffix.
@@ -259,7 +289,7 @@ class PartsMatchingTests(unittest.TestCase):
         second = self.part(section, value=100, units='nF', package='SMD')
         repo = ProjectRepository(self.factory.scheme)
         project_id = repo.save(ImportedProject('Matching project', components=[
-            ImportedComponent('c1', 'C1', kind='capacitor', value_raw='100nF', footprint='Capacitor_SMD:C')]),
+            ImportedComponent('c1', 'C1', kind='capacitor', value_raw='100nF', footprint='Capacitor_SMD:C_0805')]),
             'test.importer', 'file:///tmp/project.kicad_pro')
         window = MatchingTestWindow()
         window.setupUi(window)
@@ -270,8 +300,9 @@ class PartsMatchingTests(unittest.TestCase):
             app.processEvents()
         self.addCleanup(controller.matchingLog.close)
         model = controller.componentsModel
-        self.assertEqual(model.item(0, 7).text(), 'YES')
-        self.assertEqual(model.item(0, 7).data(MATCHING_LABEL_ROLE), '100.0')
+        self.assertEqual(model.item(0, 0).text(), 'Candidates: 2')
+        self.assertIn('100.0', model.index(0, 0).data(Qt.ItemDataRole.ToolTipRole))
+        self.assertEqual(model.item(0, 0).data(MATCHING_LABEL_ROLE), '100.0')
         self.assertEqual(model.item(0, 0).data(MATCHING_CANDIDATES_ROLE), (first.id, second.id))
         component_id = model.item(0, 0).data(Qt.ItemDataRole.UserRole)
         self.assertIsNotNone(component_id)
@@ -279,12 +310,12 @@ class PartsMatchingTests(unittest.TestCase):
         self.assertEqual(repo.matches(project_id), {})
         repo.set_match(component_id, second.id)
         controller.refresh()
-        self.assertEqual(model.item(0, 7).text(), 'YES')
-        self.assertEqual(model.item(0, 7).data(MATCHING_LABEL_ROLE), '100.0')
+        self.assertEqual(model.item(0, 0).text(), 'YES')
+        self.assertEqual(model.item(0, 0).data(MATCHING_LABEL_ROLE), '100.0')
         self.assertEqual(controller.unmatchedModel.rowCount(), 0)
 
     def test_status_buttons_filter_missing_rows_and_emit_component_identity(self):
-        """Render candidate/confirmed YES and missing NO buttons with stable click identities.
+        """Distinguish unsaved candidates, confirmed YES and missing NO while retaining click identities.
 
         @return [None] Verify colors, filtering and clicks without modifying saved matches.
         """
@@ -310,28 +341,29 @@ class PartsMatchingTests(unittest.TestCase):
         controller.matchingRequested.connect(requested.append)
         self.assertEqual(controller.componentsModel.rowCount(), 3)
         self.assertEqual(controller.unmatchedModel.rowCount(), 1)
-        self.assertEqual(controller.unmatchedModel.item(0, 0).text(), 'R2')
+        self.assertEqual(controller.unmatchedModel.item(0, 1).text(), 'R2')
         before = list(self.conn.iterdump())
         for row in range(controller.componentsModel.rowCount()):
             model = controller.componentsModel
-            reference = model.item(row, 0).text()
+            reference = model.item(row, 1).text()
             found = reference != 'R2'
-            index = model.index(row, 7)
-            button = window.prj_parts_all.indexWidget(index)
-            self.assertEqual(button.text(), 'YES' if found else 'NO')
+            index = model.index(row, 0)
+            self.assertIsNone(window.prj_parts_all.indexWidget(index))
+            confirmed = reference == 'R3'
+            self.assertEqual(index.data(), 'YES' if confirmed else 'Candidates: 1' if found else 'NO')
+            self.assertEqual(index.data(MATCHING_CONFIRMED_ROLE), confirmed)
             self.assertEqual(index.data(MATCHING_STATUS_ROLE), found)
-            self.assertIn(PROJECT_MATCHED_COLOR if found else PROJECT_UNMATCHED_COLOR, button.styleSheet())
-            button.click()
-            self.assertEqual(requested[-1], identities[reference])
-        index = controller.unmatchedModel.index(0, 7)
-        missing_button = window.no_matched_tbl.indexWidget(index)
-        self.assertEqual(missing_button.text(), 'NO')
-        self.assertIn(PROJECT_UNMATCHED_COLOR, missing_button.styleSheet())
-        missing_button.click()
-        self.assertEqual(requested[-1], identities['R2'])
+            self.assertEqual(index.data(Qt.ItemDataRole.ForegroundRole).name(), PROJECT_MATCHED_COLOR if confirmed else PROJECT_CANDIDATE_COLOR if found else PROJECT_UNMATCHED_COLOR)
+            window.prj_parts_all.setCurrentIndex(index)
+            self.assertEqual(controller.selectedComponentId, identities[reference])
+        index = controller.unmatchedModel.index(0, 0)
+        self.assertIsNone(window.no_matched_tbl.indexWidget(index))
+        self.assertEqual(index.data(), 'NO')
+        self.assertEqual(index.data(Qt.ItemDataRole.ForegroundRole).name(), PROJECT_UNMATCHED_COLOR)
+        window.no_matched_tbl.setCurrentIndex(index)
+        self.assertEqual(controller.selectedComponentId, identities['R2'])
         controller.retranslate()
-        self.assertIs(window.no_matched_tbl.indexWidget(index), missing_button)
-        self.assertEqual(missing_button.text(), 'NO')
+        self.assertEqual(index.data(), 'NO')
         self.assertEqual(list(self.conn.iterdump()), before)
         controller.onProjectSelected(None)
         self.assertEqual(controller.componentsModel.rowCount(), 0)
@@ -354,3 +386,41 @@ class PartsMatchingTests(unittest.TestCase):
         self.keys(resistors,['part_num'])
         expected = self.part(resistors,part_num='1K-0603')
         self.assertEqual([item.part_id for item in self.candidates('resistor','1K')], [expected.id])
+
+
+    def test_empty_package_is_fallback_only_when_no_specified_package_matches(self):
+        """Prefer every compatible populated package across sections over all unspecified packages.
+
+        @return [None] Verify SI/literal branches, ordering, failed packages and read-only matching.
+        """
+        for kind, basic_id, values, source in [('capacitor', 2, {'value': 1, 'units': 'мкФ'}, '1uF'),
+                                             ('ic', 6, {'part_num': 'CHIP'}, 'CHIP')]:
+            with self.subTest(kind=kind):
+                section = self.section(kind, basic_id)
+                other = self.section(kind + ' other', basic_id)
+                blank_first = self.part(other, **values, package='')
+                exact = self.part(section, **values, package='SMD_0805')
+                generic = self.part(section, **values, package='SMD')
+                self.part(section, **values, package='THT_DIP-8')
+                blank_last = self.part(section, **values, package='   ')
+                before = list(self.conn.iterdump())
+                with self.assertLogs('ElPartsMatching', level='DEBUG') as logs:
+                    found = self.candidates(kind, source, 'Device_SMD:C_0805')
+                self.assertEqual([item.part_id for item in found], [exact.id, generic.id])
+                self.assertIn('specified=2 blank=2 selected=2', '\n'.join(logs.output))
+                fallback = self.candidates(kind, source, 'Device:UNKNOWN')
+                self.assertEqual([item.part_id for item in fallback], [blank_first.id, blank_last.id])
+                self.assertEqual(list(self.conn.iterdump()), before)
+
+    def test_full_matches_remove_prefix_only_candidates_before_package_preference(self):
+        """Prefer full keys across sections while keeping prefix fallback if no full match fits."""
+        section = self.section('IC priority', 6)
+        self.keys(section, ['part_num'])
+        prefix = self.part(section, part_num='CHIP-long', package='SMD')
+        exact = self.part(section, part_num='CHIP', package='')
+        incompatible = self.part(section, part_num='CHIP', package='THT')
+        self.assertEqual([item.part_id for item in self.candidates('ic', 'CHIP', 'Board_SMD')], [exact.id])
+        self.conn.execute('DELETE FROM PARTS WHERE id=?', (exact.id,))
+        self.conn.commit()
+        self.assertEqual([item.part_id for item in self.candidates('ic', 'CHIP', 'Board_SMD')], [prefix.id])
+        self.assertNotEqual(prefix.id, incompatible.id)

@@ -123,6 +123,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.addDocBtn.clicked.connect(self.onAddDoc)
         self.delDocBtn.clicked.connect(self.onDelDoc)
         self.searchBtn.clicked.connect(self.onSearch)
+        self.searchStr.returnPressed.connect(self.onSearch)
         self.EditHdrBtn.clicked.connect(self.onEditHeader)
         self.CloneHdrBtn.clicked.connect(self.onPropagateHeaders)
         self.DelPartBtn.clicked.connect(self.partsTable.deleteRow)
@@ -553,12 +554,13 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.statusbar.showMessage(translate("PartsDB", 'Delete Document link'), 2000)
 
     def onSearch(self):
-        searchStr = str(self.searchStr.text()).strip()
-        if searchStr:
-            parts: ElDBScheme.Parts = self.factory.search(searchStr)
-            self.partsTable.loadSearchData(parts)
-        # self.types_tree_view.setEnabled(False)
-        self.statusbar.showMessage(translate("PartsDB", "Looking for parts with '{}'").format(searchStr))
+        """Run the common catalog search and display results in the project parts list.
+
+        @return [None] Preserve current project selection and refresh stock choices.
+        """
+        self.search_pattern.setText(self.searchStr.text())
+        self.projWindow.searchCatalog()
+        self.statusbar.showMessage(translate("PartsDB", "Looking for parts with '{}'").format(self.searchStr.text().strip()))
 
     def closeEvent(self, event):
         """Save window geometry and visible splitter widths to configuration.
@@ -716,7 +718,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             width = int(available_width * 0.25)
         right = self.config.get_value("project_right_width", "window") if self.config is not None else None
         if type(right) is not int or right < 0:
-            right = max(self.project_right_frame.minimumSizeHint().width(), PROJECT_RIGHT_DEFAULT_WIDTH)
+            right = max(self.part_sel_frame.minimumSizeHint().width(), PROJECT_RIGHT_DEFAULT_WIDTH)
         right = min(right, available_width)
         width = min(width, max(0, available_width - right))
         self.project_split.setStretchFactor(0, 0)

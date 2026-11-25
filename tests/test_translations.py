@@ -348,9 +348,9 @@ class TestLiveTranslations(unittest.TestCase):
             section.nameEdit.setText('User name')
             values.editors['part_num'].setText('User value')
             for language, expected in (
-                    ('ru', ('Импортировано с помощью', 'Дата обновления', 'Сопоставить деталь',
+                    ('ru', ('Импортировано с помощью', 'Дата обновления', 'Автосопоставление деталей',
                             'Основная единица СИ', 'Путь к приложению', 'Отмена', 'Журнал плагина')),
-                    ('en', ('Imported by', 'Refresh date', 'Link Part',
+                    ('en', ('Imported by', 'Refresh date', 'Auto Link Part',
                             'Base SI unit', 'Application path', 'Cancel', 'Plugin logs'))):
                 self.switch(language)
                 imported, refreshed, link, base, application_path, cancel, log_title = expected

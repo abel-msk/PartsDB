@@ -173,6 +173,10 @@ p, li { white-space: pre-wrap; }
       <translation>-</translation>
     </message>
     <message>
+      <source>...</source>
+      <translation>...</translation>
+    </message>
+    <message>
       <source>Add</source>
       <translation>Добавить</translation>
     </message>
@@ -187,6 +191,14 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Attach Document</source>
       <translation>Прикрепить документ</translation>
+    </message>
+    <message>
+      <source>Auto Link Part</source>
+      <translation>Автосопоставление деталей</translation>
+    </message>
+    <message>
+      <source>Candidats</source>
+      <translation>Кандидаты</translation>
     </message>
     <message>
       <source>Catalog</source>
@@ -213,10 +225,6 @@ p, li { white-space: pre-wrap; }
       <translation>Импортировано с помощью</translation>
     </message>
     <message>
-      <source>LInk Part</source>
-      <translation>Сопоставить детали</translation>
-    </message>
-    <message>
       <source>Last Import</source>
       <translation>Последний импорт</translation>
     </message>
@@ -225,16 +233,16 @@ p, li { white-space: pre-wrap; }
       <translation>Привязать</translation>
     </message>
     <message>
-      <source>Link Part</source>
-      <translation>Сопоставить деталь</translation>
-    </message>
-    <message>
       <source>Open App</source>
       <translation>Открыть приложение</translation>
     </message>
     <message>
       <source>Parts</source>
       <translation>Детали</translation>
+    </message>
+    <message>
+      <source>Parts in Catalog</source>
+      <translation>Детали каталога</translation>
     </message>
     <message>
       <source>Parts not in store</source>
@@ -275,6 +283,14 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Remove project</source>
       <translation>Удалить проект</translation>
+    </message>
+    <message>
+      <source>Reserve parts</source>
+      <translation>Зарезервировать детали</translation>
+    </message>
+    <message>
+      <source>Reset</source>
+      <translation>Сбросить</translation>
     </message>
     <message>
       <source>Search</source>
@@ -755,6 +771,10 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Переименование раздела</translation>
     </message>
     <message>
+      <source>Reserved</source>
+      <translation>Зарезервировано</translation>
+    </message>
+    <message>
       <source>SQLite databases (*.sqlite *.sqlite3 *.db);;All files (*)</source>
       <translation>Базы SQLite (*.sqlite *.sqlite3 *.db);;Все файлы (*)</translation>
     </message>
@@ -880,8 +900,8 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Отмена</translation>
     </message>
     <message>
-      <source>Catalog match found</source>
-      <translation>Соответствие в каталоге найдено</translation>
+      <source>Candidates: {}</source>
+      <translation>Кандидатов: {}</translation>
     </message>
     <message>
       <source>Change</source>
@@ -902,10 +922,6 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>Footprint</source>
       <translation>Посадочное место</translation>
-    </message>
-    <message>
-      <source>Found in catalog: {}</source>
-      <translation>Найдено в каталоге: {}</translation>
     </message>
     <message>
       <source>Import cancelled</source>
@@ -960,16 +976,8 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Сопоставить {} с выбранной деталью склада?</translation>
     </message>
     <message>
-      <source>Matching status</source>
-      <translation>Статус сопоставления</translation>
-    </message>
-    <message>
       <source>NO</source>
       <translation>NO</translation>
-    </message>
-    <message>
-      <source>No catalog match found</source>
-      <translation>Соответствие в каталоге не найдено</translation>
     </message>
     <message>
       <source>No log entries</source>
@@ -1048,16 +1056,16 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Удалено</translation>
     </message>
     <message>
-      <source>Review needed</source>
-      <translation>Нужна перепроверка</translation>
-    </message>
-    <message>
       <source>Save</source>
       <translation>Сохранить</translation>
     </message>
     <message>
       <source>Shipment tracking</source>
       <translation>Отслеживание посылок</translation>
+    </message>
+    <message>
+      <source>Status</source>
+      <translation>Статус</translation>
     </message>
     <message>
       <source>Stock match</source>
@@ -1178,12 +1186,36 @@ Document files will remain on disk. The icon file in the icons folder will be de
   <context>
     <name>ProjectSelector</name>
     <message>
+      <source>Candidates</source>
+      <translation>Кандидаты</translation>
+    </message>
+    <message>
+      <source>Could not change ignore state</source>
+      <translation>Не удалось изменить признак игнорирования</translation>
+    </message>
+    <message>
+      <source>Do not ignore</source>
+      <translation>Не игнорировать</translation>
+    </message>
+    <message>
       <source>First select a project component and a catalog part.</source>
       <translation>Сначала выберите компонент проекта и деталь каталога.</translation>
     </message>
     <message>
+      <source>Ignore</source>
+      <translation>Игнорировать</translation>
+    </message>
+    <message>
+      <source>Ignored</source>
+      <translation>Игнорируется</translation>
+    </message>
+    <message>
       <source>Link</source>
       <translation>Привязать</translation>
+    </message>
+    <message>
+      <source>No</source>
+      <translation>Нет</translation>
     </message>
     <message>
       <source>Parts</source>
@@ -1192,6 +1224,22 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>Properties</source>
       <translation>Свойства</translation>
+    </message>
+    <message>
+      <source>Release reservations</source>
+      <translation>Снять резервирование</translation>
+    </message>
+    <message>
+      <source>Reservation error</source>
+      <translation>Ошибка резервирования</translation>
+    </message>
+    <message>
+      <source>Reserve parts</source>
+      <translation>Зарезервировать детали</translation>
+    </message>
+    <message>
+      <source>Reset</source>
+      <translation>Сбросить</translation>
     </message>
     <message>
       <source>Sections</source>
@@ -1204,6 +1252,10 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>This component already has matches. Replace the match?</source>
       <translation>Для этого компонента уже есть сопоставления. Заменить сопоставление?</translation>
+    </message>
+    <message>
+      <source>Yes</source>
+      <translation>Да</translation>
     </message>
   </context>
   <context>

@@ -2,6 +2,25 @@
 
 [Русская версия](CHANGELOG.ru.md)
 
+## Unreleased
+
+- Grouped imported BOM quantities by kind, original value, footprint, model and
+  assembly flags, ignoring `symbol_id`. Retained source member IDs and references;
+  excluded non-BOM positions and kept DNP groups separate.
+- Made **Status** the first project column with plain colored text. Added
+  kind-based section selection, sorting by **Sorted**, full sidebar Reset and
+  shared search controls whose results populate the sidebar Parts list.
+- Prefer full-key and SI-equivalent candidates over prefix-only part-number
+  matches; retain compatible-package preference and blank-package fallback.
+- Added persistent **Ignore / Do not ignore**, disabled rows and the Yes/No column.
+  Ignored positions are excluded from matching, reservations and purchases;
+  retained positions keep their local flag after reimport.
+- Added project reservations, aggregate catalog demand and purchase snapshots for
+  shortages and unmatched positions. Release deletes the project's snapshots;
+  toggling Ignore rebuilds an already reserved project's demand atomically.
+- Added schema migrations 12–14 and bilingual guides for current workflows,
+  tables and migrations. These changes have not been published as a new release.
+
 ## 2.1 — 2026-11-24
 
 - Added a Projects sidebar for manual matching: section selection, catalog cards

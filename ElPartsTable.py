@@ -84,7 +84,59 @@ def _removePartRow(model, row):
     return True
 
 
-class SearchTableModel(QtCore.QAbstractTableModel):
+class ReservationColumnModel:
+    """Extend catalog models with a read-only aggregate reservation column.
+
+    @attr reservations [dict[int,int]] Snapshot refreshed when loading or reserving a project.
+    """
+
+    def columnCount(self, index=QModelIndex()):
+        """Include reserved demand. @param index [QModelIndex] Parent. @return [int] Column count."""
+        return PARTS_COLUMN_COUNT + 1
+
+    def data(self, index, role=None):
+        """Render total demand. @param index [QModelIndex]; role [int,None]. @return [object,None]."""
+        if index.column() == PARTS_COLUMN_COUNT:
+            part = self.parts[index.row()]
+            if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole):
+                return self.reservations.get(part.id, 0)
+            if role == Qt.ItemDataRole.UserRole:
+                return part
+            return None
+        return super().data(index, role)
+
+    def flags(self, index):
+        """Keep demand read-only. @param index [QModelIndex]. @return [Qt.ItemFlag] Cell flags."""
+        if index.column() == PARTS_COLUMN_COUNT:
+            return Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled
+        return super().flags(index)
+
+    def setData(self, index, value, role=Qt.ItemDataRole.EditRole):
+        """Reject demand edits. @param index [QModelIndex]; value [object]; role [int]. @return [bool]."""
+        if index.column() == PARTS_COLUMN_COUNT:
+            return False
+        return super().setData(index, value, role)
+
+    def headerData(self, section, orientation, role=None):
+        """Name aggregate demand. @param section [int]; orientation [Qt.Orientation]; role [int,None]."""
+        if orientation == Qt.Orientation.Horizontal and section == PARTS_COLUMN_COUNT:
+            return translate('PartsDB', 'Reserved') if role == Qt.ItemDataRole.DisplayRole else None
+        return super().headerData(section, orientation, role)
+
+    def sort(self, column, order=Qt.SortOrder.AscendingOrder):
+        """Sort aggregate demand. @param column [int]; order [Qt.SortOrder]. @return [None]."""
+        if column == PARTS_COLUMN_COUNT:
+            logger.debug('Sorting reserved demand: rows=%s order=%s', len(self.parts), order)
+            self.layoutAboutToBeChanged.emit()
+            self.parts.partsAr.sort(key=lambda part: self.reservations.get(part.id, 0),
+                                    reverse=order == Qt.SortOrder.DescendingOrder)
+            self.layoutChanged.emit()
+            logger.debug('Reserved demand sorted: rows=%s', len(self.parts))
+            return
+        return super().sort(column, order)
+
+
+class _SearchTableModel(QtCore.QAbstractTableModel):
 
     """Represent catalog rows or their Qt interactions; retain the active factory and row data."""
     def __init__(self, factory: DBFactory, parts: Parts):
@@ -94,8 +146,9 @@ class SearchTableModel(QtCore.QAbstractTableModel):
         @param parts [Parts] parts supplied by the caller.
         @return [object, None] Requested data or completion of the documented catalog operation.
         """
-        super(SearchTableModel, self).__init__()
+        super().__init__()
         self.factory: DBFactory = factory
+        self.reservations = ElDBDataParts.reservedQuantities(factory)
         self.parts: Parts = parts
         self.theType = None
         self.headers = None
@@ -295,7 +348,7 @@ class PartUnitDelegate(QtWidgets.QStyledItemDelegate):
             super().setModelData(editor, model, index)
 
 
-class PartsTableModel(QtCore.QAbstractTableModel):
+class _PartsTableModel(QtCore.QAbstractTableModel):
     """Represent catalog rows or their Qt interactions; retain the active factory and row data."""
     data_changed = pyqtSignal(QModelIndex, Part, name='dataChanged')
 
@@ -306,8 +359,9 @@ class PartsTableModel(QtCore.QAbstractTableModel):
         @param theType [Type] theType supplied by the caller.
         @return [object, None] Requested data or completion of the documented catalog operation.
         """
-        super(PartsTableModel, self).__init__()
+        super().__init__()
         self.factory: DBFactory = factory
+        self.reservations = ElDBDataParts.reservedQuantities(factory)
         self.theType: Type = theType
         self.parts: Parts = factory.loadPartsByType(self.theType)
         self.headers: ElDBScheme.Headers = self.theType.refreshHeaders()
@@ -548,6 +602,14 @@ class PartsTableModel(QtCore.QAbstractTableModel):
 
         # self.endResetModel()
         self.layoutChanged.emit()
+
+
+class SearchTableModel(ReservationColumnModel, _SearchTableModel):
+    """Show catalog search results with an aggregate reservation snapshot; holds factory and parts."""
+
+
+class PartsTableModel(ReservationColumnModel, _PartsTableModel):
+    """Edit section stock with read-only reserved totals; holds factory, section, headers and parts."""
 
 
 class TableView(QtCore.QObject):
@@ -962,7 +1024,7 @@ class TableView(QtCore.QObject):
         @param newWidth [int] newWidth supplied by the caller.
         @return [object, None] Requested data or completion of the documented catalog operation.
         """
-        if self.saveResize:
+        if self.saveResize and 0 <= column < PARTS_COLUMN_COUNT:
             self.timestamp[column] = [newWidth, time.time()]
             QTimer.singleShot(1550, lambda: self.saveHeaderWidth(column))  # Delay execution by 2 sec
 
@@ -972,6 +1034,8 @@ class TableView(QtCore.QObject):
         @param column [int] column supplied by the caller.
         @return [object, None] Requested data or completion of the documented catalog operation.
         """
+        if column < 0 or column >= PARTS_COLUMN_COUNT or self.headers is None:
+            return
         curTime = time.time()
         try:
             width, eventTime = self.timestamp[column]
@@ -1018,6 +1082,8 @@ class TableView(QtCore.QObject):
         if self.headers is None:
             return
         column = self.header.logicalIndexAt(point.x())
+        if column < 0 or column >= PARTS_COLUMN_COUNT:
+            return
         hdr = self.headers[ElDBScheme.ELEMENT_FLD_NAMES[column + 2]]
         self.menuColumnSelected = column
         logger.debug("Menu event for Header column %s(col=%s)", hdr["display"], column)

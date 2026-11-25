@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import Qt, QTimer, QEvent
 from PyQt6.QtWidgets import QDialogButtonBox, QTableView, QTreeView, QStyleOptionViewItem, QListWidget
 from PyQt6.QtGui import QStandardItemModel
 
@@ -29,7 +29,14 @@ def events():
 
 
 class CatalogKeysTests(unittest.TestCase):
+    """Check catalog settings and project layouts using a disposable SQLite database.
+
+    @attr factory [DBFactory] Active temporary catalog factory.
+    @attr path [str] Temporary SQLite path.
+    """
+
     def setUp(self):
+        """Create a disposable catalog and register connection and directory cleanup."""
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = str(Path(self.temp.name) / 'catalog.sqlite')
@@ -225,6 +232,52 @@ class CatalogKeysTests(unittest.TestCase):
         dialog = ElTreeEditDlg(None, ElDBDataParts.basicTypes(self.factory), section.name, section.basic_type_id)
         self.assertEqual(dialog.typeCombo.currentText(), 'Transistor')
         dialog.close()
+
+    def test_resizing_each_project_column_preserves_hidden_widths(self):
+        """Resize every visible field in both tables without saving zero widths for hidden fields."""
+        for table_name in ('project_components', 'project_unmatched'):
+            ElDBDataProj.saveColumnWidths(self.factory, table_name, {'on_board': 144})
+            view = QTableView()
+            self.addCleanup(view.close)
+            view.setModel(QStandardItemModel(2, len(PROJECT_TABLE_FIELDS), view))
+            layout = ProjectTableLayout(view, self.factory, table_name)
+            header = view.horizontalHeader()
+            view.setColumnHidden(PROJECT_TABLE_FIELDS.index('on_board'), True)
+            view.resize(400, 250)
+            view.show()
+            events()
+            for column, field in enumerate(PROJECT_TABLE_FIELDS):
+                if field == 'on_board':
+                    continue
+                with self.subTest(table=table_name, field=field):
+                    width = 130 + column * 11
+                    layout.eventFilter(header.viewport(), QEvent(QEvent.Type.MouseButtonPress))
+                    header.resizeSection(column, width)
+                    layout.eventFilter(header.viewport(), QEvent(QEvent.Type.MouseButtonRelease))
+                    saved = ElDBDataProj.columnWidths(self.factory, table_name)
+                    self.assertEqual(saved[field], width)
+                    self.assertEqual(saved['on_board'], 144)
+                    self.assertTrue(all(value > 0 for value in saved.values()))
+                    self.assertTrue(view.isColumnHidden(PROJECT_TABLE_FIELDS.index('on_board')))
+            view.close()
+
+    def test_width_save_error_is_logged_and_a_later_save_can_succeed(self):
+        """Keep a failed resize save inside the Qt handler and allow retry without losing the gesture."""
+        view = QTableView()
+        self.addCleanup(view.close)
+        view.setModel(QStandardItemModel(1, len(PROJECT_TABLE_FIELDS), view))
+        layout = ProjectTableLayout(view, self.factory, 'project_components')
+        header = view.horizontalHeader()
+        layout.eventFilter(header.viewport(), QEvent(QEvent.Type.MouseButtonPress))
+        header.resizeSection(PROJECT_TABLE_FIELDS.index('quantity'), 170)
+        with mock.patch('ElProjWindow.ElDBDataProj.saveColumnWidths', side_effect=RuntimeError('test write failure')):
+            with self.assertLogs('ElProjWindow', level='ERROR'):
+                layout.eventFilter(header.viewport(), QEvent(QEvent.Type.MouseButtonRelease))
+        self.assertTrue(layout.dirty)
+        self.assertEqual(ElDBDataProj.columnWidths(self.factory, 'project_components'), {})
+        self.assertTrue(layout.saveUserWidths())
+        self.assertFalse(layout.dirty)
+        self.assertEqual(ElDBDataProj.columnWidths(self.factory, 'project_components')['quantity'], 170)
 
     def test_widths_expand_proportionally_stop_and_remain_separate(self):
         fields = PROJECT_TABLE_FIELDS

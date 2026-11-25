@@ -189,13 +189,19 @@
           </property>
           <layout class="QHBoxLayout" name="horizontalLayout_2">
            <property name="topMargin">
-            <number>5</number>
+            <number>12</number>
            </property>
            <property name="bottomMargin">
             <number>0</number>
            </property>
            <item>
             <widget class="QLineEdit" name="searchStr">
+             <property name="minimumSize">
+              <size>
+               <width>0</width>
+               <height>26</height>
+              </size>
+             </property>
              <property name="autoFillBackground">
               <bool>false</bool>
              </property>
@@ -584,9 +590,9 @@
           <colorrole role="Window">
            <brush brushstyle="SolidPattern">
             <color alpha="255">
-             <red>253</red>
-             <green>245</green>
-             <blue>239</blue>
+             <red>231</red>
+             <green>247</green>
+             <blue>255</blue>
             </color>
            </brush>
           </colorrole>
@@ -604,9 +610,9 @@
           <colorrole role="Window">
            <brush brushstyle="SolidPattern">
             <color alpha="255">
-             <red>253</red>
-             <green>245</green>
-             <blue>239</blue>
+             <red>231</red>
+             <green>247</green>
+             <blue>255</blue>
             </color>
            </brush>
           </colorrole>
@@ -615,18 +621,18 @@
           <colorrole role="Base">
            <brush brushstyle="SolidPattern">
             <color alpha="255">
-             <red>253</red>
-             <green>245</green>
-             <blue>239</blue>
+             <red>231</red>
+             <green>247</green>
+             <blue>255</blue>
             </color>
            </brush>
           </colorrole>
           <colorrole role="Window">
            <brush brushstyle="SolidPattern">
             <color alpha="255">
-             <red>253</red>
-             <green>245</green>
-             <blue>239</blue>
+             <red>231</red>
+             <green>247</green>
+             <blue>255</blue>
             </color>
            </brush>
           </colorrole>
@@ -647,7 +653,7 @@
          <number>5</number>
         </property>
         <property name="topMargin">
-         <number>0</number>
+         <number>5</number>
         </property>
         <property name="rightMargin">
          <number>5</number>
@@ -657,22 +663,34 @@
         </property>
         <item>
          <widget class="QSplitter" name="project_split">
+          <property name="frameShape">
+           <enum>QFrame::NoFrame</enum>
+          </property>
           <property name="orientation">
            <enum>Qt::Horizontal</enum>
           </property>
           <property name="childrenCollapsible">
            <bool>false</bool>
           </property>
-          <widget class="QWidget" name="verticalLayoutWidget_2">
+          <widget class="QFrame" name="verticalFrame_2">
+           <property name="frameShape">
+            <enum>QFrame::StyledPanel</enum>
+           </property>
            <layout class="QVBoxLayout" name="proj_frm" stretch="1,0">
             <property name="spacing">
              <number>0</number>
             </property>
+            <property name="leftMargin">
+             <number>0</number>
+            </property>
             <property name="topMargin">
-             <number>5</number>
+             <number>0</number>
+            </property>
+            <property name="rightMargin">
+             <number>0</number>
             </property>
             <property name="bottomMargin">
-             <number>5</number>
+             <number>0</number>
             </property>
             <item>
              <widget class="QFrame" name="tree_frm">
@@ -744,7 +762,7 @@
                <bool>false</bool>
               </property>
               <property name="frameShape">
-               <enum>QFrame::StyledPanel</enum>
+               <enum>QFrame::NoFrame</enum>
               </property>
               <property name="frameShadow">
                <enum>QFrame::Raised</enum>
@@ -754,7 +772,7 @@
                 <number>0</number>
                </property>
                <property name="topMargin">
-                <number>5</number>
+                <number>0</number>
                </property>
                <property name="rightMargin">
                 <number>0</number>
@@ -796,16 +814,16 @@
             <item>
              <layout class="QGridLayout" name="proj_ctrl">
               <property name="leftMargin">
-               <number>0</number>
+               <number>5</number>
               </property>
               <property name="topMargin">
                <number>5</number>
               </property>
               <property name="rightMargin">
-               <number>0</number>
+               <number>5</number>
               </property>
               <property name="bottomMargin">
-               <number>0</number>
+               <number>5</number>
               </property>
               <property name="spacing">
                <number>0</number>
@@ -857,15 +875,27 @@
             </item>
            </layout>
           </widget>
-          <widget class="QWidget" name="verticalLayoutWidget_3">
+          <widget class="QFrame" name="verticalFrame_3">
+           <property name="frameShape">
+            <enum>QFrame::StyledPanel</enum>
+           </property>
            <layout class="QVBoxLayout" name="details_frm" stretch="1,0">
+            <property name="leftMargin">
+             <number>0</number>
+            </property>
             <property name="topMargin">
-             <number>5</number>
+             <number>0</number>
+            </property>
+            <property name="rightMargin">
+             <number>0</number>
+            </property>
+            <property name="bottomMargin">
+             <number>0</number>
             </property>
             <item>
              <widget class="QFrame" name="det_frm">
               <property name="frameShape">
-               <enum>QFrame::StyledPanel</enum>
+               <enum>QFrame::NoFrame</enum>
               </property>
               <property name="frameShadow">
                <enum>QFrame::Raised</enum>
@@ -981,7 +1011,14 @@
                     </property>
                    </widget>
                   </item>
-                  <item row="6" column="2">
+                  <item row="3" column="1" colspan="2">
+                   <widget class="QLabel" name="d_proj_imp_date">
+                    <property name="text">
+                     <string>-</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="6" column="0" colspan="3">
                    <layout class="QHBoxLayout" name="horizontalLayout_4">
                     <property name="leftMargin">
                      <number>0</number>
@@ -1003,9 +1040,16 @@
                      </spacer>
                     </item>
                     <item>
+                     <widget class="QPushButton" name="reserve_cmd">
+                      <property name="text">
+                       <string>Reserve parts</string>
+                      </property>
+                     </widget>
+                    </item>
+                    <item>
                      <widget class="QPushButton" name="d_proj_link_cmd">
                       <property name="text">
-                       <string>LInk Part</string>
+                       <string>Auto Link Part</string>
                       </property>
                      </widget>
                     </item>
@@ -1024,13 +1068,6 @@
                      </widget>
                     </item>
                    </layout>
-                  </item>
-                  <item row="3" column="1" colspan="2">
-                   <widget class="QLabel" name="d_proj_imp_date">
-                    <property name="text">
-                     <string>-</string>
-                    </property>
-                   </widget>
                   </item>
                  </layout>
                 </widget>
@@ -1051,8 +1088,8 @@
                    <rect>
                     <x>0</x>
                     <y>0</y>
-                    <width>680</width>
-                    <height>402</height>
+                    <width>645</width>
+                    <height>403</height>
                    </rect>
                   </property>
                   <attribute name="label">
@@ -1086,7 +1123,7 @@
                       <enum>QAbstractItemView::SingleSelection</enum>
                      </property>
                      <property name="selectionBehavior">
-                      <enum>QAbstractItemView::SelectItems</enum>
+                      <enum>QAbstractItemView::SelectRows</enum>
                      </property>
                      <property name="sortingEnabled">
                       <bool>true</bool>
@@ -1112,7 +1149,7 @@
                    <rect>
                     <x>0</x>
                     <y>0</y>
-                    <width>85</width>
+                    <width>98</width>
                     <height>78</height>
                    </rect>
                   </property>
@@ -1182,7 +1219,7 @@
             </item>
            </layout>
           </widget>
-          <widget class="QFrame" name="project_right_frame">
+          <widget class="QFrame" name="part_sel_frame">
            <property name="minimumSize">
             <size>
              <width>100</width>
@@ -1201,38 +1238,135 @@
            <property name="frameShadow">
             <enum>QFrame::Raised</enum>
            </property>
-           <layout class="QGridLayout" name="gridLayout_3">
-            <item row="0" column="0">
+           <layout class="QVBoxLayout" name="verticalLayout">
+            <property name="topMargin">
+             <number>12</number>
+            </property>
+            <item>
+             <widget class="QLabel" name="label_8">
+              <property name="text">
+               <string>Parts in Catalog</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="Line" name="line">
+              <property name="orientation">
+               <enum>Qt::Horizontal</enum>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QFrame" name="frame_3">
+              <property name="frameShape">
+               <enum>QFrame::NoFrame</enum>
+              </property>
+              <property name="frameShadow">
+               <enum>QFrame::Raised</enum>
+              </property>
+              <layout class="QGridLayout" name="gridLayout_6" columnstretch="1,0">
+               <property name="leftMargin">
+                <number>0</number>
+               </property>
+               <property name="topMargin">
+                <number>0</number>
+               </property>
+               <property name="rightMargin">
+                <number>0</number>
+               </property>
+               <property name="bottomMargin">
+                <number>0</number>
+               </property>
+               <property name="horizontalSpacing">
+                <number>0</number>
+               </property>
+               <item row="0" column="1">
+                <widget class="QToolButton" name="search_cmd">
+                 <property name="text">
+                  <string>...</string>
+                 </property>
+                 <property name="icon">
+                  <iconset resource="resources.qrc">
+                   <normaloff>:/btn/icons/search.png</normaloff>:/btn/icons/search.png</iconset>
+                 </property>
+                </widget>
+               </item>
+               <item row="0" column="0">
+                <widget class="QLineEdit" name="search_pattern">
+                 <property name="minimumSize">
+                  <size>
+                   <width>0</width>
+                   <height>26</height>
+                  </size>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </widget>
+            </item>
+            <item>
              <widget class="QLabel" name="label_4">
+              <property name="minimumSize">
+               <size>
+                <width>0</width>
+                <height>0</height>
+               </size>
+              </property>
               <property name="text">
                <string>Sections</string>
               </property>
              </widget>
             </item>
-            <item row="4" column="0">
-             <widget class="QLabel" name="label_6">
-              <property name="text">
-               <string>Property</string>
-              </property>
-             </widget>
-            </item>
-            <item row="1" column="0">
+            <item>
              <widget class="QComboBox" name="section_list"/>
             </item>
-            <item row="5" column="0">
-             <widget class="QListView" name="prop_list"/>
-            </item>
-            <item row="3" column="0">
-             <widget class="QListView" name="parts_list"/>
-            </item>
-            <item row="2" column="0">
+            <item>
              <widget class="QLabel" name="label_7">
               <property name="text">
                <string>Parts</string>
               </property>
              </widget>
             </item>
-            <item row="6" column="0">
+            <item>
+             <widget class="QListView" name="parts_list"/>
+            </item>
+            <item>
+             <widget class="QLabel" name="candidat_lbl">
+              <property name="text">
+               <string>Candidats</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="candidats_list"/>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_6">
+              <property name="text">
+               <string>Property</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QTableView" name="prop_list">
+              <property name="frameShape">
+               <enum>QFrame::StyledPanel</enum>
+              </property>
+              <property name="selectionMode">
+               <enum>QAbstractItemView::NoSelection</enum>
+              </property>
+              <property name="selectionBehavior">
+               <enum>QAbstractItemView::SelectRows</enum>
+              </property>
+              <attribute name="horizontalHeaderVisible">
+               <bool>false</bool>
+              </attribute>
+              <attribute name="verticalHeaderVisible">
+               <bool>false</bool>
+              </attribute>
+             </widget>
+            </item>
+            <item>
              <widget class="QFrame" name="frame_2">
               <property name="frameShape">
                <enum>QFrame::NoFrame</enum>
@@ -1265,6 +1399,13 @@
                   </size>
                  </property>
                 </spacer>
+               </item>
+               <item>
+                <widget class="QPushButton" name="reset_cmd">
+                 <property name="text">
+                  <string>Reset</string>
+                 </property>
+                </widget>
                </item>
                <item>
                 <widget class="QPushButton" name="p_link_cmd">
