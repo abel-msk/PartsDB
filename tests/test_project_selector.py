@@ -259,7 +259,7 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertAlmostEqual(self.window.project_split.sizes()[2], width, delta=1)
 
     def test_search_reset_sort_and_reservation_controls(self):
-        """Share both searches, restore sidebar on Reset, sort numeric values and persist reservation state."""
+        """Keep both searches independent, restore the sidebar on Reset and persist reservation state."""
         self.window.no_matched_tbl.setCurrentIndex(self.controller.unmatchedModel.index(0, 0))
         header = self.child.refreshHeaders()['value']
         header['sort'] = True
@@ -276,9 +276,13 @@ class ProjectSelectorTests(unittest.TestCase):
         self.window.searchStr.setText('First')
         self.window.searchBtn.click()
         self.assertEqual(self.controller.catalogModel.rowCount(), 1)
-        self.assertEqual(self.controller.catalogModel.index(0, 0).data(Qt.ItemDataRole.UserRole).id, self.first.id)
+        self.assertEqual(self.controller.catalogModel.index(0, 0).data(Qt.ItemDataRole.UserRole).id, self.second.id)
+        self.assertEqual(self.window.search_pattern.text(), 'Second')
+        self.assertEqual([part.id for part in self.window.partsTable.tableModel.parts], [self.first.id])
         self.window.reset_cmd.click()
         self.assertEqual(self.window.search_pattern.text(), '')
+        self.assertEqual(self.window.searchStr.text(), 'First')
+        self.assertEqual([part.id for part in self.window.partsTable.tableModel.parts], [self.first.id])
         self.assertEqual(self.window.section_list.currentData(), self.section.recId)
         self.assertEqual(self.controller.catalogModel.rowCount(), 3)
         self.repo.set_match(self.component_id, self.first.id)
@@ -302,3 +306,64 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertNotIn(PARTS_COLUMN_COUNT, table.timestamp)
         self.assertEqual(table.tableModel.index(0, PARTS_COLUMN_COUNT).data(), 0)
         self.assertFalse(table.tableModel.setData(table.tableModel.index(0, PARTS_COLUMN_COUNT), 7))
+
+    def test_catalog_search_button_and_enter_leave_project_state_unchanged(self):
+        """Display catalog results locally and retain the other tab's query, card and component selection."""
+        from PyQt6.QtTest import QTest
+        self.window.view.setCurrentWidget(self.window.project_tab)
+        self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 1))
+        self.window.search_pattern.setText('Second')
+        self.window.search_cmd.click()
+        self.window.parts_list.setCurrentIndex(self.controller.catalogModel.index(0, 0))
+        selected_component = self.controller.selectedComponentId
+        self.window.view.setCurrentWidget(self.window.catalog_tab)
+        self.window.partsTable.loadData(self.child)
+        from ElPartsTable import DB_COLUMNS
+        part_num_column = DB_COLUMNS.index('part_num') - 2
+        self.window.partsTable.tableView.setColumnHidden(part_num_column, True)
+        self.window.searchStr.setText('First')
+        self.window.searchBtn.click()
+        self.assertTrue(self.window.partsTable.searchMode)
+        self.assertFalse(self.window.partsTable.tableView.isColumnHidden(part_num_column))
+        self.assertEqual([part.id for part in self.window.partsTable.tableModel.parts], [self.first.id])
+        self.assertEqual(self.window.search_pattern.text(), 'Second')
+        self.assertEqual(self.window.parts_list.currentIndex().data(Qt.ItemDataRole.UserRole).id, self.second.id)
+        self.assertEqual(self.controller.selectedComponentId, selected_component)
+        self.window.searchStr.setText('Second')
+        QTest.keyClick(self.window.searchStr, Qt.Key.Key_Return)
+        self.assertEqual([part.id for part in self.window.partsTable.tableModel.parts], [self.second.id])
+        self.assertEqual(self.window.search_pattern.text(), 'Second')
+        self.assertEqual(self.controller.selectedComponentId, selected_component)
+
+    def test_project_search_button_and_enter_preserve_catalog_results(self):
+        """Update only parts_list and leave Catalog text, model, selected stock and empty-result state intact."""
+        from PyQt6.QtTest import QTest
+        self.window.view.setCurrentWidget(self.window.catalog_tab)
+        self.window.searchStr.setText('First')
+        self.window.searchBtn.click()
+        catalog = self.window.partsTable.tableModel
+        self.window.partsTable.tableView.setCurrentIndex(catalog.index(0, 0))
+        selected = self.window.partsTable.tableView.currentIndex()
+        self.window.view.setCurrentWidget(self.window.project_tab)
+        self.window.search_pattern.setText('Second')
+        self.window.search_cmd.click()
+        self.assertIs(self.window.partsTable.tableModel, catalog)
+        self.assertEqual(self.window.partsTable.tableView.currentIndex(), selected)
+        self.assertEqual(self.window.searchStr.text(), 'First')
+        self.assertEqual(self.controller.catalogModel.rowCount(), 1)
+        self.assertEqual(self.controller.catalogModel.index(0, 0).data(Qt.ItemDataRole.UserRole).id, self.second.id)
+        self.window.search_pattern.setText('missing search value')
+        QTest.keyClick(self.window.search_pattern, Qt.Key.Key_Return)
+        self.assertEqual(self.controller.catalogModel.rowCount(), 0)
+        self.assertIs(self.window.partsTable.tableModel, catalog)
+        self.assertEqual(self.window.searchStr.text(), 'First')
+        self.assertEqual([part.id for part in catalog.parts], [self.first.id])
+        self.window.view.setCurrentWidget(self.window.catalog_tab)
+        self.window.searchStr.setText('missing search value')
+        self.window.searchBtn.click()
+        self.assertEqual(self.window.partsTable.tableModel.rowCount(), 0)
+        self.assertEqual(self.window.search_pattern.text(), 'missing search value')
+        self.window.searchStr.clear()
+        self.window.searchBtn.click()
+        self.assertEqual(self.window.partsTable.tableModel.rowCount(), 2)
+        self.assertEqual(self.controller.catalogModel.rowCount(), 0)

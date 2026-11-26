@@ -941,16 +941,23 @@ class TableView(QtCore.QObject):
         @param parts [Parts] parts supplied by the caller.
         @return [object, None] Requested data or completion of the documented catalog operation.
         """
+        logger.debug('Loading catalog search results: rows=%s', len(parts))
+        self.saveResize = False
+        self.timestamp = {}
         self.theType = None
         self.headers = None
         self.searchMode = True
         self.tableModel = SearchTableModel(self.factory, parts)
         self.tableView.setModel(self.tableModel)
+        # A catalog-wide search must not inherit hidden fields from the previous section.
+        for column in range(self.tableModel.columnCount()):
+            self.tableView.setColumnHidden(column, False)
         self.applyColumnOrder()
         self.tableView.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         selection_model = self.tableView.selectionModel()
         selection_model.selectionChanged.connect(self.onSelectionChanged)
         self.iconsListWidget.clear()
+        logger.debug('Catalog search results displayed: rows=%s', self.tableModel.rowCount())
 
     def loadData(self, theType: Type):
         # try: self.header.sectionResized.disconnect()

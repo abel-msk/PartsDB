@@ -467,7 +467,7 @@ class ProjWindow(QObject):
         logger.debug('Catalog selector populated: cards=%s', self.catalogModel.rowCount())
 
     def searchCatalog(self):
-        """Show the shared catalog search in parts_list. @return [None] Keep the active project row."""
+        """Search the Projects sidebar without changing the Catalog query or table. @return [None]."""
         pattern = self.ui.search_pattern.text().strip()
         self.sectionSelector.select(None, notify=False)
         self.populateParts(ElDBDataParts.searchParts(self.sectionSelector.factory, pattern))

@@ -2,7 +2,7 @@
 
 [Русская версия](parts-matching-algorithm-examples.md)
 
-Updated: November 25, 2026. This document describes the current implementation in
+Updated: November 26, 2026. This document describes the current implementation in
 [ElPartsMatching.py](../ElPartsMatching.py), class `PartsMatching`.
 All catalog cards and labels A–H below are fictional. The personal stock database
 was not used to prepare these examples.
@@ -328,7 +328,8 @@ project component ID.
 
 In `prj_parts_all` and `no_matched_tbl`, **Status** (the leftmost column) shows green `YES`
 for a confirmed link, amber `Candidates: N` for unsaved candidates, and red
-`NO` when neither exists. `no_matched_tbl` contains only `NO` rows.
+`NO` when neither exists. Ignored positions are disabled and have an **Ignored**
+status; `no_matched_tbl` contains only active `NO` rows.
 The tooltip contains the confirmed card's `key_text`, otherwise the first
 candidate's key text, also stored in `MATCHING_LABEL_ROLE`.
 Status is plain colored text. Selecting a row updates the right-panel selectors
@@ -345,6 +346,12 @@ Clicking **Link** in the right panel separately saves a reference to `PARTS.id`.
 Section selection, card selection and replacement confirmation are covered by
 [manual matching](parts-matching.en.md#manual-matching-in-the-right-panel).
 Searching does not modify catalog cards, stock quantities or confirmed links.
+
+Before running this algorithm, PartsDB excludes positions with local `ignored=1`.
+They create no reservations or purchases. A source `symbol_id` does not determine
+whether otherwise identical requirements group together. See
+[Ignore](parts-matching.en.md#ignoring-project-positions) and
+[reservation rules](project-reservations.en.md).
 
 ## 11. Implementation map
 

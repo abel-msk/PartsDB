@@ -2,7 +2,7 @@
 
 [Русская версия](parts-matching.md)
 
-Updated: November 25, 2026. The algorithm is implemented in
+Updated: November 26, 2026. The algorithm is implemented in
 [ElPartsMatching.py](../ElPartsMatching.py), class `PartsMatching`.
 
 For step-by-step comparisons and tables of accepted and rejected matches, see
@@ -39,7 +39,7 @@ the mounting types are compatible.
    is selected automatically. Existing links are preserved. The log closes
    after a successful save.
 5. Use [manual selection in the right panel](#manual-matching-in-the-right-panel)
-   for the remaining components. **Unmatched parts** contains only components
+   for the remaining components. **Unmatched parts** contains only active components
    with neither candidates nor a confirmed link. Components with several
    candidates appear in **Used Parts**, rather than in the unmatched list.
 
@@ -175,7 +175,7 @@ catalog card ID order. The data class is defined in
 The leftmost **Status** column in `prj_parts_all` (**Used Parts**) and
 `no_matched_tbl` displays plain colored text: green `YES` for a saved link,
 amber `Candidates: N` for unsaved results and red `NO` when neither exists.
-The `on_board` column remains hidden. `no_matched_tbl` includes only `NO` rows.
+The `on_board` column remains hidden. `no_matched_tbl` includes only active `NO` rows.
 Selecting any cell in a row updates the right panel without saving a link.
 
 The first candidate's or confirmed card's `key_text` is available in the status
@@ -199,8 +199,7 @@ right panel saves the card chosen by the user. An automatic pass is not
 required before choosing a card manually.
 
 1. Select a project, then a component row in **Used Parts** (`prj_parts_all`)
-   or **Unmatched parts** (`no_matched_tbl`). Select any cell in the row,
-.
+   or **Unmatched parts** (`no_matched_tbl`). Select any cell in an active row.
 2. Choose **Sections** (`section_list`) in the right panel. Sections display
    their full paths, such as `Resistors / SMD`. **Parts** (`parts_list`) lists
    catalog cards from that section and its child sections.
@@ -251,12 +250,18 @@ then choose **Link selected stock part** in the project component's context menu
 
 ## Shared catalog search and Reset
 
-Both `search_cmd/search_pattern` and `searchBtn/searchStr` use the same literal,
-case-insensitive substring search across part number, device code, value, units,
-description and package. Both display their results in `parts_list`, with the
-same Headers-based sorting. `%` and `_` are literal characters. Blank input
-lists all catalog cards. Search preserves the selected project component and
-does not create a link.
+The tabs keep independent queries and results. `searchStr/searchBtn` belongs to
+**Catalog** and displays results in its catalog table. `search_cmd/search_pattern`
+belongs to **Projects** and displays results only in `parts_list`, sorted by the
+effective Headers settings. Enter and the search button both run the relevant tab's search.
+Typing, running a search or resetting one tab never copies its text or replaces
+the other tab's results or selection.
+
+Both use the same parameterized substring-query implementation across part number,
+device code, value, units, description and package. `%` and `_` are literal characters;
+blank input lists all catalog cards in the relevant result view. Catalog-wide
+results show generic columns instead of inheriting hidden columns from the previous
+section. Project search preserves the selected component and creates no link.
 
 **Reset** clears the sidebar search, reloads sections and repopulates candidates,
 parts and properties for the selected component. Confirmed links and candidate
@@ -271,6 +276,10 @@ creating purchase requirements.
 python -m unittest tests.test_parts_matching tests.test_project_selector -v
 ./build.sh -t
 ```
+
+Additional checks in `tests/test_project_grouping.py`, `tests/test_project_ignored.py`
+and `tests/test_project_reservations.py` cover grouped quantities, local exclusions,
+persistent reservation state, shortage snapshots and transaction rollback.
 
 Tests use temporary catalogs to cover SI units and prefixes, separate keys,
 hidden columns, aliases, child sections, model comparisons, SMD/THT and table

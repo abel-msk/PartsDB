@@ -2,7 +2,7 @@
 
 [Русская версия](plugins-ui.md)
 
-Updated: November 25, 2026. Plugin management, import execution, previews,
+Updated: November 26, 2026. Plugin management, import execution, previews,
 saving and manual matching are connected to the interface.
 
 Workflow: [installing and running importers (Russian)](plugin-runtime.md).
@@ -118,8 +118,11 @@ errors are logged without closing the application.
 
 ## Search, Reset, Ignore and reservations
 
-Both `search_cmd/search_pattern` and `searchBtn/searchStr` use the common catalog
-substring search. Results appear in the sidebar's **Parts** list. **Reset**
+`search_cmd/search_pattern` searches in Projects and updates only the sidebar's
+**Parts** list. `searchBtn/searchStr` searches in Catalog and updates its catalog table.
+Queries, results and selections are independent; the two controls do not copy text
+between tabs. Both support Enter and their button. They reuse the same underlying
+substring query without sharing UI state. **Reset**
 clears sidebar search and reloads sections, candidates, cards and properties for
 the selected position. See [search rules](parts-matching.en.md#shared-catalog-search-and-reset).
 

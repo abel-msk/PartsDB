@@ -9,7 +9,9 @@
   excluded non-BOM positions and kept DNP groups separate.
 - Made **Status** the first project column with plain colored text. Added
   kind-based section selection, sorting by **Sorted**, full sidebar Reset and
-  shared search controls whose results populate the sidebar Parts list.
+  independent tab search state: Catalog results stay in the catalog table and
+  Projects results populate only its sidebar Parts list. Catalog-wide results do
+  not inherit hidden columns from the previously selected section.
 - Prefer full-key and SI-equivalent candidates over prefix-only part-number
   matches; retain compatible-package preference and blank-package fallback.
 - Added persistent **Ignore / Do not ignore**, disabled rows and the Yes/No column.

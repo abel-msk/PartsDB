@@ -554,13 +554,16 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.statusbar.showMessage(translate("PartsDB", 'Delete Document link'), 2000)
 
     def onSearch(self):
-        """Run the common catalog search and display results in the project parts list.
+        """Search the Catalog tab without changing the Projects query or results.
 
-        @return [None] Preserve current project selection and refresh stock choices.
+        @return [None] Replace the catalog table with this tab's search results.
         """
-        self.search_pattern.setText(self.searchStr.text())
-        self.projWindow.searchCatalog()
-        self.statusbar.showMessage(translate("PartsDB", "Looking for parts with '{}'").format(self.searchStr.text().strip()))
+        pattern = self.searchStr.text().strip()
+        logger.debug('Catalog tab search started: pattern=%r', pattern)
+        parts = self.factory.search(pattern)
+        self.partsTable.loadSearchData(parts)
+        logger.debug('Catalog tab search completed: pattern=%r results=%s', pattern, len(parts))
+        self.statusbar.showMessage(translate("PartsDB", "Looking for parts with '{}'").format(pattern))
 
     def closeEvent(self, event):
         """Save window geometry and visible splitter widths to configuration.

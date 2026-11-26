@@ -9,7 +9,7 @@ in a single SQLite file.
 ![Catalog: Main window.](docs/images/main_win.png)
 
 The latest published release is **2.1**. The current working tree uses database
-schema **14** and adds grouped project quantities, shared catalog search,
+schema **14** and adds grouped project quantities, independent tab searches,
 ignored positions, reservations and purchase requirements.
 See the [unreleased changes](CHANGELOG.md#unreleased) and the
 [reservation guide](docs/project-reservations.en.md).
@@ -30,9 +30,10 @@ See the [unreleased changes](CHANGELOG.md#unreleased) and the
   falling back to built-in defaults. Editing an inherited column saves an override for the current section.
 - **Part pictures.** The *Icon Link* column shows a picture of the part with a larger preview in the tooltip.
   Parts without their own picture get a default icon chosen by section and package (SMD or through-hole).
-- **Search.** Both search controls use the same literal substring search across the catalog.
-  Results appear in the Projects sidebar's **Parts** list, sorted by the section's **Sorted** header.
-  **Reset** repopulates the sidebar for the selected project position.
+- **Search.** Catalog search updates the Catalog table; Projects search updates only
+  the sidebar's **Parts** list, sorted by the section's **Sorted** header. Each tab keeps
+  its own query and results. Typing, searching or resetting one does not change the other.
+  Both support the Search button and Enter. **Reset** repopulates the Projects sidebar.
 - **Adding, deleting and moving parts.** *Add Part* and the table context menu add and delete parts.
   *Delete Part* asks for confirmation, removes the selected part and its document links,
   and deletes its icon from the icons folder. Document files remain on disk.
