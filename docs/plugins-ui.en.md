@@ -126,8 +126,10 @@ substring query without sharing UI state. **Reset**
 clears sidebar search and reloads sections, candidates, cards and properties for
 the selected position. See [search rules](parts-matching.en.md#shared-catalog-search-and-reset).
 
-Right-click **Used Parts → Ignore / Do not ignore**. The **Ignore** column shows
-Yes/No. Ignored rows are disabled but still have a context menu; they are excluded
+Right-click **Used Parts → Ignore / Do not ignore**. The existing **Status** column
+shows **Ignored** for excluded rows, including after restarting; there is no extra
+Ignore column. Toggling updates the row without resetting the cursor or scroll
+position. Ignored rows are disabled but still have a context menu; they are excluded
 from matching, the unmatched queue, reservations and purchases. The local flag
 survives reimport of retained positions. Confirmed links are retained.
 

@@ -7,7 +7,7 @@ from unittest import mock
 
 from PyQt6.QtCore import Qt
 from ElConfig import ElConfig
-from ElConstants import PROJECT_IGNORED_COLUMN, PROJECT_IGNORED_ROLE
+from ElConstants import PROJECT_MATCH_STATUS_COLUMN, PROJECT_IGNORED_ROLE, PROJECT_TABLE_FIELDS
 from ElData.ElDBScheme import DBFactory, DB_VERSION, _migrate_to_14
 from ElData import ElDBDataProj
 from ElMainWindow import MainWindow
@@ -138,8 +138,8 @@ class IgnoredProjectPartsTests(unittest.TestCase):
         point = window.prj_parts_all.visualRect(index).center()
         with mock.patch('ElProjWindow.QMenu.exec', new=choose('Ignore')):
             controller.matchMenu(point)
-        index = controller.componentsModel.index(0, PROJECT_IGNORED_COLUMN)
-        self.assertEqual(index.data(), 'Yes')
+        index = controller.componentsModel.index(0, PROJECT_MATCH_STATUS_COLUMN)
+        self.assertEqual(index.data(), 'Ignored')
         self.assertTrue(index.data(PROJECT_IGNORED_ROLE))
         self.assertFalse(controller.componentsModel.flags(index) & Qt.ItemFlag.ItemIsEnabled)
         self.assertEqual(controller.unmatchedModel.rowCount(), 1)
@@ -147,13 +147,14 @@ class IgnoredProjectPartsTests(unittest.TestCase):
         self.assertEqual(controller.catalogModel.rowCount(), 0)
         window.languageManager.setLanguage('ru')
         app.processEvents()
-        self.assertEqual(index.data(), 'Да')
-        self.assertEqual(controller.componentsModel.headerData(PROJECT_IGNORED_COLUMN, Qt.Orientation.Horizontal), 'Игнорировать')
+        self.assertEqual(index.data(), 'Игнорируется')
+        self.assertEqual(controller.componentsModel.headerData(PROJECT_MATCH_STATUS_COLUMN, Qt.Orientation.Horizontal), 'Статус')
+        self.assertNotIn('ignored', PROJECT_TABLE_FIELDS)
         point = window.prj_parts_all.visualRect(controller.componentsModel.index(0, 1)).center()
         with mock.patch('ElProjWindow.QMenu.exec', new=choose('Не игнорировать')):
             controller.matchMenu(point)
-        index = controller.componentsModel.index(0, PROJECT_IGNORED_COLUMN)
-        self.assertEqual(index.data(), 'Нет')
+        index = controller.componentsModel.index(0, PROJECT_MATCH_STATUS_COLUMN)
+        self.assertEqual(index.data(), 'NO')
         self.assertTrue(controller.componentsModel.flags(index) & Qt.ItemFlag.ItemIsEnabled)
         self.assertEqual(controller.unmatchedModel.rowCount(), 2)
 
@@ -196,3 +197,82 @@ class IgnoredProjectPartsTests(unittest.TestCase):
         _migrate_to_14(reopened.scheme)
         with self.assertRaises(sqlite3.IntegrityError):
             reopened.scheme.db.execute('UPDATE PROJECT_COMPONENTS SET ignored=2')
+
+    def test_ignore_preserves_cursor_and_both_scroll_offsets(self):
+        """Toggle a scrolled row without replacing the model, current index or viewport position."""
+        from PyQt6.QtCore import QPersistentModelIndex
+        from PyQt6.QtTest import QSignalSpy
+        from PyQt6.QtWidgets import QAbstractItemView
+        self.project.components.extend(ImportedComponent('extra-' + str(i), 'R' + str(i + 10),
+                                       kind='resistor', value_raw='extra-' + str(i)) for i in range(90))
+        self.repo.save(self.project, 'test', 'file:///tmp/ignore', self.project_id)
+        window = self.window()
+        window.resize(1400, 700)
+        window.view.setCurrentWidget(window.project_tab)
+        window.show()
+        view = window.prj_parts_all
+        view.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        view.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        app.processEvents()
+        controller = window.projWindow
+        model = controller.componentsModel
+        controller.tableLayouts[0].minimums = dict.fromkeys(PROJECT_TABLE_FIELDS, 240)
+        controller.tableLayouts[0].apply()
+        app.processEvents()
+        index = model.index(45, 3)
+        view.setCurrentIndex(index)
+        view.scrollTo(index, QAbstractItemView.ScrollHint.PositionAtCenter)
+        view.horizontalScrollBar().setValue(200)
+        app.processEvents()
+        persistent = QPersistentModelIndex(index)
+        position = (view.verticalScrollBar().value(), view.horizontalScrollBar().value())
+        self.assertGreater(position[0], 0)
+        self.assertGreater(position[1], 0)
+        component_id = index.siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
+        resets = QSignalSpy(model.modelReset)
+        for ignored in (True, False):
+            controller.setComponentIgnored(component_id, ignored)
+            app.processEvents()
+            self.assertIs(view.model(), model)
+            self.assertEqual(len(resets), 0)
+            self.assertTrue(persistent.isValid())
+            self.assertEqual(view.currentIndex(), index)
+            self.assertEqual((view.verticalScrollBar().value(), view.horizontalScrollBar().value()), position)
+            self.assertEqual(index.data(PROJECT_IGNORED_ROLE), ignored)
+        self.assertEqual(model.columnCount(), len(PROJECT_TABLE_FIELDS))
+        self.assertNotIn('ignored', PROJECT_TABLE_FIELDS)
+
+    def test_ignored_status_reloads_without_an_ignore_column(self):
+        """Restore status and disabled styling from SQLite in a fresh window and connection."""
+        window = self.window()
+        window.projWindow.setComponentIgnored(self.first, True)
+        reopened = DBFactory(self.path)
+        self.addCleanup(reopened.disconnect)
+        config = ElConfig()
+        config.filename = str(self.root / 'restart.conf')
+        config.set_value('language', 'en')
+        fresh = MainWindow(reopened, config)
+        self.addCleanup(fresh.languageManager.close)
+        self.addCleanup(fresh.close)
+        model = fresh.projWindow.componentsModel
+        self.assertEqual(model.index(0, PROJECT_MATCH_STATUS_COLUMN).data(), 'Ignored')
+        self.assertTrue(model.index(0, 1).data(PROJECT_IGNORED_ROLE))
+        self.assertFalse(model.flags(model.index(0, 1)) & Qt.ItemFlag.ItemIsEnabled)
+        self.assertEqual(model.columnCount(), len(PROJECT_TABLE_FIELDS))
+        self.assertNotIn('Ignore', [model.headerData(i, Qt.Orientation.Horizontal) for i in range(model.columnCount())])
+
+    def test_ignore_during_matching_does_not_trigger_queued_table_reset(self):
+        """Cancel a pending pass after an Ignore edit without a later model replacement."""
+        from PyQt6.QtTest import QSignalSpy
+        window = self.window()
+        controller = window.projWindow
+        resets = QSignalSpy(controller.componentsModel.modelReset)
+        controller.runMatching()
+        dialog = controller.matchingLog
+        self.addCleanup(dialog.close)
+        controller.setComponentIgnored(self.first, True)
+        for _ in range(20):
+            app.processEvents()
+        self.assertFalse(dialog.running)
+        self.assertEqual(len(resets), 0)
+        self.assertEqual(controller.componentsModel.index(0, PROJECT_MATCH_STATUS_COLUMN).data(), 'Ignored')

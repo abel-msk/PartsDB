@@ -346,9 +346,11 @@ a card manually and click **Link** for that component.
 
 ## Ignoring project positions
 
-Right-click a row in **Used Parts** and choose **Ignore**. The **Ignore** column
-shows **Yes**; the entire row is disabled and grey. Its context menu remains
-available: choose **Do not ignore** to restore the row (**No**).
+Right-click a row in **Used Parts** and choose **Ignore**. **Status** displays
+**Ignored** and the entire row is disabled and grey. There is no separate Ignore
+column. The row updates in place: the cursor, vertical and horizontal scroll
+positions stay unchanged. Its context menu remains available: choose **Do not ignore**
+to restore processing. **Ignored** is restored from the database after restarting.
 Ignored positions are excluded from the unmatched queue, automatic candidate
 search, manual linking, reservations and purchases. Existing confirmed links
 are retained so they can be used again after restoring the position.

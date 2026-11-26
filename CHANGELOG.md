@@ -14,7 +14,8 @@
   not inherit hidden columns from the previously selected section.
 - Prefer full-key and SI-equivalent candidates over prefix-only part-number
   matches; retain compatible-package preference and blank-package fallback.
-- Added persistent **Ignore / Do not ignore**, disabled rows and the Yes/No column.
+- Added persistent **Ignore / Do not ignore** and disabled rows labeled **Ignored** in Status.
+  No separate Ignore column is shown. Toggling updates the row in place, retaining cursor and scroll offsets.
   Ignored positions are excluded from matching, reservations and purchases;
   retained positions keep their local flag after reimport.
 - Added project reservations, aggregate catalog demand and purchase snapshots for

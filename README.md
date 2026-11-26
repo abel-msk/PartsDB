@@ -59,7 +59,8 @@ See the [unreleased changes](CHANGELOG.md#unreleased) and the
 - **Grouped quantities and exclusions.** Identical requirements are combined independently of
   `symbol_id`; source IDs and references are retained. DNP and on-board flags remain separate.
   Right-click **Used Parts → Ignore / Do not ignore** to disable or restore a position.
-  The **Ignore** column shows Yes/No; ignored positions are excluded from matching and demand.
+  Excluded positions show **Ignored** in **Status**, including after restarting; no separate Ignore column is shown.
+  Toggling the flag preserves the current table position. Ignored positions are excluded from matching and demand.
 - **Reservations and purchases.** **Reserve parts** saves project demand; the button becomes
   **Release reservations**. The catalog shows each card's total **Reserved** quantity.
   Shortages and unmatched requirements create purchase records; there is no purchase UI yet.

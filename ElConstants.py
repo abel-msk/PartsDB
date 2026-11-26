@@ -11,7 +11,7 @@ LIST_FONT_DEFAULTS = {
     'title_color': 'palette', 'subtitle_color': 'gray',
 }
 PROJECT_TABLE_FIELDS = ('stock_part', 'reference', 'kind', 'value_raw', 'footprint', 'quantity',
-                        'on_board', 'dnp', 'ignored')
+                        'on_board', 'dnp')
 PROJECT_ON_BOARD_COLUMN = PROJECT_TABLE_FIELDS.index('on_board')
 PROJECT_TABLE_DEFAULT_WIDTH = 100
 PROJECT_TABLE_ALL = 'project_components'
@@ -62,7 +62,6 @@ MATCHING_LABEL_ROLE = Qt.ItemDataRole.UserRole + 5
 MATCHING_CONFIRMED_ROLE = Qt.ItemDataRole.UserRole + 6
 CATALOG_SORT_ROLE = Qt.ItemDataRole.UserRole + 7
 PROJECT_IGNORED_ROLE = Qt.ItemDataRole.UserRole + 8
-PROJECT_IGNORED_COLUMN = PROJECT_TABLE_FIELDS.index('ignored')
 PROJECT_MATCHED_COLOR = '#008000'
 PROJECT_CANDIDATE_COLOR = '#a66a00'
 PROJECT_UNMATCHED_COLOR = '#d32f2f'

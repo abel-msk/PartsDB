@@ -159,8 +159,7 @@ def projectComponentHeaders():
     @return [list[str]] Identity, quantity, assembly flags and matching status captions.
     """
     return [translate('PluginWorkflow', 'Status')] + componentHeaders()[:4] + [translate('PluginWorkflow', 'Quantity'),
-        translate('PluginWorkflow', 'On board'), translate('PluginWorkflow', 'DNP'),
-        translate('ProjectSelector', 'Ignore')]
+        translate('PluginWorkflow', 'On board'), translate('PluginWorkflow', 'DNP')]
 
 
 def importPreviewTexts(window):
@@ -378,10 +377,9 @@ def matchingSaveErrorTexts(message):
 def projectIgnoreTexts(ignored):
     """Translate local ignore controls. @param ignored [bool] Current exclusion state.
 
-    @return [tuple[str,str,str]] Context action, Yes/No cell and ignored status caption.
+    @return [tuple[str,str]] Context action and ignored status caption.
     """
     return (translate('ProjectSelector', 'Do not ignore') if ignored else translate('ProjectSelector', 'Ignore'),
-            translate('ProjectSelector', 'Yes') if ignored else translate('ProjectSelector', 'No'),
             translate('ProjectSelector', 'Ignored'))
 
 

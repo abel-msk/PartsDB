@@ -1221,10 +1221,6 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Link</translation>
     </message>
     <message>
-      <source>No</source>
-      <translation>No</translation>
-    </message>
-    <message>
       <source>Parts</source>
       <translation>Parts</translation>
     </message>
@@ -1259,10 +1255,6 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>This component already has matches. Replace the match?</source>
       <translation>This component already has matches. Replace the match?</translation>
-    </message>
-    <message>
-      <source>Yes</source>
-      <translation>Yes</translation>
     </message>
   </context>
   <context>

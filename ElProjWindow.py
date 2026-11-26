@@ -16,7 +16,7 @@ from ElProjList import ProjList
 from ElConstants import (PROJECT_TABLE_ALL, PROJECT_TABLE_UNMATCHED, MATCHING_CANDIDATES_ROLE,
                          PROJECT_MATCH_STATUS_COLUMN, MATCHING_STATUS_ROLE, MATCHING_LABEL_ROLE, MATCHING_CONFIRMED_ROLE,
                          PROJECT_MATCHED_COLOR, PROJECT_UNMATCHED_COLOR, PROJECT_CANDIDATE_COLOR,
-                         PROJECT_TABLE_FIELDS, PROJECT_TABLE_DEFAULT_WIDTH, PROJECT_ON_BOARD_COLUMN, CATALOG_SORT_ROLE, PROJECT_IGNORED_ROLE, PROJECT_IGNORED_COLUMN)
+                         PROJECT_TABLE_FIELDS, PROJECT_TABLE_DEFAULT_WIDTH, PROJECT_ON_BOARD_COLUMN, CATALOG_SORT_ROLE, PROJECT_IGNORED_ROLE)
 from ElPartsMatching import PartsMatching
 from ElMatchingLog import MatchingLogDialog
 from ElWindowTexts import (projWindowTexts, projectMatchTexts, projectComponentHeaders,
@@ -165,6 +165,7 @@ class ProjWindow(QObject):
     @attr unmatchedModel [QStandardItemModel] Rows with neither catalog candidates nor a confirmed link.
     @attr matchingRequested [pyqtBoundSignal] Selects a component in the matching sidebar.
     @attr reserved [bool] Cached reservation state for translated project controls.
+    @attr ignoreRevision [int] Exclusion edits invalidating a pending matching refresh.
     @attr matchingCandidates [dict[int, list[CatalogMatch]]] Automatic candidates keyed by hidden component ID.
     @attr tableLayouts [list[ProjectTableLayout]] Saved sizing preferences for both tables.
     @attr sectionSelector [SectionSelector] Shared catalog section combo controller.
@@ -205,6 +206,7 @@ class ProjWindow(QObject):
         window.d_proj_link_cmd.clicked.connect(self.runMatching)
         self.selectedComponentId = None
         self.ignoredComponentIds = set()
+        self.ignoreRevision = 0
         self.sectionSelector = SectionSelector(factory, window.section_list)
         self.catalogModel = QStandardItemModel(self)
         self.catalogModel.setSortRole(CATALOG_SORT_ROLE)
@@ -399,7 +401,7 @@ class ProjWindow(QObject):
                               if match else candidates[0].key_text if candidates else '')
                 found = bool(match or candidates)
                 values = ['', row['reference'], row['kind'], row['value_raw'], row['footprint'] or '',
-                          str(row['quantity']), str(row['on_board']), str(row['dnp']), projectIgnoreTexts(ignored)[1]]
+                          str(row['quantity']), str(row['on_board']), str(row['dnp'])]
                 items = [QStandardItem(value) for value in values]
                 for item in items:
                     item.setData(ignored, PROJECT_IGNORED_ROLE)
@@ -689,6 +691,7 @@ class ProjWindow(QObject):
         self.matchingLog = dialog
         matcher = PartsMatching(factory)
         position = 0
+        ignore_revision = self.ignoreRevision
 
         def advance():
             """Process one saved component and schedule the next without blocking the event loop.
@@ -697,7 +700,8 @@ class ProjWindow(QObject):
             """
             nonlocal position
             if not dialog.running:
-                if self.project and self.projList.factory is factory and self.project.id == project.id:
+                if (self.project and self.projList.factory is factory and self.project.id == project.id
+                        and self.ignoreRevision == ignore_revision):
                     self.loadComponents(self.project)
                 return
             if self.projList.factory is not factory:
@@ -737,7 +741,7 @@ class ProjWindow(QObject):
                 translate('PluginWorkflow', 'NO'))
         color = PROJECT_MATCHED_COLOR if confirmed else PROJECT_CANDIDATE_COLOR if found else PROJECT_UNMATCHED_COLOR
         if ignored:
-            text = projectIgnoreTexts(True)[2]
+            text = projectIgnoreTexts(True)[1]
             color = self.ui.palette().color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text).name()
         model.setData(index, text, Qt.ItemDataRole.DisplayRole)
         model.setData(index, QColor(color), Qt.ItemDataRole.ForegroundRole)
@@ -749,8 +753,6 @@ class ProjWindow(QObject):
             for row in range(model.rowCount()):
                 index = model.index(row, PROJECT_MATCH_STATUS_COLUMN)
                 self.updateMatchingStatus(model, index)
-                model.setData(model.index(row, PROJECT_IGNORED_COLUMN),
-                              projectIgnoreTexts(bool(index.data(PROJECT_IGNORED_ROLE)))[1], Qt.ItemDataRole.DisplayRole)
 
     def setComponentIgnored(self, component_id, ignored):
         """Save the context-menu exclusion and refresh tables and reservation totals.
@@ -764,12 +766,59 @@ class ProjWindow(QObject):
             if self.matchingLog is not None and self.matchingLog.running:
                 self.matchingLog.finish(cancelled=True)
             self.matchingResults.pop((self.project.id, component_id), None)
-            self.loadComponents(self.project)
+            self.ignoreRevision += 1
+            self.updateIgnoredRow(component_id, ignored)
             self.refreshReservationTotals()
             logger.debug('Ignore UI refreshed: component=%s ignored=%s', component_id, ignored)
         except Exception as exc:
             logger.exception('Component ignore update failed: component=%s', component_id)
             QMessageBox.critical(self.ui, *projectIgnoreErrorTexts(str(exc)))
+
+    def updateIgnoredRow(self, component_id, ignored):
+        """Update only the affected position, preserving table rows, cursor and scroll offsets.
+
+        @param component_id [int] Existing position ID; ignored [bool] Persisted exclusion state.
+        @return [None] Synchronize status, disabled styling and the unmatched queue in place.
+        """
+        if ignored:
+            self.ignoredComponentIds.add(component_id)
+        else:
+            self.ignoredComponentIds.discard(component_id)
+        self.matchingCandidates[component_id] = []
+        for row in range(self.componentsModel.rowCount()):
+            first = self.componentsModel.item(row, 0)
+            if first.data(Qt.ItemDataRole.UserRole) != component_id:
+                continue
+            for column in range(self.componentsModel.columnCount()):
+                item = self.componentsModel.item(row, column)
+                item.setData(ignored, PROJECT_IGNORED_ROLE)
+                item.setData(self.ui.palette().color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text)
+                             if ignored else None, Qt.ItemDataRole.ForegroundRole)
+            first.setData((), MATCHING_CANDIDATES_ROLE)
+            status = self.componentsModel.index(row, PROJECT_MATCH_STATUS_COLUMN)
+            confirmed = bool(status.data(MATCHING_CONFIRMED_ROLE))
+            self.componentsModel.setData(status, confirmed, MATCHING_STATUS_ROLE)
+            if not confirmed:
+                self.componentsModel.setData(status, '', MATCHING_LABEL_ROLE)
+            self.updateMatchingStatus(self.componentsModel, status)
+            unmatched_row = next((position for position in range(self.unmatchedModel.rowCount())
+                                  if self.unmatchedModel.item(position, 0).data(Qt.ItemDataRole.UserRole)
+                                  == component_id), None)
+            if ignored or confirmed:
+                if unmatched_row is not None:
+                    self.unmatchedModel.removeRow(unmatched_row)
+            elif unmatched_row is None:
+                preceding = {self.componentsModel.item(position, 0).data(Qt.ItemDataRole.UserRole)
+                             for position in range(row)}
+                insertion = sum(self.unmatchedModel.item(position, 0).data(Qt.ItemDataRole.UserRole) in preceding
+                                for position in range(self.unmatchedModel.rowCount()))
+                self.unmatchedModel.insertRow(insertion, [self.componentsModel.item(row, column).clone()
+                                                        for column in range(self.componentsModel.columnCount())])
+            if self.selectedComponentId == component_id:
+                self.selectComponentById(component_id)
+            logger.debug('Ignore row updated in place: component=%s row=%s ignored=%s', component_id, row, ignored)
+            return
+        logger.debug('Ignore row absent from current model: component=%s', component_id)
 
     def refreshReservationTotals(self):
         """Refresh the loaded catalog's aggregate reservation snapshot. @return [None]."""

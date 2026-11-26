@@ -1214,10 +1214,6 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Привязать</translation>
     </message>
     <message>
-      <source>No</source>
-      <translation>Нет</translation>
-    </message>
-    <message>
       <source>Parts</source>
       <translation>Детали</translation>
     </message>
@@ -1252,10 +1248,6 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>This component already has matches. Replace the match?</source>
       <translation>Для этого компонента уже есть сопоставления. Заменить сопоставление?</translation>
-    </message>
-    <message>
-      <source>Yes</source>
-      <translation>Да</translation>
     </message>
   </context>
   <context>
