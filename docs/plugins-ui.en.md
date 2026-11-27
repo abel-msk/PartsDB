@@ -2,10 +2,10 @@
 
 [Русская версия](plugins-ui.md)
 
-Updated: November 26, 2026. Plugin management, import execution, previews,
+Updated: November 27, 2026. Plugin management, import execution, previews,
 saving and manual matching are connected to the interface.
 
-Workflow: [installing and running importers (Russian)](plugin-runtime.md).
+Workflow: [installing and running importers](plugin-runtime.en.md).
 API: [plugin architecture (Russian)](plugin-architecture-and-api.md).
 Schema: [project imports (Russian)](database-migrations.md).
 
@@ -82,14 +82,14 @@ and a disabled grey **Ignored** status for excluded positions. The hidden
 `on_board` values remain in the model and participate in grouping. Tooltips show
 matching key text; internal identities stay in model roles.
 
-**Used Parts** shows every group. **Unmatched parts** (`no_matched_tbl`) contains
-only active `NO` rows. Selecting an active row previews its confirmed card or
+The sole **Used Parts** table shows every group, including `NO` rows without
+candidates or a link. Selecting an active row previews its confirmed card or
 first candidate. With no link or candidates, the first section matching `kind`
 and its descendant cards are loaded; unknown kinds clear the selectors.
 Selection does not save a link.
 When candidates exist, the right panel shows a **Candidates** dropdown. Choosing
 one updates the section, card and properties without saving a link. Without
-candidates, the dropdown and caption are hidden; component tables remain visible.
+candidates, the dropdown and caption are hidden; the component table remains visible.
 
 To link manually, select a project component, choose **Sections** and a card in
 **Parts** on the right, inspect **Properties**, and click **Link**. Card labels
@@ -111,8 +111,8 @@ the selected component's link.
 Importing does not change stock quantities. Reimporting preserves internal
 component IDs and links; changed requirements receive `needs_review=1`.
 
-Drag a header boundary to resize any visible column in either component table.
-Widths are saved separately for each table. Hidden columns retain their stored
+Drag a header boundary to resize any visible column in the component table.
+Widths are saved for the active database. Hidden columns retain their stored
 settings: their zero on-screen width is not written to the database. Persistence
 errors are logged without closing the application.
 
@@ -130,12 +130,15 @@ Right-click **Used Parts → Ignore / Do not ignore**. The existing **Status** c
 shows **Ignored** for excluded rows, including after restarting; there is no extra
 Ignore column. Toggling updates the row without resetting the cursor or scroll
 position. Ignored rows are disabled but still have a context menu; they are excluded
-from matching, the unmatched queue, reservations and purchases. The local flag
+from matching, reservations and purchases. The local flag
 survives reimport of retained positions. Confirmed links are retained.
 
 **Reserve parts** creates reservations and purchase shortages; its caption changes
 to **Release reservations**. Catalog **Reserved** totals include full reserved
-demand. Release is required before changing links or reimporting. Toggling Ignore
+demand. Release is required before manually changing links. Reimport remains
+available while reserved: removed positions release demand, changed quantities
+update it and new positions are added. Existing matches and Ignore are retained;
+purchases are reconciled atomically. Toggling Ignore
 on a reserved project atomically rebuilds its demand without releasing the project.
 See [reservation rules](project-reservations.en.md); purchase UI is not implemented.
 
@@ -207,3 +210,22 @@ In the reference editor, the first visible column of `b_types_tbl` uses the shar
 `<data_path>/el_icons`; **Save** commits the path to `BASIC_TYPES.icon`. Empty cells
 are allowed. **Cancel** discards pending changes and new PNG files.
 See [paths, saving and initial setup (Russian)](units-and-project-applications.md#что-даёт-базовый-тип-секции-и-назначенная-ему-единица-си).
+
+## Repeat imports and project details
+
+Reload Data retains internal IDs, stock links and local Ignore for surviving
+positions. Changed requirements may mark a link needs_review without replacing
+the chosen card. Only absent groups are removed; new groups are added. Regrouping
+keeps different saved links and Ignore states separate. When a group splits by
+footprint, surviving source members inherit their previous local choices.
+
+Every successfully saved initial or repeat import updates PROJECTS.last_imported_at
+in UTC. d_proj_refrash_date and d_proj_imp_date display it in local time using
+the selected language's short format: for example, 27.11.2026 14:05 in Russian
+or 11/27/26 2:05 PM in English (US). System retains the OS region when its language
+is supported. Switching language immediately reformats both fields without
+changing the stored timestamp. d_proj_plugin_name shows the importer name from
+installed plugin metadata.
+Cancelling the preview or failing the save retains the previous date, requirements,
+links, Ignore, reservations and purchases. No selected project clears the details.
+Checks: tests/test_project_reload.py.

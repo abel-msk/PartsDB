@@ -2,13 +2,16 @@
 
 [Русская версия](project-reservations.md)
 
-Updated: November 26, 2026. Application schema **14**.
+Updated: November 27, 2026. Application schema **14**.
 
 ## Reserve and release
 
 **Reserve parts** (`reserve_cmd`) writes demand only when clicked.
 `PROJECTS.reserved` persists the state across restarts. The button then becomes
-**Release reservations**. Reserving an already reserved project creates no duplicates.
+**Release reservations**. `d_reserv_status` displays **Reserved** or **Not reserved**
+in the interface language and updates when the language changes. No selected
+project displays `--`; loading a project reads its persisted reservation state.
+Reserving an already reserved project creates no duplicates.
 
 Each matched active position creates a `PROJECT_RESERVATIONS` row containing
 the project, project component, catalog card and full required `quantity`.
@@ -45,7 +48,10 @@ rows for their entire demand without a catalog reference. There is no purchase U
 
 ## Project changes and Ignore
 
-Release reservations before changing stock matches or reimporting requirements.
+Release reservations before manually changing stock matches. Reimport is allowed
+for reserved projects: saved links and Ignore survive, removed positions release
+demand, and quantities follow the new source. Reservations and purchases are
+reconciled in the same transaction as the import.
 Deleting a project removes its reservations and purchases while retaining stock
 cards. Reserved catalog cards cannot be deleted.
 

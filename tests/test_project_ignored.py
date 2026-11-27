@@ -142,7 +142,6 @@ class IgnoredProjectPartsTests(unittest.TestCase):
         self.assertEqual(index.data(), 'Ignored')
         self.assertTrue(index.data(PROJECT_IGNORED_ROLE))
         self.assertFalse(controller.componentsModel.flags(index) & Qt.ItemFlag.ItemIsEnabled)
-        self.assertEqual(controller.unmatchedModel.rowCount(), 1)
         self.assertEqual(controller.componentsModel.index(0, 0).data(), 'Ignored')
         self.assertEqual(controller.catalogModel.rowCount(), 0)
         window.languageManager.setLanguage('ru')
@@ -156,7 +155,6 @@ class IgnoredProjectPartsTests(unittest.TestCase):
         index = controller.componentsModel.index(0, PROJECT_MATCH_STATUS_COLUMN)
         self.assertEqual(index.data(), 'NO')
         self.assertTrue(controller.componentsModel.flags(index) & Qt.ItemFlag.ItemIsEnabled)
-        self.assertEqual(controller.unmatchedModel.rowCount(), 2)
 
     def test_explicit_matching_never_visits_ignored_rows_and_saves_active_results(self):
         """Filter the matching pass and retain complete-snapshot validation for active rows."""

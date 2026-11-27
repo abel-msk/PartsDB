@@ -51,11 +51,18 @@ class ProjectRepository:
         return self.scheme.loadProjectComponents(project_id)
 
     def changes(self, project, project_id=None):
-        """Compare an ImportedProject to an existing int ID; None means a new project."""
+        """Compare incoming groups while preserving the existing local-state boundaries.
+
+        @param project [ImportedProject] Validated importer result.
+        @param project_id [int, None] Existing project; None previews a new project.
+        @return [ImportChanges] Added, changed, removed and unchanged group references.
+        """
         project_to_dict(project)
         previous = self._rows(project_id)
         added, changed, unchanged = [], [], []
-        for row in groupedComponents([component_row(component) for component in project.components]):
+        rows = groupedComponents([component_row(component) for component in project.components],
+                                 previous=previous, matches=self.matches(project_id) if project_id is not None else {})
+        for row in rows:
             old = takePreviousComponent(previous, row)
             if old is None:
                 added.append(row['reference'])
@@ -70,10 +77,13 @@ class ProjectRepository:
     def save(self, project, plugin_id, source_uri, project_id=None):
         """Validate ImportedProject, delegate atomic save and return its int database ID.
 
-        plugin_id/source_uri are strings; project_id is int or None for a new card.
+        @param project [ImportedProject] Full source result, before database grouping.
+        @param plugin_id [str] Importer identity; source_uri [str] Source passed to it.
+        @param project_id [int, None] Existing project, or None for a new card.
+        @return [int] Saved project identity after the atomic import and demand reconciliation.
         """
         project = project_from_dict(project_to_dict(project))
-        rows = groupedComponents([component_row(component) for component in project.components])
+        rows = [component_row(component) for component in project.components]
         metadata = dict(name=project.name, descr=project.description, external_id=project.external_id,
                         properties_json=json_text(project.properties))
         try:

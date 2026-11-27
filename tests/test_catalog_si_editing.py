@@ -83,9 +83,12 @@ class CatalogSiEditingTests(unittest.TestCase):
         self.assertIsInstance(editor,QComboBox)
         choices=[editor.itemText(i) for i in range(editor.count())]
         self.assertIn('R',choices)
-        self.assertIn('kR',choices)
+        _, units = UnitsDataStore(self.factory.scheme).sectionUnits(section.recId)
+        kilo = next(unit for unit in units if unit[5] == 1000)
+        from ElTranslations import currentLanguage
+        self.assertIn(UnitsDataStore.displayMarker(kilo[3], UnitsDataStore.markerTranslations([kilo], {}), currentLanguage()), choices)
         self.assertNotIn('F',choices)
-        editor.setCurrentText('kR')
+        editor.selectValue('kR')
         delegate.setModelData(editor,model,index)
         self.assertEqual(model.parts[0]['reduced_val'],1000)
 

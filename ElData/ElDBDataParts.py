@@ -125,3 +125,12 @@ def searchParts(factory, pattern):
 def reservedQuantities(factory):
     """Read catalog demand. @param factory [DBFactory]. @return [dict[int,int]] Reserved totals."""
     return factory.scheme.reservedQuantities()
+
+
+def sectionPaths(factory):
+    """Read complete section paths for catalog search results.
+
+    @param factory [DBFactory] Active catalog factory.
+    @return [dict[int, str]] Slash-separated section names by ID.
+    """
+    return factory.scheme.sectionPaths()

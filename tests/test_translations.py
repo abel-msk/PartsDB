@@ -156,7 +156,7 @@ class TestLiveTranslations(unittest.TestCase):
 
         @return [None] Complete the setup, cleanup or assertions."""
         table = self.window.partsTable
-        fields = list(__import__("ElData.ElDBScheme", fromlist=["ELEMENT_FIELDS"]).ELEMENT_FIELDS)[2:]
+        fields = list(__import__("ElData.ElDBScheme", fromlist=["PART_TBL_COLUMN_TYPES"]).PART_TBL_COLUMN_TYPES)[2:]
         self.switch("ru")
         model = table.tableModel
         self.assertEqual(model.headerData(fields.index("part_num"), Qt.Orientation.Horizontal,
@@ -238,8 +238,7 @@ class TestLiveTranslations(unittest.TestCase):
             self.assertEqual(window.label.text(), "Папки проектов")
             self.assertEqual(window.proj_add_cmd.text(), "Добавить проект")
             self.assertEqual(window.d_prj_reload_cmd.text(), "Обновить данные")
-            self.assertEqual(window.prj_parts.itemText(window.prj_parts.indexOf(window.prj_parts_lt2)),
-                             "Несопоставленные детали")
+            self.assertIs(window.prj_parts_all.model(), window.projWindow.componentsModel)
             self.assertEqual(apps.ui.saveBtn.text(), "Сохранить")
             self.assertEqual(headers.ui.label.text(), "Раздел:")
             self.assertEqual(headers.ui.icon_selector.itemText(0),
@@ -249,8 +248,7 @@ class TestLiveTranslations(unittest.TestCase):
             self.assertEqual(window.label.text(), "Projects Folders")
             self.assertEqual(window.proj_add_cmd.text(), "Add Project")
             self.assertEqual(window.d_prj_reload_cmd.text(), "Reload Data")
-            self.assertEqual(window.prj_parts.itemText(window.prj_parts.indexOf(window.prj_parts_lt2)),
-                             "Unmatched parts")
+            self.assertIs(window.prj_parts_all.model(), window.projWindow.componentsModel)
             self.assertEqual(apps.ui.saveBtn.text(), "Save")
             self.assertEqual(headers.ui.label.text(), "Section:")
 

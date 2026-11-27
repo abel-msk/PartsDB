@@ -55,7 +55,6 @@ class ExplicitMatchingTests(unittest.TestCase):
         controller=self.window.projWindow
         with mock.patch.object(PartsMatching,'findCandidates',side_effect=AssertionError('automatic matching')):
             controller.refresh()
-        self.assertEqual(controller.unmatchedModel.rowCount(),2)
         before=list(self.factory.scheme.db.conn.iterdump())
         self.window.d_proj_link_cmd.click()
         dialog=controller.matchingLog
@@ -67,7 +66,6 @@ class ExplicitMatchingTests(unittest.TestCase):
         self.assertIn('R1 | 1K',log)
         self.assertIn('R2 | 7K',log)
         self.assertIn('No match',log)
-        self.assertEqual(controller.unmatchedModel.rowCount(),1)
         self.window.languageManager.setLanguage('ru')
         app.processEvents()
         self.assertEqual(dialog.windowTitle(),'Сопоставление компонентов')
@@ -215,11 +213,11 @@ class ExplicitMatchingTests(unittest.TestCase):
         self.assertTrue(statuses['R1'].data(MATCHING_CONFIRMED_ROLE))
         self.assertEqual(statuses['R2'].data(), 'NO')
         self.assertFalse(statuses['R2'].data(MATCHING_CONFIRMED_ROLE))
-        for view in (fresh.prj_parts_all, fresh.no_matched_tbl):
+        for view in (fresh.prj_parts_all,):
             self.assertTrue(view.isColumnHidden(PROJECT_ON_BOARD_COLUMN))
         controller.refresh()
         controller.retranslate()
-        for view in (fresh.prj_parts_all, fresh.no_matched_tbl):
+        for view in (fresh.prj_parts_all,):
             self.assertTrue(view.isColumnHidden(PROJECT_ON_BOARD_COLUMN))
 
     def test_native_database_dialog_cancel_and_file_selection(self):

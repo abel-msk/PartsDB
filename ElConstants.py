@@ -15,7 +15,6 @@ PROJECT_TABLE_FIELDS = ('stock_part', 'reference', 'kind', 'value_raw', 'footpri
 PROJECT_ON_BOARD_COLUMN = PROJECT_TABLE_FIELDS.index('on_board')
 PROJECT_TABLE_DEFAULT_WIDTH = 100
 PROJECT_TABLE_ALL = 'project_components'
-PROJECT_TABLE_UNMATCHED = 'project_unmatched'
 
 # Reference editor columns and initial SI units; multiply converts to the base unit.
 UNIT_FIELDS = ('id', 'name', 'name_ru', 'marker', 'marker_ru', 'multiply', 'base_unit_id')
@@ -70,6 +69,7 @@ PROJECT_UNMATCHED_COLOR = '#d32f2f'
 COMPONENT_GROUP_FIELDS = ('kind', 'value_raw', 'footprint', 'model', 'on_board', 'dnp')
 COMPONENT_MEMBER_IDS = 'source_external_ids'
 COMPONENT_MEMBER_REFERENCES = 'source_references'
+COMPONENT_PREVIOUS_ID = '_previous_component_id'
 BASIC_TYPE_ICONS_DIR = 'el_icons'
 BASIC_TYPE_ICON_COLUMN = BASIC_TYPE_FIELDS.index('icon')
 BASIC_TYPE_ICON_NAMES = {

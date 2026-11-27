@@ -1,6 +1,6 @@
 from ElTranslations import translate
 from ElTranslations import TranslatedDialogMixin, defaultHeaderText
-from ElWindowTexts import headerEditDialogTexts
+from ElWindowTexts import headerEditDialogTexts, headerEditColumnTexts
 from PyQt6.QtCore import QT_TRANSLATE_NOOP
 # from PyQt6 import QtCore
 from PyQt6.QtCore import Qt, QModelIndex, QVariant, QObject, QSize, pyqtSignal
@@ -45,6 +45,7 @@ COLUMNS_DICT = {
     "display": "TEXT",
     "hidden": "BOOL",
     "is_key": "BOOL",
+    "auto_si": "BOOL",
     "sort": "BOOL",
     "align": "TEXT"
 }
@@ -84,7 +85,7 @@ class HeaderTableModel(QtCore.QAbstractTableModel):
         self.columnsList = list(COLUMNS_DICT.keys())
         self.rowsList = []
         self.dataAr = []
-        for filedName in ElDBScheme.ELEMENT_FIELDS.keys():
+        for filedName in ElDBScheme.PART_TBL_COLUMN_TYPES.keys():
             if filedName != "id" and filedName != "type_id":
                 self.rowsList.append(filedName)
         self.rows = 0
@@ -195,13 +196,7 @@ class HeaderTableModel(QtCore.QAbstractTableModel):
         @return [str, QVariant, None] Header caption, font or no supported value."""
         if role == Qt.ItemDataRole.DisplayRole:
             if orientation == Qt.Orientation.Horizontal:
-                labels = {"field_name": QT_TRANSLATE_NOOP("PartsDB", "Field"),
-                          "display": QT_TRANSLATE_NOOP("PartsDB", "Title"),
-                          "hidden": QT_TRANSLATE_NOOP("PartsDB", "Hidden"),
-                          "is_key": QT_TRANSLATE_NOOP("PartsDB", "Key value"),
-                          "sort": QT_TRANSLATE_NOOP("PartsDB", "Sortable"),
-                          "align": QT_TRANSLATE_NOOP("PartsDB", "Alignment")}
-                return translate("PartsDB", labels[self.columnsList[section]])
+                return headerEditColumnTexts()[self.columnsList[section]]
         elif role == Qt.ItemDataRole.FontRole:
             font = QFont()
             font.setBold(True)

@@ -2,14 +2,14 @@
 
 [Русская версия](database-migrations.md)
 
-Updated: November 26, 2026. Current schema version: **14**.
+Updated: November 27, 2026. Current schema version: **15**.
 This document covers every upgrade step. Fields, constraints, reference data and
 storage examples are in the [table reference](database-schema.en.md).
 
 ## Upgrade mechanism
 
 The implementation is `DBScheme.migrate()`, `_migrate_to_2` through
-`_migrate_to_14` and `MIGRATIONS` in `ElData/ElDBScheme.py`. The connection,
+`_migrate_to_15` and `MIGRATIONS` in `ElData/ElDBScheme.py`. The connection,
 transactions and metadata driver is `ElData/ElDBConnect.py`; see its
 [detailed API](sqlite-driver.md) (Russian).
 
@@ -20,7 +20,7 @@ step; after a failure, the next open resumes from the last completed version.
 A newer database is not downgraded: the application logs a warning and skips migrations.
 
 Steps check whether columns exist or a type already has its expected definition.
-Reopening an upgraded database does not reset user edits. Steps 4–12 and 14 commit
+Reopening an upgraded database does not reset user edits. Steps 4–12 and 14–15 commit
 their changes and version together. Steps 2 and 3 use individually committed
 operations rather than a single transaction and are designed for safe retry.
 Step 13 atomically creates reservation structures; the common migration runner
@@ -192,6 +192,15 @@ project atomically rebuilds its demand and purchases. The migration itself does
 not toggle positions or recalculate stock.
 
 Implementation: `_migrate_to_14`. See [using Ignore](parts-matching.en.md#ignoring-project-positions).
+
+## 14 → 15: catalog dates and Auto SI
+
+Add nullable PARTS.created_at and PARTS.modified_at TEXT fields and HEADERS.auto_si
+BOOLEAN when absent. Commit DDL and version 15 together; retry retains existing
+columns and values. Existing dates remain NULL because their history is unknown.
+Existing user headers are not rewritten or automatically marked Auto SI. Built-in
+headers default to Auto SI for units and reduced_val_units; only test database
+headers were explicitly marked. Implementation: `_migrate_to_15`.
 
 ## Verification
 

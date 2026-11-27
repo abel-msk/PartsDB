@@ -205,6 +205,10 @@ p, li { white-space: pre-wrap; }
       <translation>Каталог</translation>
     </message>
     <message>
+      <source>Currnet Orders</source>
+      <translation>Текущие заказы</translation>
+    </message>
+    <message>
       <source>Delete</source>
       <translation>Удалить</translation>
     </message>
@@ -219,6 +223,10 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Electronic parts workbench</source>
       <translation>Склад электронных компонентов</translation>
+    </message>
+    <message>
+      <source>From  Projects</source>
+      <translation>Из проектов</translation>
     </message>
     <message>
       <source>Imported by</source>
@@ -237,6 +245,22 @@ p, li { white-space: pre-wrap; }
       <translation>Открыть приложение</translation>
     </message>
     <message>
+      <source>Order History</source>
+      <translation>История заказов</translation>
+    </message>
+    <message>
+      <source>Order complete</source>
+      <translation>Заказ выполнен</translation>
+    </message>
+    <message>
+      <source>Order datails</source>
+      <translation>Сведения о заказе</translation>
+    </message>
+    <message>
+      <source>Order selected part</source>
+      <translation>Заказать выбранную деталь</translation>
+    </message>
+    <message>
       <source>Parts</source>
       <translation>Детали</translation>
     </message>
@@ -245,12 +269,16 @@ p, li { white-space: pre-wrap; }
       <translation>Детали каталога</translation>
     </message>
     <message>
-      <source>Parts not in store</source>
-      <translation>Детали не на складе</translation>
+      <source>Parts to be puchased</source>
+      <translation>Детали для закупки</translation>
     </message>
     <message>
       <source>Project Name</source>
       <translation>Название проекта</translation>
+    </message>
+    <message>
+      <source>Project parts</source>
+      <translation>Детали проекта</translation>
     </message>
     <message>
       <source>Projects</source>
@@ -269,6 +297,10 @@ p, li { white-space: pre-wrap; }
       <translation>Свойства</translation>
     </message>
     <message>
+      <source>Purchases</source>
+      <translation>Закупки</translation>
+    </message>
+    <message>
       <source>Refresh date</source>
       <translation>Дата обновления</translation>
     </message>
@@ -283,6 +315,10 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Remove project</source>
       <translation>Удалить проект</translation>
+    </message>
+    <message>
+      <source>Reservation status</source>
+      <translation>Статус резервирования</translation>
     </message>
     <message>
       <source>Reserve parts</source>
@@ -301,8 +337,8 @@ p, li { white-space: pre-wrap; }
       <translation>Разделы</translation>
     </message>
     <message>
-      <source>Used Parts</source>
-      <translation>Используемые детали</translation>
+      <source>Track</source>
+      <translation>Отслеживать</translation>
     </message>
     <message>
       <source>_</source>
@@ -429,6 +465,10 @@ p, li { white-space: pre-wrap; }
       <translation>Автоматически (из родительского раздела / по правилу)</translation>
     </message>
     <message>
+      <source>Auto SI</source>
+      <translation>Авто СИ</translation>
+    </message>
+    <message>
       <source>Basic type:</source>
       <translation>Базовый тип:</translation>
     </message>
@@ -479,6 +519,10 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Create new database</source>
       <translation>Создание базы</translation>
+    </message>
+    <message>
+      <source>Created at</source>
+      <translation>Дата создания</translation>
     </message>
     <message>
       <source>Currency</source>
@@ -685,6 +729,10 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>Manage plugins</source>
       <translation>Управление плагинами</translation>
+    </message>
+    <message>
+      <source>Modified at</source>
+      <translation>Дата изменения</translation>
     </message>
     <message>
       <source>No application configured to open this document</source>
@@ -1080,10 +1128,6 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Без изменений</translation>
     </message>
     <message>
-      <source>Unmatched parts</source>
-      <translation>Несопоставленные детали</translation>
-    </message>
-    <message>
       <source>Value</source>
       <translation>Значение</translation>
     </message>
@@ -1214,6 +1258,10 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Привязать</translation>
     </message>
     <message>
+      <source>Not reserved</source>
+      <translation>Не зарезервировано</translation>
+    </message>
+    <message>
       <source>Parts</source>
       <translation>Детали</translation>
     </message>
@@ -1232,6 +1280,10 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>Reserve parts</source>
       <translation>Зарезервировать детали</translation>
+    </message>
+    <message>
+      <source>Reserved</source>
+      <translation>Зарезервировано</translation>
     </message>
     <message>
       <source>Reset</source>

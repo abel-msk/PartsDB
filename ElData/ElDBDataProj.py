@@ -15,14 +15,25 @@ def saveColumnWidths(factory, table_name, widths):
     factory.scheme.saveProjectColumnWidths(table_name, widths)
 
 
-def groupedComponents(rows):
+def groupedComponents(rows, previous=None, matches=None):
     """Aggregate accepted import rows independently of their graphical symbol IDs.
 
     @param rows [list[dict]] Raw component rows; missing in_bom means already accepted.
-    @return [list[dict]] One row per exact identity and assembly state, with quantity and member lists.
+    @param previous [dict, None] Existing groups keyed by external ID for preserving local states.
+    @param matches [dict, None] Confirmed links keyed by existing component ID.
+    @return [list[dict]] Grouped requirements, source members and optional previous-group identity.
     """
     import json
-    from ElConstants import COMPONENT_GROUP_FIELDS, COMPONENT_MEMBER_IDS, COMPONENT_MEMBER_REFERENCES
+    from ElConstants import (COMPONENT_GROUP_FIELDS, COMPONENT_MEMBER_IDS, COMPONENT_MEMBER_REFERENCES,
+                             COMPONENT_PREVIOUS_ID)
+    previous = previous or {}
+    matches = matches or {}
+    members_to_previous, previous_by_key = {}, {}
+    for existing in previous.values():
+        for member in json.loads(existing['properties_json']).get(COMPONENT_MEMBER_IDS, [existing['external_id']]):
+            members_to_previous[member] = existing
+        key = tuple(existing.get(field) or '' for field in COMPONENT_GROUP_FIELDS)
+        previous_by_key.setdefault(key, []).append(existing)
     groups = {}
     logger.debug('Grouping imported components: rows=%s fields=%s; symbol_id ignored',
                  len(rows), COMPONENT_GROUP_FIELDS)
@@ -31,11 +42,22 @@ def groupedComponents(rows):
             logger.debug('Skipping component outside BOM: reference=%s', source['reference'])
             continue
         key = tuple(source.get(field) or '' for field in COMPONENT_GROUP_FIELDS)
+        owner = members_to_previous.get(source['external_id'])
+        if owner is None and key in previous_by_key:
+            existing = previous_by_key[key]
+            states = {(matches.get(item['id'], {}).get('part_id'), bool(item['ignored'])) for item in existing}
+            if len(states) == 1:
+                owner = existing[0]
+        if previous:
+            local_state = (matches.get(owner['id'], {}).get('part_id'), bool(owner['ignored'])) if owner else (None, False)
+            key += local_state
         properties = json.loads(source['properties_json'])
         identifiers = properties.get(COMPONENT_MEMBER_IDS, [source['external_id']])
         references = properties.get(COMPONENT_MEMBER_REFERENCES, [source['reference']])
         if key not in groups:
             row = dict(source)
+            if owner is not None:
+                row[COMPONENT_PREVIOUS_ID] = owner['id']
             row.pop('in_bom', None)
             row['quantity'] = 0
             groups[key] = row, properties, [], []
@@ -58,14 +80,14 @@ def groupedComponents(rows):
 
 
 def takePreviousComponent(previous, row):
-    """Remove the existing group sharing an anchor or a surviving source member.
+    """Claim an existing group by anchor, surviving member or retained local-state owner.
 
     @param previous [dict[str, dict]] Mutable rows keyed by representative external ID.
     @param row [dict] Incoming grouped row containing source member metadata.
     @return [dict, None] Existing row, removed exactly once from the supplied mapping.
     """
     import json
-    from ElConstants import COMPONENT_MEMBER_IDS
+    from ElConstants import COMPONENT_MEMBER_IDS, COMPONENT_PREVIOUS_ID
     old = previous.pop(row['external_id'], None)
     if old is not None:
         return old
@@ -73,6 +95,8 @@ def takePreviousComponent(previous, row):
     key = next((key for key, existing in previous.items()
                 if members.intersection(json.loads(existing['properties_json']).get(
                     COMPONENT_MEMBER_IDS, [existing['external_id']]))), None)
+    if key is None and row.get(COMPONENT_PREVIOUS_ID) is not None:
+        key = next((key for key, existing in previous.items() if existing['id'] == row[COMPONENT_PREVIOUS_ID]), None)
     return previous.pop(key, None)
 
 

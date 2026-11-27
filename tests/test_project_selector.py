@@ -66,8 +66,8 @@ class ProjectSelectorTests(unittest.TestCase):
         self.fail('Catalog card missing')
 
     def test_keys_properties_link_and_row_synchronization(self):
-        """Join keys, hide private fields and persist a link from the unmatched table."""
-        self.window.no_matched_tbl.setCurrentIndex(self.controller.unmatchedModel.index(0, 2))
+        """Join keys, hide private fields and persist a link from the component table."""
+        self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 2))
         self.assertEqual(self.window.section_list.currentData(), self.section.recId)
         self.choose(self.first)
         self.assertEqual(self.window.parts_list.currentIndex().data(), 'First 1.0')
@@ -85,10 +85,18 @@ class ProjectSelectorTests(unittest.TestCase):
                           for row in range(self.controller.propertyModel.rowCount())], values)
         self.window.p_link_cmd.click()
         self.assertEqual(self.repo.matches(self.project_id)[self.component_id]['part_id'], self.first.id)
-        self.assertEqual(self.controller.unmatchedModel.rowCount(), 0)
         self.choose(self.second)
         self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 2))
         self.assertEqual(self.window.parts_list.currentIndex().data(Qt.ItemDataRole.UserRole).id, self.first.id)
+
+    def test_project_component_table_keeps_all_rows_after_form_regeneration(self):
+        """Keep unmatched positions in the sole Used Parts table.
+
+        @return [None] Verify the direct component table binding and visible NO status.
+        """
+        self.assertIs(self.window.prj_parts_all.model(), self.controller.componentsModel)
+        self.assertEqual(self.controller.componentsModel.rowCount(), 1)
+        self.assertEqual(self.controller.componentsModel.index(0, 0).data(), 'NO')
 
     def propertyIndex(self, field):
         """Find a property's value cell. @param field [str] Catalog field name. @return [QModelIndex]."""
@@ -165,19 +173,18 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertEqual(combo.count(), 0)
 
     def test_row_without_candidates_hides_only_candidate_controls(self):
-        """Selecting an unmatched row hides the dropdown and caption, preserving both tables."""
+        """Selecting an unmatched row hides the dropdown and caption, preserving the component table."""
         from ElData.ElDBDataParts import CatalogMatch
         self.controller.matchingCandidates[self.component_id] = [
             CatalogMatch(self.first.id, self.child.recId, 'First', ('part_num',))]
         self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 0))
         self.assertFalse(self.window.candidats_list.isHidden())
         self.controller.matchingCandidates[self.component_id] = []
-        self.window.no_matched_tbl.setCurrentIndex(self.controller.unmatchedModel.index(0, 0))
+        self.controller.selectComponent(self.controller.componentsModel.index(0, 0))
         self.assertTrue(self.window.candidats_list.isHidden())
         self.assertTrue(self.window.candidat_lbl.isHidden())
         self.assertEqual(self.window.candidats_list.count(), 0)
         self.assertFalse(self.window.prj_parts_all.isHidden())
-        self.assertFalse(self.window.no_matched_tbl.isHidden())
 
     def test_missing_selection_and_replacement_confirmation(self):
         """Warn about absent choices and retain the existing link when replacement is rejected."""
@@ -213,13 +220,13 @@ class ProjectSelectorTests(unittest.TestCase):
         from ElData.ElDBDataParts import CatalogMatch
         self.controller.matchingCandidates[self.component_id] = [
             CatalogMatch(self.first.id, self.child.recId, 'First', ('part_num',))]
-        self.window.no_matched_tbl.setCurrentIndex(self.controller.unmatchedModel.index(0, 0))
+        self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 0))
         self.assertEqual(self.window.parts_list.currentIndex().data(Qt.ItemDataRole.UserRole).id, self.first.id)
         with mock.patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.No) as question:
             self.window.p_link_cmd.click()
         question.assert_called_once()
         self.assertEqual(self.repo.matches(self.project_id), {})
-        self.window.no_matched_tbl.clearSelection()
+        self.window.prj_parts_all.clearSelection()
         with mock.patch.object(QMessageBox, 'warning') as warning:
             self.window.p_link_cmd.click()
         warning.assert_called_once()
@@ -227,7 +234,7 @@ class ProjectSelectorTests(unittest.TestCase):
 
     def test_switching_database_clears_catalog_cards_and_component(self):
         """Repopulate the shared selector without carrying IDs or cards into another database."""
-        self.window.no_matched_tbl.setCurrentIndex(self.controller.unmatchedModel.index(0, 0))
+        self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 0))
         self.choose(self.first)
         other = DBFactory(str(self.root / 'other.sqlite'))
         self.addCleanup(other.disconnect)
@@ -260,7 +267,7 @@ class ProjectSelectorTests(unittest.TestCase):
 
     def test_search_reset_sort_and_reservation_controls(self):
         """Keep both searches independent, restore the sidebar on Reset and persist reservation state."""
-        self.window.no_matched_tbl.setCurrentIndex(self.controller.unmatchedModel.index(0, 0))
+        self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 0))
         header = self.child.refreshHeaders()['value']
         header['sort'] = True
         header.save()
@@ -367,3 +374,25 @@ class ProjectSelectorTests(unittest.TestCase):
         self.window.searchBtn.click()
         self.assertEqual(self.window.partsTable.tableModel.rowCount(), 2)
         self.assertEqual(self.controller.catalogModel.rowCount(), 0)
+
+    def test_reservation_status_follows_state_language_reload_and_empty_selection(self):
+        """Show reservation state, retranslate immediately and reload persisted changes."""
+        self.assertEqual(self.window.d_reserv_status.text(), 'Not reserved')
+        self.window.reserve_cmd.click()
+        self.assertEqual(self.window.d_reserv_status.text(), 'Reserved')
+        self.window.languageManager.setLanguage('ru')
+        app.processEvents()
+        self.assertEqual(self.window.d_reserv_status.text(), 'Зарезервировано')
+        self.controller.refresh()
+        self.assertEqual(self.window.d_reserv_status.text(), 'Зарезервировано')
+        self.window.reserve_cmd.click()
+        self.assertEqual(self.window.d_reserv_status.text(), 'Не зарезервировано')
+        self.window.languageManager.setLanguage('en')
+        app.processEvents()
+        self.assertEqual(self.window.d_reserv_status.text(), 'Not reserved')
+        project = self.controller.project
+        self.controller.onProjectSelected(None)
+        self.assertEqual(self.window.d_reserv_status.text(), '--')
+        self.factory.scheme.setProjectReserved(project.id, True)
+        self.controller.onProjectSelected(project)
+        self.assertEqual(self.window.d_reserv_status.text(), 'Reserved')

@@ -234,8 +234,8 @@ class CatalogKeysTests(unittest.TestCase):
         dialog.close()
 
     def test_resizing_each_project_column_preserves_hidden_widths(self):
-        """Resize every visible field in both tables without saving zero widths for hidden fields."""
-        for table_name in ('project_components', 'project_unmatched'):
+        """Resize every visible field in the component table without saving zero widths for hidden fields."""
+        for table_name in ('project_components',):
             ElDBDataProj.saveColumnWidths(self.factory, table_name, {'on_board': 144})
             view = QTableView()
             self.addCleanup(view.close)

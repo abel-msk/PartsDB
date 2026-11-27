@@ -136,6 +136,10 @@ class TestMigrate(unittest.TestCase):
             conn.close()
 
     def test_adds_position_column(self):
+        """Migrate historical fields and add the Auto SI setting without rewriting rows.
+
+        @return [None] Verify the legacy migration contract.
+        """
         self.openScheme().migrate()
         columns = [r[1] for r in self.rows("PRAGMA table_info(HEADERS);")]
         self.assertEqual(columns, HEADER_FLD_NAMES)
@@ -176,6 +180,10 @@ class TestMigrate(unittest.TestCase):
         self.assertNotIn("position", [r[1] for r in self.rows("PRAGMA table_info(HEADERS);")])
 
     def test_DBFactory_migrates_existing_db(self):
+        """Load a legacy catalog after migrating its structure.
+
+        @return [None] Verify historical position defaults through the factory.
+        """
         factory = DBFactory(self.dbFile)
         try:
             headers = factory.getHeadersByType(1)

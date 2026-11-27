@@ -282,7 +282,7 @@ class PartsMatchingTests(unittest.TestCase):
     def test_project_model_displays_key_text_and_retains_all_candidate_ids_without_confirming(self):
         """Show the first candidate key, keep hidden IDs and preserve explicit match semantics.
 
-        @return [None] Verify both table roles, unmatched state and ID-free displayed text.
+        @return [None] Verify candidate roles, component status and ID-free displayed text.
         """
         section = self.section('Capacitors', 2)
         first = self.part(section, value=100, units='nF', package='0805')
@@ -306,15 +306,13 @@ class PartsMatchingTests(unittest.TestCase):
         self.assertEqual(model.item(0, 0).data(MATCHING_CANDIDATES_ROLE), (first.id, second.id))
         component_id = model.item(0, 0).data(Qt.ItemDataRole.UserRole)
         self.assertIsNotNone(component_id)
-        self.assertEqual(controller.unmatchedModel.rowCount(), 0)
         self.assertEqual(repo.matches(project_id), {})
         repo.set_match(component_id, second.id)
         controller.refresh()
         self.assertEqual(model.item(0, 0).text(), 'YES')
         self.assertEqual(model.item(0, 0).data(MATCHING_LABEL_ROLE), '100.0')
-        self.assertEqual(controller.unmatchedModel.rowCount(), 0)
 
-    def test_status_buttons_filter_missing_rows_and_emit_component_identity(self):
+    def test_status_cells_preserve_all_rows_and_component_identity(self):
         """Distinguish unsaved candidates, confirmed YES and missing NO while retaining click identities.
 
         @return [None] Verify colors, filtering and clicks without modifying saved matches.
@@ -340,8 +338,6 @@ class PartsMatchingTests(unittest.TestCase):
         requested = []
         controller.matchingRequested.connect(requested.append)
         self.assertEqual(controller.componentsModel.rowCount(), 3)
-        self.assertEqual(controller.unmatchedModel.rowCount(), 1)
-        self.assertEqual(controller.unmatchedModel.item(0, 1).text(), 'R2')
         before = list(self.conn.iterdump())
         for row in range(controller.componentsModel.rowCount()):
             model = controller.componentsModel
@@ -356,18 +352,17 @@ class PartsMatchingTests(unittest.TestCase):
             self.assertEqual(index.data(Qt.ItemDataRole.ForegroundRole).name(), PROJECT_MATCHED_COLOR if confirmed else PROJECT_CANDIDATE_COLOR if found else PROJECT_UNMATCHED_COLOR)
             window.prj_parts_all.setCurrentIndex(index)
             self.assertEqual(controller.selectedComponentId, identities[reference])
-        index = controller.unmatchedModel.index(0, 0)
-        self.assertIsNone(window.no_matched_tbl.indexWidget(index))
+        index = controller.componentsModel.index(1, 0)
+        self.assertIsNone(window.prj_parts_all.indexWidget(index))
         self.assertEqual(index.data(), 'NO')
         self.assertEqual(index.data(Qt.ItemDataRole.ForegroundRole).name(), PROJECT_UNMATCHED_COLOR)
-        window.no_matched_tbl.setCurrentIndex(index)
+        window.prj_parts_all.setCurrentIndex(index)
         self.assertEqual(controller.selectedComponentId, identities['R2'])
         controller.retranslate()
         self.assertEqual(index.data(), 'NO')
         self.assertEqual(list(self.conn.iterdump()), before)
         controller.onProjectSelected(None)
         self.assertEqual(controller.componentsModel.rowCount(), 0)
-        self.assertEqual(controller.unmatchedModel.rowCount(), 0)
 
     def test_part_number_compares_shortest_nonempty_value_in_both_directions(self):
         """Ignore a longer model suffix only for part_num, including SI-like source values.

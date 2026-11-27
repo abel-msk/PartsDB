@@ -2,7 +2,7 @@
 
 [Русская версия](parts-matching.md)
 
-Updated: November 26, 2026. The algorithm is implemented in
+Updated: November 27, 2026. The algorithm is implemented in
 [ElPartsMatching.py](../ElPartsMatching.py), class `PartsMatching`.
 
 For step-by-step comparisons and tables of accepted and rejected matches, see
@@ -24,7 +24,7 @@ the mounting types are compatible.
 - Populate the catalog. Assign a suitable basic type to each section and choose
   its key columns in the header editor. Matching uses visible keys; for resistors,
   these can be the nominal value and unit. See
-  [key columns and basic types (Russian)](catalog-keys-and-layout.md).
+  [key columns and basic types](catalog-keys-and-layout.en.md).
 
 ### Searching and saving
 
@@ -39,9 +39,8 @@ the mounting types are compatible.
    is selected automatically. Existing links are preserved. The log closes
    after a successful save.
 5. Use [manual selection in the right panel](#manual-matching-in-the-right-panel)
-   for the remaining components. **Unmatched parts** contains only active components
-   with neither candidates nor a confirmed link. Components with several
-   candidates appear in **Used Parts**, rather than in the unmatched list.
+   for the remaining components. **Used Parts** contains every position, including
+   rows without candidates or a confirmed link. Use the Status column to identify them.
 
 **Cancel** closes the log without saving links and stops the search if it is
 still running. Candidates remain in memory; unsaved results are lost when the
@@ -172,10 +171,9 @@ catalog card ID order. The data class is defined in
 - `key_text`: the first matching key column's text in configured order.
 - `matched_fields`: names of the matching key columns.
 
-The leftmost **Status** column in `prj_parts_all` (**Used Parts**) and
-`no_matched_tbl` displays plain colored text: green `YES` for a saved link,
+The leftmost **Status** column in the sole `prj_parts_all` (**Used Parts**) table displays plain colored text: green `YES` for a saved link,
 amber `Candidates: N` for unsaved results and red `NO` when neither exists.
-The `on_board` column remains hidden. `no_matched_tbl` includes only active `NO` rows.
+The `on_board` column remains hidden. `NO` rows stay in the same table.
 Selecting any cell in a row updates the right panel without saving a link.
 
 The first candidate's or confirmed card's `key_text` is available in the status
@@ -198,8 +196,8 @@ catalog. **Auto Link Part** starts automatic candidate matching; **Link** in the
 right panel saves the card chosen by the user. An automatic pass is not
 required before choosing a card manually.
 
-1. Select a project, then a component row in **Used Parts** (`prj_parts_all`)
-   or **Unmatched parts** (`no_matched_tbl`). Select any cell in an active row.
+1. Select a project, then a component row in **Used Parts** (`prj_parts_all`).
+   Select any cell in an active row.
 2. Choose **Sections** (`section_list`) in the right panel. Sections display
    their full paths, such as `Resistors / SMD`. **Parts** (`parts_list`) lists
    catalog cards from that section and its child sections.
@@ -231,12 +229,11 @@ When the selected component has candidates, the right panel shows a **Candidates
 caption and the `candidats_list` dropdown containing cards found for that row.
 Choosing a candidate updates the section, selected card and property table;
 click **Link** to save the link. If no candidates exist or no component is selected,
-the dropdown and caption are hidden while both component tables remain visible.
+the dropdown and caption are hidden while the component table remains visible.
 
 Displaying a candidate does not confirm the link. Clicking **Link** writes the
-link to `PROJECT_COMPONENT_MATCHES`, clears the review flag, updates both tables,
-and selects the component in the main table. It disappears from the unmatched
-list. The catalog card and its stock quantity remain unchanged.
+link to `PROJECT_COMPONENT_MATCHES`, clears the review flag, updates the component
+table and keeps the component selected. The catalog card and its stock quantity remain unchanged.
 Manual selection can link a card that the automatic algorithm did not find;
 clicking **Link** does not repeat Value, Kind or mounting checks.
 
@@ -319,7 +316,7 @@ After the pass finishes, the log provides **Cancel** and **Save**:
   `needs_review=0`. Existing confirmed links and their review flags remain
   unchanged. Ambiguous results and components without candidates are skipped;
   use the right panel to select them manually. After a successful save,
-  the project tables refresh and the log closes.
+  the component table refreshes and the log closes.
 - **Cancel** closes the log without saving links. If matching is still running,
   it stops. Computed candidates remain in memory until the database changes
   or the application closes; individual cards can still be confirmed manually.
@@ -351,7 +348,7 @@ Right-click a row in **Used Parts** and choose **Ignore**. **Status** displays
 column. The row updates in place: the cursor, vertical and horizontal scroll
 positions stay unchanged. Its context menu remains available: choose **Do not ignore**
 to restore processing. **Ignored** is restored from the database after restarting.
-Ignored positions are excluded from the unmatched queue, automatic candidate
+Ignored positions are excluded from automatic candidate
 search, manual linking, reservations and purchases. Existing confirmed links
 are retained so they can be used again after restoring the position.
 
@@ -362,3 +359,15 @@ its reservation and purchase snapshots atomically; the project remains reserved.
 Changing Ignore during a matching pass cancels that pass. Previously completed
 results cannot be saved after the active-position snapshot changes.
 Schema migration 13 → 14 adds the flag with all existing positions active.
+
+## Stock links during repeat imports
+
+Reloading a source does not run automatic matching. Surviving positions retain
+the chosen card and Ignore; new positions do not get an arbitrary stock link.
+If new identical instances join an existing group with unambiguous local choices,
+they increase its quantity with those choices. Groups with different links or
+Ignore states do not merge. Split groups pass their local choices to surviving
+source members. Changed requirements may set needs_review without replacing a card.
+
+Reserved projects can be reimported: removal and quantity changes reconcile
+reservations, purchases and the successful-import timestamp in one transaction.

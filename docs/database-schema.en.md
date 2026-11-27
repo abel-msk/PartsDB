@@ -2,8 +2,8 @@
 
 [Русская версия](database-schema.md)
 
-Updated: November 26, 2026. Current working tree after release **2.1**, database
-schema **14**. This reference covers every application table, field, default,
+Updated: November 27, 2026. Current working tree after release **2.1**, database
+schema **15**. This reference covers every application table, field, default,
 constraint, seeded reference and storage convention. It was checked against
 `ElData/ElDBScheme.py`, `ElConstants.py` and a new disposable database; the personal
 stock database was not opened or changed for this update.
@@ -33,7 +33,7 @@ stock database was not opened or changed for this update.
 | [PROJECT_RESERVATIONS](#project_reservations) | Full reserved project demand; stock quantities are not consumed. |
 | [PROJECT_PURCHASES](#project_purchases) | Purchase requirement snapshots; there is no purchase interface yet. |
 | [EL_BY_PROJECT](#el_by_project) | Legacy project-to-part quantities. |
-| [PROJECT_COLUMN_WIDTHS](#project_column_widths) | Saved minimum widths for the two project tables. |
+| [PROJECT_COLUMN_WIDTHS](#project_column_widths) | Saved minimum widths for the project component table. |
 | [ENVIRONMENT](#environment) | Database settings, including the schema version. |
 
 INTEGER PRIMARY KEY fields are SQLite rowid keys. AUTOINCREMENT is noted below.
@@ -224,6 +224,7 @@ Catalog column settings and matching keys.
 | `display` | TEXT | Section-specific column caption and interpretation. |
 | `width` | INTEGER | Saved column width. |
 | `position` | INTEGER | Visual column position; the icon is first by default. |
+| `auto_si` | BOOLEAN | Show an SI unit combo for this column; defaults to true for units and reduced_val_units. Without units for the basic type, use a text editor. |
 | `is_key` | BOOLEAN | 1: matching key; 0: ordinary field; NULL: basic-type default. |
 
 `type_id` references TYPES with ON DELETE CASCADE. Settings inherit from the
@@ -235,9 +236,25 @@ is the visible caption. The sidebar uses the effective Sorted column, falling
 back to its joined key label. The derived Reserved column is read-only and does
 not create a physical PARTS field or editable Headers setting.
 
+Auto SI cells display plain text. Their combo box opens only for editing and
+shows one symbol per unit in the active interface language. Switching languages
+immediately refreshes catalog and search results and open SI selectors without
+rewriting stored values. A missing language-specific symbol falls back to English;
+unknown custom symbols remain unchanged. Alternate symbols are recognized when
+opening an editor but are not repeated as separate choices.
+
 ## PARTS
 
 Stock catalog cards.
+
+`created_at` is filled when a card is added. `modified_at` is initially NULL and
+changes only when the user actually changes quantity in the catalog table.
+Editing other fields, saving the same quantity, or saving outside that UI does not
+change it. Both timestamps use ISO 8601 UTC and are read-only in the table.
+Schema migration 15 adds missing fields without enabling Auto SI for existing
+user-defined headers. Only the test database headers were explicitly updated.
+Catalog search displays a read-only leftmost Section column with the complete
+parent/child path separated by `/`.
 
 | Field | SQL type and constraints | Meaning |
 |---|---|---|
@@ -260,6 +277,8 @@ Stock catalog cards.
 | `currency` | TEXT | Currency text. |
 | `shop` | TEXT | Shop URL. |
 | `local_location` | TEXT | Storage location. |
+| `created_at` | TEXT | UTC creation timestamp. |
+| `modified_at` | TEXT | UTC timestamp of the last quantity change in the catalog table. |
 | `icon` | TEXT | Part image path. |
 
 `id` uses AUTOINCREMENT. `type_id` references TYPES with ON DELETE CASCADE.
@@ -425,7 +444,8 @@ component ID order. Unknown stock and negative availability count as zero.
 Project state, reservations and purchases commit in one transaction. Release
 clears both snapshots for that project. Toggling ignored on a reserved project
 rebuilds its snapshots atomically. Other projects keep their previous snapshots
-until recalculated. Release before changing links or reimporting requirements.
+until recalculated. Release before manually changing links. Reimport can reconcile
+a reserved project in the same transaction as its updated requirements.
 See [reservation examples](project-reservations.en.md).
 
 ## EL_BY_PROJECT
@@ -445,11 +465,11 @@ Imported positions use PROJECT_COMPONENT_MATCHES and are not duplicated here.
 
 ## PROJECT_COLUMN_WIDTHS
 
-Saved minimum widths for the two project tables.
+Saved minimum widths for the project component table.
 
 | Field | SQL type and constraints | Meaning |
 |---|---|---|
-| `table_name` | TEXT part of PRIMARY KEY NOT NULL | project_components or project_unmatched. |
+| `table_name` | TEXT part of PRIMARY KEY NOT NULL | project_components for the project component table. |
 | `field_name` | TEXT part of PRIMARY KEY NOT NULL | Displayed model field. |
 | `width` | INTEGER NOT NULL | Minimum positive width in pixels. |
 
@@ -495,7 +515,7 @@ source members, retaining internal IDs, confirmed links and local ignored flags.
 Renaming a reference with the same source identity does not clear its match.
 Changed requirements set needs_review=1. Removed groups and their links are deleted.
 Failures retain the last successfully saved data. A reserved project must be
-released before reimport or link changes.
+released before manual link changes; repeat imports instead rebuild its demand atomically.
 
 Deleting a project retains stock cards but removes requirements, matches,
 reservations, purchases and legacy EL_BY_PROJECT rows. After confirmation,
@@ -622,3 +642,20 @@ Per-statement helper methods that call commit do not provide atomic imports;
 use the connector transaction interface. Updating/replacing an importer marks
 projects needs_reload=1. Same external-system identity does not guarantee that
 a replacement importer generates the same component IDs, so verify identity mapping.
+
+## Reconciling repeat imports with reservations
+
+PROJECTS.last_imported_at changes on each successfully saved import and remains
+stored in UTC. d_proj_refrash_date displays local time in the active interface
+language format. d_proj_plugin_name reads the importer name from plugin
+metadata. Cancellation and failure preserve the previous successful-import date.
+
+Reimport is allowed with PROJECTS.reserved=1. Surviving links and ignored flags
+remain; absent groups and dependent rows are removed. Reservation and purchase
+quantities are recalculated from the updated active requirements in one
+transaction. Other projects remain unchanged and stock is not consumed.
+
+Regrouping respects local choices: different part_id or ignored states separate
+groups. New identical instances inherit an unambiguous existing group choice.
+Surviving members of a split group retain its link and ignored state, even when
+new database rows are needed.

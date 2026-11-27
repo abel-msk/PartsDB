@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Repeat imports now retain stock links and Ignore while reconciling reserved
+  demand, removed groups, new positions and quantity changes atomically. Project
+  details display the successful-import timestamp and importer name.
+
 - Grouped imported BOM quantities by kind, original value, footprint, model and
   assembly flags, ignoring `symbol_id`. Retained source member IDs and references;
   excluded non-BOM positions and kept DNP groups separate.

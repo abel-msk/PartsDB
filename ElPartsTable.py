@@ -1,5 +1,5 @@
 from ElConstants import UNIT_REFERENCE_ROLE
-from ElTranslations import translate
+from ElTranslations import translate, currentLanguage
 from PyQt6.QtCore import QT_TRANSLATE_NOOP
 from ElTranslations import TranslatedAction as QAction
 from ElTranslations import defaultHeaderText
@@ -17,7 +17,7 @@ from ElData import ElDBScheme
 import ElCommon
 from ElData.ElDBScheme import DBFactory, Type, Types, Parts, Part, Document
 from ElHdrEditDialog import HeaderEditDialog
-from ElCommonUI import PartValuesDialog
+from ElCommonUI import PartValuesDialog, SiUnitComboBox
 from ElData import ElDBDataParts
 from ElIconListWidget import IconsListWidget
 from ElCommonUI import IconCellDelegate
@@ -31,7 +31,7 @@ from ElDefaultIcons import DefaultPartIcons
 
 logger = ElCommon.setLogger(__name__)
 
-DB_COLUMNS = list(ElDBScheme.ELEMENT_FIELDS.keys())
+DB_COLUMNS = list(ElDBScheme.PART_TBL_COLUMN_TYPES.keys())
 PARTS_COLUMN_COUNT = len(DB_COLUMNS) - 2
 ICON_COLUMN = DB_COLUMNS.index("icon") - 2  # view column of PARTS.icon (models skip id, type_id)
 ROW_HEIGHT = 60  # px, tall enough for readable part icons
@@ -152,6 +152,17 @@ class _SearchTableModel(QtCore.QAbstractTableModel):
         self.parts: Parts = parts
         self.theType = None
         self.headers = None
+        self.sectionPaths = ElDBDataParts.sectionPaths(factory)
+        from ElData.ElDBDataUnits import UnitsDataStore
+        store = UnitsDataStore(factory.scheme)
+        aliases = store.aliases()
+        self.siMarkers = {}
+        self.siFields = {}
+        for type_id in {part['type_id'] for part in self.parts.partsAr}:
+            _, units = store.sectionUnits(type_id)
+            self.siMarkers[type_id] = store.markerTranslations(units, aliases)
+            headers = factory.getHeadersByType(type_id)
+            self.siFields[type_id] = {field for field in DB_COLUMNS[2:] if headers[field]['auto_si']}
 
     def removeRow(self, row: int, parent=QModelIndex()) -> bool:
         """Delete a catalog row through the persistence layer before notifying Qt.
@@ -173,7 +184,7 @@ class _SearchTableModel(QtCore.QAbstractTableModel):
         return super().flags(index)
         # if index.column() == 0:
         #     return super().flags(index) | Qt.ItemFlag.ItemIsEditable
-        # elif ElDBScheme.ELEMENT_FIELDS[fieldName] == "BOOLEAN":
+        # elif ElDBScheme.PART_TBL_COLUMN_TYPES[fieldName] == "BOOLEAN":
         #     return super().flags(index) | Qt.ItemFlag.ItemIsUserCheckable
         # else:
         #     return super().flags(index) | Qt.ItemFlag.ItemIsEditable | Qt.ItemFlag.ItemIsEnabled
@@ -209,7 +220,10 @@ class _SearchTableModel(QtCore.QAbstractTableModel):
         columnName = DB_COLUMNS[column + 2]
         if (role == Qt.ItemDataRole.DisplayRole) or (role == Qt.ItemDataRole.EditRole):  # Display Cell Context
             fieldData = thePart[columnName]
-            if ElDBScheme.ELEMENT_FIELDS[columnName].strip() != "BOOLEAN":
+            if ElDBScheme.PART_TBL_COLUMN_TYPES[columnName].strip() != "BOOLEAN":
+                if role == Qt.ItemDataRole.DisplayRole and columnName in self.siFields.get(thePart['type_id'], ()):
+                    from ElData.ElDBDataUnits import UnitsDataStore
+                    return UnitsDataStore.displayMarker(fieldData, self.siMarkers[thePart['type_id']], currentLanguage())
                 return fieldData
         elif role == Qt.ItemDataRole.UserRole:
             return thePart
@@ -226,11 +240,11 @@ class _SearchTableModel(QtCore.QAbstractTableModel):
 
         def sort_func(Item):
             retval = Item[columnName]
-            if ElDBScheme.ELEMENT_FIELDS[columnName].strip() == "TEXT":
+            if ElDBScheme.PART_TBL_COLUMN_TYPES[columnName].strip() == "TEXT":
                 return "" if retval is None else str(retval)
-            elif ElDBScheme.ELEMENT_FIELDS[columnName].strip() == "INTEGER":
+            elif ElDBScheme.PART_TBL_COLUMN_TYPES[columnName].strip() == "INTEGER":
                 return 0 if retval is None or retval == '' else int(retval)
-            elif ElDBScheme.ELEMENT_FIELDS[columnName].strip() == "REAL":
+            elif ElDBScheme.PART_TBL_COLUMN_TYPES[columnName].strip() == "REAL":
                 return 0.0 if retval is None or retval == '' else float(str(retval).strip().replace(",", "."))
             return retval
 
@@ -255,7 +269,7 @@ class _SearchTableModel(QtCore.QAbstractTableModel):
         if role == Qt.ItemDataRole.DisplayRole:
             if orientation == Qt.Orientation.Horizontal:
                 column = section + 2
-                field = list(ElDBScheme.ELEMENT_FIELDS.keys())[column]
+                field = list(ElDBScheme.PART_TBL_COLUMN_TYPES.keys())[column]
                 result = translate("PartsDB", ElDBScheme.ELEMENT_FIELDS_DISPLAY.get(field, field))
                 return result
 
@@ -272,29 +286,10 @@ class _SearchTableModel(QtCore.QAbstractTableModel):
 
 
 class PartUnitDelegate(QtWidgets.QStyledItemDelegate):
-    """Edit nominal SI units using the section's dimension and all configured multipliers.
+    """Edit Auto SI columns using the section's dimension and configured multipliers.
 
     @attr parent [QTableView] Catalog view supplying the edited Part in UserRole.
     """
-
-    def paint(self, painter, option, index):
-        """Draw a visible dropdown indicator for sections with a configured SI dimension.
-
-        @param painter [QPainter] Qt view painter.
-        @param option [QStyleOptionViewItem] Cell rectangle and selection style.
-        @param index [QModelIndex] Units cell with a dimension flag in UNIT_REFERENCE_ROLE.
-        @return [None] Render a combo-style cell, otherwise the standard text cell.
-        """
-        if not index.data(UNIT_REFERENCE_ROLE):
-            return super().paint(painter, option, index)
-        combo = QtWidgets.QStyleOptionComboBox()
-        combo.rect = option.rect
-        combo.state = option.state
-        combo.palette = option.palette
-        combo.currentText = str(index.data(Qt.ItemDataRole.DisplayRole) or '')
-        style = option.widget.style() if option.widget else QtWidgets.QApplication.style()
-        style.drawComplexControl(QtWidgets.QStyle.ComplexControl.CC_ComboBox, combo, painter, option.widget)
-        style.drawControl(QtWidgets.QStyle.ControlElement.CE_ComboBoxLabel, combo, painter, option.widget)
 
     def createEditor(self, parent, option, index):
         """Create a constrained unit selector or the default editor for types without SI units.
@@ -308,15 +303,9 @@ class PartUnitDelegate(QtWidgets.QStyledItemDelegate):
         part = index.data(Qt.ItemDataRole.UserRole)
         store = UnitsDataStore(part.scheme)
         base, units = store.sectionUnits(part['type_id'])
-        if base is None:
+        if not index.data(UNIT_REFERENCE_ROLE) or base is None or not units:
             return super().createEditor(parent, option, index)
-        editor = QtWidgets.QComboBox(parent)
-        editor.addItem('')
-        aliases = store.aliases()
-        for unit in sorted(units, key=lambda row: row[5]):
-            for marker in dict.fromkeys((unit[3], unit[4], *aliases.get(unit[0], ()))):
-                editor.addItem(marker)
-        return editor
+        return SiUnitComboBox(parent, units, store.aliases())
 
     def setEditorData(self, editor, index):
         """Select the saved spelling without losing a legacy custom value.
@@ -327,12 +316,7 @@ class PartUnitDelegate(QtWidgets.QStyledItemDelegate):
         """
         if not isinstance(editor, QtWidgets.QComboBox):
             return super().setEditorData(editor, index)
-        value = str(index.data(Qt.ItemDataRole.EditRole) or '')
-        selected = editor.findText(value)
-        if selected < 0:
-            editor.addItem(value)
-            selected = editor.count()-1
-        editor.setCurrentIndex(selected)
+        editor.selectValue(index.data(Qt.ItemDataRole.EditRole))
 
     def setModelData(self, editor, model, index):
         """Commit the selected unit through the regular model save and normalization path.
@@ -343,7 +327,7 @@ class PartUnitDelegate(QtWidgets.QStyledItemDelegate):
         @return [None] Persist the unit and recomputed nominal.
         """
         if isinstance(editor, QtWidgets.QComboBox):
-            model.setData(index, editor.currentText(), Qt.ItemDataRole.EditRole)
+            model.setData(index, editor.currentData(), Qt.ItemDataRole.EditRole)
         else:
             super().setModelData(editor, model, index)
 
@@ -366,8 +350,11 @@ class _PartsTableModel(QtCore.QAbstractTableModel):
         self.parts: Parts = factory.loadPartsByType(self.theType)
         self.headers: ElDBScheme.Headers = self.theType.refreshHeaders()
         from ElData.ElDBDataUnits import UnitsDataStore
-        self.siBase, self.siUnits = UnitsDataStore(factory.scheme).sectionUnits(theType.recId)
+        store = UnitsDataStore(factory.scheme)
+        self.siBase, self.siUnits = store.sectionUnits(theType.recId)
+        self.siMarkers = store.markerTranslations(self.siUnits, store.aliases())
         self.needReload = False
+        self.headerNames = ElDBScheme.ELEMENT_FLD_NAMES[2:]
 
     def data(self, index: QModelIndex, role=None):
         """Return catalog cell contents or metadata for the requested Qt role.
@@ -376,25 +363,36 @@ class _PartsTableModel(QtCore.QAbstractTableModel):
         @param role [Qt.ItemDataRole, None] role supplied by the caller.
         @return [object, None] Requested data or completion of the documented catalog operation.
         """
-        if role == UNIT_REFERENCE_ROLE:
-            return bool(self.siBase) if DB_COLUMNS[index.column()+2] == 'units' else False
+
         if self.needReload:
             self.headers: ElDBScheme.Headers = self.theType.refreshHeaders()
             self.needReload = False
-        row = index.row()
-        column = index.column()
+        # row = index.row()
+        # column = index.column()
         # thePart: Part = self.parts[row - 1]
-        thePart: Part = self.parts[row]
-        hdr = self.headers[ElDBScheme.ELEMENT_FLD_NAMES[column + 2]]
-        columnName = DB_COLUMNS[column + 2]
+        thePart: Part = self.parts[index.row()]
+        columnName = self.headerNames[index.column()]
+        columnDataType = ElDBScheme.PART_TBL_COLUMN_TYPES[columnName].strip()
+        # hdr = None
+        try:
+            hdr = self.headers[columnName]
+        except KeyError as e:
+            logger.debug(f"Column {columnName} not found in headers: {e}. Use empty.")
+            hdr = ElDBScheme.BaseHeader()
+
+        if role == UNIT_REFERENCE_ROLE:
+            return bool(self.siBase and self.siUnits and hdr['auto_si'])
+
         if (role == Qt.ItemDataRole.DisplayRole) or (role == Qt.ItemDataRole.EditRole):  # Display Cell Context
-            fieldData = thePart[columnName]
-            if ElDBScheme.ELEMENT_FIELDS[columnName].strip() != "BOOLEAN":
-                return fieldData
+            # fieldData = thePart[columnName]
+            if columnDataType != "BOOLEAN":
+                if role == Qt.ItemDataRole.DisplayRole and hdr['auto_si']:
+                    from ElData.ElDBDataUnits import UnitsDataStore
+                    return UnitsDataStore.displayMarker(thePart[columnName], self.siMarkers, currentLanguage())
+                return thePart[columnName]
 
         elif role == Qt.ItemDataRole.TextAlignmentRole:
-
-            if ElDBScheme.ELEMENT_FIELDS[columnName].strip() == "BOOLEAN":
+            if columnDataType == "BOOLEAN":
                 return Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
             elif hdr["align"] == ElDBScheme.F_ALIGN_CENTER:
                 return Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
@@ -402,18 +400,21 @@ class _PartsTableModel(QtCore.QAbstractTableModel):
                 return Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
             elif hdr["align"] == ElDBScheme.F_ALIGN_RIGHT:
                 return Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            else:
+                return Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
 
         elif role == Qt.ItemDataRole.UserRole:
             return thePart
 
         elif role == Qt.ItemDataRole.CheckStateRole:
-            if ElDBScheme.ELEMENT_FIELDS[columnName].strip() == "BOOLEAN":
+            if columnDataType == "BOOLEAN":
                 return Qt.CheckState.Checked if thePart[columnName] else Qt.CheckState.Unchecked
 
         elif role == Qt.ItemDataRole.BackgroundRole:
             if thePart["present"] is not None and not thePart["present"]:
                 color = QColor(245, 239, 255, 127)
                 return color
+        return None
 
     def flags(self, index):
         """Return the supported selection, editing and checkbox flags for a cell.
@@ -421,12 +422,14 @@ class _PartsTableModel(QtCore.QAbstractTableModel):
         @param index [QModelIndex] index supplied by the caller.
         @return [object, None] Requested data or completion of the documented catalog operation.
         """
-        column = index.column()
-        fieldName = ElDBScheme.ELEMENT_FLD_NAMES[column + 2]
+        # column = index.column()
+        fieldName = self.headerNames[index.column()]
 
+        if fieldName in ('created_at', 'modified_at'):
+            return super().flags(index)
         if index.column() == 0:
             return super().flags(index) | Qt.ItemFlag.ItemIsEditable
-        elif ElDBScheme.ELEMENT_FIELDS[fieldName] == "BOOLEAN":
+        elif ElDBScheme.PART_TBL_COLUMN_TYPES[fieldName] == "BOOLEAN":
             return super().flags(index) | Qt.ItemFlag.ItemIsUserCheckable
         else:
             return super().flags(index) | Qt.ItemFlag.ItemIsEditable | Qt.ItemFlag.ItemIsEnabled
@@ -465,7 +468,7 @@ class _PartsTableModel(QtCore.QAbstractTableModel):
         if role == Qt.ItemDataRole.DisplayRole:
             if orientation == Qt.Orientation.Horizontal:
                 column = section + 2
-                fldName = list(ElDBScheme.ELEMENT_FIELDS.keys())[column]
+                fldName = list(ElDBScheme.PART_TBL_COLUMN_TYPES.keys())[column]
                 result = defaultHeaderText(self.headers[fldName], fldName)
                 # logger.debug("Header %s, value %s",fldName, result)
                 # result = self.headers[fldName].display
@@ -494,32 +497,36 @@ class _PartsTableModel(QtCore.QAbstractTableModel):
         """
         if not index.isValid():
             return False
-        row = index.row()
-        column = index.column()
+        # row = index.row()
+        # column = index.column()
         # thePart: Part = self.parts[row - 1]
-        thePart: Part = self.parts[row]
-        columnName = DB_COLUMNS[column + 2]
+        thePart: Part = self.parts[index.row()]
+        columnName = DB_COLUMNS[index.column() + 2]
+        columnType = ElDBScheme.PART_TBL_COLUMN_TYPES[columnName].strip()
+        if columnName in ('created_at', 'modified_at'):
+            return False
+        oldValue = thePart[columnName]
 
         if role == Qt.ItemDataRole.EditRole:
             logger.debug("Call edit. row=%s column=%s, value=%s", index.row(), index.column(), value)
             # column = index.column()
             try:
-                if ElDBScheme.ELEMENT_FIELDS[columnName].strip() == "INTEGER":
+                if columnType == "INTEGER":
                     thePart[columnName] = int(value) if value != "" else 0
-                elif ElDBScheme.ELEMENT_FIELDS[columnName].strip() == "REAL":
+                elif columnType == "REAL":
                     transTbl = str.maketrans("," , ".")
                     thePart[columnName] = float(str(value).translate(transTbl)) if value != "" else None
                 else:
                     thePart[columnName] = value
-                thePart.save()
-                self.dataChanged.emit(self.index(row, 0), self.index(row, self.columnCount()-1))
+                thePart.save(quantity_edit=columnName == 'quantity' and oldValue != thePart[columnName])
+                self.dataChanged.emit(self.index(index.row(), 0), self.index(index.row(), self.columnCount()-1))
             except ValueError as e:
                 # logger.error(e)
                 logging.exception("ValueError")
                 ErrorDialog(None, translate("PartsDB", 'Incorrect value type for column {}').format(columnName))
             return True
 
-        elif role == Qt.ItemDataRole.CheckStateRole and ElDBScheme.ELEMENT_FIELDS[columnName].strip() == "BOOLEAN":
+        elif role == Qt.ItemDataRole.CheckStateRole and columnType == "BOOLEAN":
             logger.debug("Check State %s, value %s", role, value)
             if thePart[columnName]:
                 thePart[columnName] = False
@@ -584,11 +591,11 @@ class _PartsTableModel(QtCore.QAbstractTableModel):
 
         def sort_func(Item):
             retval = Item[columnName]
-            if ElDBScheme.ELEMENT_FIELDS[columnName].strip() == "TEXT":
+            if ElDBScheme.PART_TBL_COLUMN_TYPES[columnName].strip() == "TEXT":
                 return "" if retval is None else str(retval)
-            elif ElDBScheme.ELEMENT_FIELDS[columnName].strip() == "INTEGER":
+            elif ElDBScheme.PART_TBL_COLUMN_TYPES[columnName].strip() == "INTEGER":
                 return 0 if retval is None or retval == '' else int(retval)
-            elif ElDBScheme.ELEMENT_FIELDS[columnName].strip() == "REAL":
+            elif ElDBScheme.PART_TBL_COLUMN_TYPES[columnName].strip() == "REAL":
                 return 0.0 if retval is None or retval == '' else float(str(retval).strip().replace(",", "."))
             return retval
 
@@ -605,7 +612,43 @@ class _PartsTableModel(QtCore.QAbstractTableModel):
 
 
 class SearchTableModel(ReservationColumnModel, _SearchTableModel):
-    """Show catalog search results with an aggregate reservation snapshot; holds factory and parts."""
+    """Add a section path to read-only catalog results; retain cards and path snapshot."""
+
+    def columnCount(self, index=QModelIndex()):
+        """Count fields, reservation and path. @param index [QModelIndex]. @return [int]."""
+        return super().columnCount(index) + 1
+
+    def data(self, index, role=None):
+        """Read a path or card field. @param index [QModelIndex]; role [int,None]. @return [object,None]."""
+        if index.column() == PARTS_COLUMN_COUNT + 1:
+            part = self.parts[index.row()]
+            if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole):
+                return self.sectionPaths.get(part['type_id'], '')
+            if role == Qt.ItemDataRole.UserRole:
+                return part
+            return None
+        return super().data(index, role)
+
+    def flags(self, index):
+        """Keep results selectable. @param index [QModelIndex]. @return [Qt.ItemFlag]."""
+        return Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+
+    def headerData(self, section, orientation, role=None):
+        """Name the path column. @param section [int]; orientation [Qt.Orientation]; role [int,None]."""
+        if orientation == Qt.Orientation.Horizontal and section == PARTS_COLUMN_COUNT + 1:
+            return translate('PartsDB', 'Section') if role == Qt.ItemDataRole.DisplayRole else None
+        return super().headerData(section, orientation, role)
+
+    def sort(self, column, order=Qt.SortOrder.AscendingOrder):
+        """Sort paths or card fields. @param column [int]; order [Qt.SortOrder]. @return [None]."""
+        if column == PARTS_COLUMN_COUNT + 1:
+            self.layoutAboutToBeChanged.emit()
+            self.parts.partsAr.sort(key=lambda part: self.sectionPaths.get(part['type_id'], ''),
+                                    reverse=order == Qt.SortOrder.DescendingOrder)
+            self.layoutChanged.emit()
+            logger.debug('Sorted search section paths: rows=%s order=%s', len(self.parts), order)
+            return
+        return super().sort(column, order)
 
 
 class PartsTableModel(ReservationColumnModel, _PartsTableModel):
@@ -648,7 +691,8 @@ class TableView(QtCore.QObject):
         self.iconDelegate = IconCellDelegate(self.tableView, iconsDir=self.factory.getIconsDir(),
                                              defaultIcons=DefaultPartIcons(self.factory))
         self.tableView.setItemDelegateForColumn(ICON_COLUMN, self.iconDelegate)
-        self.tableView.setItemDelegateForColumn(DB_COLUMNS.index('units')-2, PartUnitDelegate(self.tableView))
+        self.unitDelegate = PartUnitDelegate(self.tableView)
+        self.tableView.setItemDelegate(self.unitDelegate)
         self.tableView.verticalHeader().setDefaultSectionSize(ROW_HEIGHT)
         # Pictures dropped from the desktop or a browser onto the icon cell become the part's icon
         self.tableView.viewport().setAcceptDrops(True)
@@ -1017,6 +1061,8 @@ class TableView(QtCore.QObject):
             return ElDBScheme.defaultHeaderPosition(fieldName)
 
         order = sorted(range(PARTS_COLUMN_COUNT), key=lambda column: (position(column), column))
+        if self.searchMode:
+            order.insert(0, PARTS_COLUMN_COUNT + 1)
         for visual, logical in enumerate(order):
             self.header.moveSection(self.header.visualIndex(logical), visual)
 
@@ -1372,7 +1418,7 @@ class TableView(QtCore.QObject):
             return
 
         #  Get header column count
-        fieldList = list(ElDBScheme.ELEMENT_FIELDS.keys())
+        fieldList = list(ElDBScheme.PART_TBL_COLUMN_TYPES.keys())
         idx = fieldList.index(hdrObj["field_name"]) - 2
         logger.debug("Update Header %s, index=%s", hdrObj["display"], idx)
 

@@ -127,11 +127,11 @@ def importData(ex_filename, db_filename):
         ###   Parse data row
         ###
         els = {}
-        for field in ElDBScheme.ELEMENT_FIELDS.keys():
+        for field in ElDBScheme.PART_TBL_COLUMN_TYPES.keys():
             if field == 'id':
                 continue
 
-            valuetype = ElDBScheme.ELEMENT_FIELDS[field].split()[0]
+            valuetype = ElDBScheme.PART_TBL_COLUMN_TYPES[field].split()[0]
             culumnNum = 0
             saveValue = ""
 

@@ -158,6 +158,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         if self.partsTable.tableModel is not None:
             model = self.partsTable.tableModel
             model.headerDataChanged.emit(Qt.Orientation.Horizontal, 0, model.columnCount() - 1)
+            # Language affects presentation only; dataChanged would reset pending cell editors.
+            self.partsTable.tableView.viewport().update()
+            logger.debug('Catalog display language refreshed: rows=%s', model.rowCount())
         self.statusbar.clearMessage()
 
     def dragEnterEvent(self, event: QDragEnterEvent):

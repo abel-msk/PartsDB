@@ -39,8 +39,8 @@ def projWindowTexts(window):
     ui.proj_add_cmd.setText(translate("MainWindow", "Add Project"))
     ui.d_prj_open_cmd.setText(translate('MainWindow', 'Open App'))
     ui.d_prj_reload_cmd.setText(translate("MainWindow", "Reload Data"))
-    ui.prj_parts.setItemText(ui.prj_parts.indexOf(ui.prj_parts_lt1), translate("MainWindow", "Used Parts"))
-    ui.prj_parts.setItemText(ui.prj_parts.indexOf(ui.prj_parts_lt2), translate("PluginWorkflow", "Unmatched parts"))
+    ui.label_15.setText(translate("MainWindow", "Project parts"))
+    ui.label_13.setText(translate("MainWindow", "Reservation status"))
     ui.view.setTabText(ui.view.indexOf(ui.project_tab), translate("MainWindow", "Projects"))
     ui.label_2.setText(translate("MainWindow", "Last Import"))
     ui.label_3.setText(translate("MainWindow", "Imported by"))
@@ -125,6 +125,20 @@ def headerEditDialogTexts(window):
     ui.label_2.setText(translate("HdrEditDialog", "Default part icon:"))
     ui.icon_selector.setItemText(0, translate("PartsDB", "Auto (from parent section / built-in rule)"))
     dialogButtonTexts(ui.buttonBox)
+
+
+def headerEditColumnTexts():
+    """Return localized setting titles for the header editor table.
+
+    @return [dict[str, str]] Setting names mapped to captions for the active language.
+    """
+    return {"field_name": translate("PartsDB", "Field"),
+            "display": translate("PartsDB", "Title"),
+            "hidden": translate("PartsDB", "Hidden"),
+            "is_key": translate("PartsDB", "Key value"),
+            "auto_si": translate("PartsDB", "Auto SI"),
+            "sort": translate("PartsDB", "Sortable"),
+            "align": translate("PartsDB", "Alignment")}
 
 
 def importProgressTexts(window, installing=False):
@@ -386,3 +400,31 @@ def projectIgnoreTexts(ignored):
 def projectIgnoreErrorTexts(message):
     """Format ignore-update errors. @param message [str] Diagnostic. @return [tuple[str,str]] Title and message."""
     return translate('ProjectSelector', 'Could not change ignore state'), str(message)
+
+
+def projectImportDateText(value, locale=None):
+    """Display a stored ISO import timestamp as a readable local date and time.
+
+    @param value [str, None] ISO 8601 source value; absent values display the empty-date marker.
+    @param locale [QLocale, None] Active interface locale; None uses the system locale.
+    @return [str] Localized short date/time, or unchanged legacy text when it cannot be parsed.
+    """
+    from PyQt6.QtCore import QDateTime, QLocale, Qt
+    if not value or value == '--':
+        return '--'
+    timestamp = QDateTime.fromString(value, Qt.DateFormat.ISODateWithMs)
+    if not timestamp.isValid():
+        timestamp = QDateTime.fromString(value, Qt.DateFormat.ISODate)
+    if not timestamp.isValid():
+        return value
+    return (locale or QLocale.system()).toString(timestamp.toLocalTime(), QLocale.FormatType.ShortFormat)
+
+
+def projectReservationStatusText(reserved):
+    """Translate the persisted project reservation state.
+
+    @param reserved [bool] True when project requirements are reserved.
+    @return [str] Localized Reserved or Not reserved caption.
+    """
+    return (translate('ProjectSelector', 'Reserved') if reserved
+            else translate('ProjectSelector', 'Not reserved'))

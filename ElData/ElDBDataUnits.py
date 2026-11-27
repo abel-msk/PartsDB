@@ -118,6 +118,40 @@ class UnitsDataStore:
         base = next((row for row in units if row[0] == basic[4]), None)
         return (base, [row for row in units if row[0] == base[0] or row[6] == base[0]]) if base else (None, [])
 
+    @staticmethod
+    def markerTranslations(units, aliases):
+        """Index known spellings by their localized SI symbols without database writes.
+
+        @param units [list[tuple]] SI rows in units() order.
+        @param aliases [dict[int, tuple[str]]] Alternate symbols by unit ID.
+        @return [dict[str, tuple[str, str]]] Known spelling mapped to English/Russian symbols.
+        """
+        result = {}
+        for unit in units:
+            markers = (unit[3], unit[4] or unit[3])
+            for spelling in (*unit[1:5], *aliases.get(unit[0], ())):
+                if spelling:
+                    result[spelling] = markers
+        from ElConstants import CATALOG_UNIT_SPELLINGS
+        for spelling, canonical in CATALOG_UNIT_SPELLINGS.items():
+            if canonical in result:
+                result[spelling] = result[canonical]
+        return result
+
+    @staticmethod
+    def displayMarker(value, translations, language):
+        """Localize a known symbol, falling back to English or retaining unknown text.
+
+        @param value [str, None] Saved spelling.
+        @param translations [dict[str, tuple[str, str]]] Cached symbol translations.
+        @param language [str] Language code, optionally including a region.
+        @return [str, None] Localized symbol; unsupported languages use English.
+        """
+        markers = translations.get(str(value).strip())
+        if markers is None:
+            return value
+        return markers[1] if str(language).replace('_', '-').split('-')[0].lower() == 'ru' else markers[0]
+
     def normalizePart(self, values):
         """Calculate reduced nominal fields from a complete stock card's value and unit.
 

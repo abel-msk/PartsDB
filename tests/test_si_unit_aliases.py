@@ -142,7 +142,6 @@ class SiUnitAliasesTests(unittest.TestCase):
         self.addCleanup(window.close)
         self.addCleanup(window.languageManager.close)
         self.assertEqual(window.projWindow.componentsModel.item(0, 0).text(), 'NO')
-        self.assertEqual(window.projWindow.unmatchedModel.rowCount(), 1)
 
         def save_alias(dialog):
             """Simulate confirming an edited alias through the real dialog save path.
@@ -169,7 +168,6 @@ class SiUnitAliasesTests(unittest.TestCase):
         window.projWindow.matchingLog.accept()
         self.assertEqual(window.projWindow.componentsModel.item(0, 0).text(), 'YES')
         self.assertEqual(window.projWindow.componentsModel.item(0, 0).data(MATCHING_LABEL_ROLE), '1.0')
-        self.assertEqual(window.projWindow.unmatchedModel.rowCount(), 0)
 
     def test_v11_migration_rolls_back_table_seed_and_version_then_preserves_existing_units(self):
         """Upgrade v10 atomically without overwriting unit edits or restoring removed aliases later.

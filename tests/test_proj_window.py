@@ -6,7 +6,7 @@ from pathlib import Path
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QDateTime, QLocale
 from PyQt6.QtWidgets import QMainWindow
 
 from ElData.ElDBScheme import DBFactory
@@ -79,7 +79,10 @@ class TestProjWindow(unittest.TestCase):
         self.assertEqual(self.window.d_proj_name.text(), 'Zulu')
         self.assertEqual(self.window.d_proj_descr.text(), '<b>plain text</b>')
         self.assertEqual(self.window.d_proj_descr.textFormat(), Qt.TextFormat.PlainText)
-        self.assertEqual(self.window.d_proj_imp_date.text(), '2026-11-16T09:00:00Z')
+        expected = QLocale.system().toString(
+            QDateTime.fromString('2026-11-16T09:00:00Z', Qt.DateFormat.ISODate).toLocalTime(),
+            QLocale.FormatType.ShortFormat)
+        self.assertEqual(self.window.d_proj_imp_date.text(), expected)
         self.assertTrue(self.window.d_prj_reload_cmd.isEnabled())
 
     def test_refresh_preserves_id_and_updates_data_without_writing(self):

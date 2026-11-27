@@ -63,7 +63,6 @@ class PluginWorkflowTests(unittest.TestCase):
             project_id = self.controller.import_source(self.plugin, SOURCE.as_uri())
         self.assertIsNotNone(project_id)
         self.assertEqual(self.window.projWindow.componentsModel.rowCount(), 31)
-        self.assertEqual(self.window.projWindow.unmatchedModel.rowCount(), 31)
         self.assertEqual(self.window.projWindow.project.id, project_id)
         before = ProjectRepository(self.conn).components(project_id)
         with mock.patch.object(self.controller.manager, 'get', return_value=self.plugin), \
@@ -93,11 +92,9 @@ class PluginWorkflowTests(unittest.TestCase):
         component_id = repo.components(project_id)[0]['id']
         repo.set_match(component_id, part.id)
         self.window.projWindow.refresh()
-        self.assertEqual(self.window.projWindow.unmatchedModel.rowCount(), 30)
         self.assertEqual(repo.matches(project_id)[component_id]['part_id'], part.id)
         repo.set_match(component_id)
         self.window.projWindow.refresh()
-        self.assertEqual(self.window.projWindow.unmatchedModel.rowCount(), 31)
         self.assertEqual(repo.matches(project_id), {})
 
     def test_confirmed_delete_button_removes_import_and_keeps_stock(self):

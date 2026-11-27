@@ -13,6 +13,16 @@ CATALOG_DIR = Path(__file__).resolve().parent / "translations"
 LANGUAGES = ("system", "en", "ru")
 
 
+def currentLanguage():
+    """Read the active interface language without changing preferences.
+
+    @return [str] Active language code, or the supported system language before initialization.
+    """
+    app = QApplication.instance()
+    manager = getattr(app, 'partsdbLanguageManager', None)
+    return (manager.language if manager is not None else None) or LanguageManager.systemLanguage()
+
+
 class TranslatedDialogMixin:
     """Dispatch Qt language changes to handwritten window texts; stores no independent state."""
     def changeEvent(self, event):
@@ -161,6 +171,18 @@ class LanguageManager(QObject):
         for action in actions:
             action.retranslate()
         self.languageChanged.emit()
+
+    def locale(self):
+        """Resolve date/number formatting from the active interface language and System preference.
+
+        @return [QLocale] Explicit language locale, or the matching system region when System is selected.
+        """
+        locale = QLocale(self.language or self.systemLanguage())
+        if self.preference == 'system':
+            system = QLocale.system()
+            if system.language() == locale.language():
+                return system
+        return locale
 
     def close(self):
         """Uninstall owned catalogs and release the application manager reference.

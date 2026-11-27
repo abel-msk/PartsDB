@@ -212,6 +212,10 @@ p, li { white-space: pre-wrap; }
       <translation>Catalog</translation>
     </message>
     <message>
+      <source>Currnet Orders</source>
+      <translation>Currnet Orders</translation>
+    </message>
+    <message>
       <source>Delete</source>
       <translation>Delete</translation>
     </message>
@@ -226,6 +230,10 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Electronic parts workbench</source>
       <translation>Electronic parts workbench</translation>
+    </message>
+    <message>
+      <source>From  Projects</source>
+      <translation>From  Projects</translation>
     </message>
     <message>
       <source>Imported by</source>
@@ -244,6 +252,22 @@ p, li { white-space: pre-wrap; }
       <translation>Open App</translation>
     </message>
     <message>
+      <source>Order History</source>
+      <translation>Order History</translation>
+    </message>
+    <message>
+      <source>Order complete</source>
+      <translation>Order complete</translation>
+    </message>
+    <message>
+      <source>Order datails</source>
+      <translation>Order datails</translation>
+    </message>
+    <message>
+      <source>Order selected part</source>
+      <translation>Order selected part</translation>
+    </message>
+    <message>
       <source>Parts</source>
       <translation>Parts</translation>
     </message>
@@ -252,12 +276,16 @@ p, li { white-space: pre-wrap; }
       <translation>Parts in Catalog</translation>
     </message>
     <message>
-      <source>Parts not in store</source>
-      <translation>Parts not in store</translation>
+      <source>Parts to be puchased</source>
+      <translation>Parts to be puchased</translation>
     </message>
     <message>
       <source>Project Name</source>
       <translation>Project Name</translation>
+    </message>
+    <message>
+      <source>Project parts</source>
+      <translation>Project parts</translation>
     </message>
     <message>
       <source>Projects</source>
@@ -276,6 +304,10 @@ p, li { white-space: pre-wrap; }
       <translation>Property</translation>
     </message>
     <message>
+      <source>Purchases</source>
+      <translation>Purchases</translation>
+    </message>
+    <message>
       <source>Refresh date</source>
       <translation>Refresh date</translation>
     </message>
@@ -290,6 +322,10 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Remove project</source>
       <translation>Remove project</translation>
+    </message>
+    <message>
+      <source>Reservation status</source>
+      <translation>Reservation status</translation>
     </message>
     <message>
       <source>Reserve parts</source>
@@ -308,8 +344,8 @@ p, li { white-space: pre-wrap; }
       <translation>Sections</translation>
     </message>
     <message>
-      <source>Used Parts</source>
-      <translation>Used Parts</translation>
+      <source>Track</source>
+      <translation>Track</translation>
     </message>
     <message>
       <source>_</source>
@@ -436,6 +472,10 @@ p, li { white-space: pre-wrap; }
       <translation>Auto (from parent section / built-in rule)</translation>
     </message>
     <message>
+      <source>Auto SI</source>
+      <translation>Auto SI</translation>
+    </message>
+    <message>
       <source>Basic type:</source>
       <translation>Basic type:</translation>
     </message>
@@ -486,6 +526,10 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Create new database</source>
       <translation>Create new database</translation>
+    </message>
+    <message>
+      <source>Created at</source>
+      <translation>Created at</translation>
     </message>
     <message>
       <source>Currency</source>
@@ -692,6 +736,10 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>Manage plugins</source>
       <translation>Manage plugins</translation>
+    </message>
+    <message>
+      <source>Modified at</source>
+      <translation>Modified at</translation>
     </message>
     <message>
       <source>No application configured to open this document</source>
@@ -1087,10 +1135,6 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Unchanged</translation>
     </message>
     <message>
-      <source>Unmatched parts</source>
-      <translation>Unmatched parts</translation>
-    </message>
-    <message>
       <source>Value</source>
       <translation>Value</translation>
     </message>
@@ -1221,6 +1265,10 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Link</translation>
     </message>
     <message>
+      <source>Not reserved</source>
+      <translation>Not reserved</translation>
+    </message>
+    <message>
       <source>Parts</source>
       <translation>Parts</translation>
     </message>
@@ -1239,6 +1287,10 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>Reserve parts</source>
       <translation>Reserve parts</translation>
+    </message>
+    <message>
+      <source>Reserved</source>
+      <translation>Reserved</translation>
     </message>
     <message>
       <source>Reset</source>

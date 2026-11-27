@@ -37,7 +37,7 @@ F_ALIGN_LEFT = "LEFT"
 F_ALIGN_RIGHT = "RIGHT"
 F_ALIGN_CENTER = "CENTER"
 
-ELEMENT_FIELDS = {
+PART_TBL_COLUMN_TYPES = {
     "id": "INTEGER PRIMARY KEY AUTOINCREMENT",
     "type_id": "INTEGER NOT NULL",
     "part_num": "TEXT",
@@ -57,7 +57,9 @@ ELEMENT_FIELDS = {
     "currency": "TEXT",      # Валюта
     "shop": "TEXT",  # URL Магазина
     "local_location": "TEXT",  # Где лежит у меня
-    "icon": "TEXT"  # Иконка
+    "icon": "TEXT",  # Иконка
+    "created_at": "TEXT",
+    "modified_at": "TEXT"
 }
 
 ELEMENT_FIELDS_DISPLAY = {
@@ -81,11 +83,13 @@ ELEMENT_FIELDS_DISPLAY = {
     "currency": QT_TRANSLATE_NOOP("PartsDB", 'Currency'),
     "shop": QT_TRANSLATE_NOOP("PartsDB", 'Shop link'),
     "local_location": QT_TRANSLATE_NOOP("PartsDB", 'Location'),
-    "icon": QT_TRANSLATE_NOOP("PartsDB", 'Icon Link')
+    "icon": QT_TRANSLATE_NOOP("PartsDB", 'Icon Link'),
+    "created_at": QT_TRANSLATE_NOOP("PartsDB", "Created at"),
+    "modified_at": QT_TRANSLATE_NOOP("PartsDB", "Modified at")
 }
 
 
-ELEMENT_FLD_NAMES = list(ELEMENT_FIELDS.keys())
+ELEMENT_FLD_NAMES = list(PART_TBL_COLUMN_TYPES.keys())
 
 ICON_COLUMN_POSITION = 0  # Visual position of the "icon" column in the parts table (0 = leftmost)
 
@@ -293,7 +297,8 @@ HEADER_FIELDS = {
     "display": "TEXT",
     "width": "INTEGER",
     "position": "INTEGER",  # Visual column position in the parts table
-    "is_key": "BOOLEAN"  # NULL resolves the basic-type default; 0/1 is an explicit setting
+    "is_key": "BOOLEAN",  # NULL resolves the basic-type default; 0/1 is an explicit setting
+    "auto_si": "BOOLEAN"
 }
 
 HEADER_FLD_NAMES = list(HEADER_FIELDS.keys())
@@ -316,8 +321,8 @@ HEADER_TABLE_SQL = "CREATE TABLE IF NOT EXISTS " + HEADER_TABLE_NAME + " ("  + \
 
 def GET_PARTS_TABLE_SQL():
     PARTS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS " + PARTS_TABLE_NAME + " ( "
-    for fname in ELEMENT_FIELDS:
-        PARTS_TABLE_SQL += fname + " " + ELEMENT_FIELDS[fname] + ","
+    for fname in PART_TBL_COLUMN_TYPES:
+        PARTS_TABLE_SQL += fname + " " + PART_TBL_COLUMN_TYPES[fname] + ","
     # PARTS_TABLE_SQL = PARTS_TABLE_SQL[:-1]
 
     PARTS_TABLE_SQL += " CONSTRAINT fk_types FOREIGN KEY(type_id) REFERENCES "
@@ -328,7 +333,7 @@ def GET_PARTS_TABLE_SQL():
 
 def get_parts_fld_str() -> str:
     fields_str = ""
-    for key in ELEMENT_FIELDS.keys():
+    for key in PART_TBL_COLUMN_TYPES.keys():
         fields_str += key + ","
     return fields_str[:-1]
 
@@ -470,7 +475,7 @@ ENVIRONMENT_TABLE_SQL = "CREATE TABLE IF NOT EXISTS " + ENVIRONMENT_TABLE + " ("
 # Current DB structure version, stored in ENVIRONMENT under ENV_DB_VERSION.
 # On every scheme change: bump DB_VERSION and add a step for the new number to MIGRATIONS
 # (see the end of this class section). Steps run one by one from the DB's version up to DB_VERSION.
-DB_VERSION = 14
+DB_VERSION = 15
 BASE_DB_VERSION = 1  # Version of a DB that has no ENV_DB_VERSION row (made before versioning)
 
 ENV_DB_VERSION = "db_version"
@@ -631,6 +636,11 @@ class DBScheme:
     #         return row[0], row[1], row[2], row[3]
 
     def loadHeaders(self, type_id: int):
+        """Read explicitly configured section headers.
+
+        @param type_id [int] Catalog section ID.
+        @return [list[tuple], None] Rows in HEADER_FLD_NAMES order, or None when disconnected.
+        """
         if self.db.isConnect():
             sql = "SELECT " + ", ".join(HEADER_FIELDS.keys()) + "  FROM " + HEADER_TABLE_NAME
             sql += " WHERE type_id = '" + str(type_id) + "' ORDER BY field_name;"
@@ -814,7 +824,17 @@ class DBScheme:
         return curr.fetchall()
 
     def addPart(self, type_id: int, els: dict) -> int:
-        allow_fields = ELEMENT_FIELDS.keys()
+        """Insert a catalog card with a UTC creation timestamp.
+
+        @param type_id [int] Destination section ID.
+        @param els [dict] Initial catalog field values.
+        @return [int] Created card ID.
+        """
+        els = dict(els)
+        els['created_at'] = datetime.now(timezone.utc).isoformat(timespec='microseconds')
+        els['modified_at'] = None
+        logger.debug('Creating catalog card: type_id=%s', type_id)
+        allow_fields = PART_TBL_COLUMN_TYPES.keys()
         f_names = ""
         params = ""
         values = []
@@ -843,11 +863,12 @@ class DBScheme:
         sql = "INSERT INTO " + PARTS_TABLE_NAME + " ( " + f_names + " )"
         sql += " VALUES (" + params + ");"
         recId = self.db.exec_insert(sql, values)
+        logger.debug('Catalog card created: part_id=%s type_id=%s', recId, type_id)
         # self.db.commit()
         return recId
 
     def updatePart(self, els):
-        allow_fields = ELEMENT_FIELDS.keys()
+        allow_fields = PART_TBL_COLUMN_TYPES.keys()
         assignments = []
         values = []
         for key in els.keys():
@@ -952,6 +973,25 @@ class DBScheme:
         recId = self.db.exec_insert(sql, [newParentId])
         self.db.commit()
         return partId
+
+    def sectionPaths(self):
+        """Build complete section paths using the actual parent hierarchy.
+
+        @return [dict[int, str]] Section IDs mapped to slash-separated names.
+        """
+        rows = self.db.select('SELECT id, name, parent_id FROM TYPES;').fetchall()
+        sections = {row[0]: (row[1], row[2]) for row in rows}
+        paths = {}
+        for section_id in sections:
+            names, seen, current = [], set(), section_id
+            while current in sections and current not in seen:
+                seen.add(current)
+                name, parent = sections[current]
+                names.append(name)
+                current = parent
+            paths[section_id] = '/'.join(reversed(names))
+        logger.debug('Loaded catalog section paths: sections=%s', len(paths))
+        return paths
 
     def partSearch(self, searchStr):
         """Search catalog text using one shared, parameterized mechanism.
@@ -1128,49 +1168,80 @@ class DBScheme:
 
     def saveImportedProject(self, project: dict, rows: list, plugin_id: str,
                             source_uri: str, project_id=None) -> int:
-        """Atomically save a validated project dict and component dicts; preserve IDs/matches.
+        """Atomically refresh source requirements while retaining local links, Ignore and reservation state.
 
-        project uses name, descr, external_id, properties_json. rows follow
-        COMPONENT_FIELDS. project_id is an existing int ID or None for a new card.
+        @param project [dict] Source name, descr, external_id and properties_json.
+        @param rows [list[dict]] Validated raw source components, including in_bom.
+        @param plugin_id [str] Importer identity; source_uri [str] Original source URI.
+        @param project_id [int, None] Existing project, or None to create a new one.
+        @return [int] Saved identity; reserved projects reconcile demand in the same transaction.
         """
         now = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
         conn = self.db
-        with self.transaction(foreign_keys=True):
-            self._ensureProjectUnreserved(project_id)
-            previous = self.loadProjectComponents(project_id)
-            values = (project['name'], project['descr'], plugin_id, project['external_id'],
-                      source_uri, now, project['properties_json'])
-            if project_id is None:
-                cursor = conn.execute(
-                    'INSERT INTO PROJECTS(name,descr,plugin_id,external_id,source_uri,'
-                    'last_imported_at,needs_reload,properties_json) VALUES (?,?,?,?,?,?,0,?)', values)
-                project_id = cursor.lastrowid
-            else:
-                old = conn.execute('SELECT plugin_id FROM PROJECTS WHERE id=?', (project_id,)).fetchone()
-                if not old:
-                    raise DBError('Project no longer exists')
-                if old[0] not in (None, plugin_id):
-                    raise DBError('Switch the project plugin before importing with another plugin')
-                conn.execute('UPDATE PROJECTS SET name=?,descr=?,plugin_id=?,external_id=?,source_uri=?,'
-                             'last_imported_at=?,needs_reload=0,properties_json=? WHERE id=?', values + (project_id,))
-            for row in rows:
-                from ElData.ElDBDataProj import takePreviousComponent
-                old = takePreviousComponent(previous, row)
-                if old:
-                    if (any(row[key] != old[key] for key in REQUIREMENTS) or
-                            self._requirementProperties(row['properties_json']) !=
-                            self._requirementProperties(old['properties_json'])):
-                        conn.execute('UPDATE PROJECT_COMPONENT_MATCHES SET needs_review=1 WHERE component_id=?', (old['id'],))
-                    conn.execute('UPDATE PROJECT_COMPONENTS SET ' +
-                                 ', '.join(key + '=?' for key in COMPONENT_FIELDS) + ' WHERE id=?',
-                                 tuple(row[key] for key in COMPONENT_FIELDS) + (old['id'],))
+        logger.debug('Saving project import: project=%s plugin=%s source=%r rows=%s imported_at=%s',
+                     project_id, plugin_id, source_uri, len(rows), now)
+        try:
+            with self.db.transaction(require_idle=True, foreign_keys=True, immediate=True):
+                reserved = self.projectReserved(project_id) if project_id is not None else False
+                from ElData.ElDBDataProj import groupedComponents, takePreviousComponent
+                from ElConstants import COMPONENT_PREVIOUS_ID
+                previous = self.loadProjectComponents(project_id)
+                original = {row['id']: row for row in previous.values()}
+                rows = groupedComponents(rows, previous=previous,
+                                         matches=self.loadProjectMatches(project_id) if project_id is not None else {})
+                values = (project['name'], project['descr'], plugin_id, project['external_id'],
+                          source_uri, now, project['properties_json'])
+                if project_id is None:
+                    cursor = conn.execute(
+                        'INSERT INTO PROJECTS(name,descr,plugin_id,external_id,source_uri,'
+                        'last_imported_at,needs_reload,properties_json) VALUES (?,?,?,?,?,?,0,?)', values)
+                    project_id = cursor.lastrowid
                 else:
-                    conn.execute('INSERT INTO PROJECT_COMPONENTS(project_id, ' +
-                                 ', '.join(COMPONENT_FIELDS) + ') VALUES (' +
-                                 ', '.join('?' for _ in range(len(COMPONENT_FIELDS) + 1)) + ')',
-                                 (project_id,) + tuple(row[key] for key in COMPONENT_FIELDS))
-            for removed in previous.values():
-                conn.execute('DELETE FROM PROJECT_COMPONENTS WHERE id=?', (removed['id'],))
+                    old = conn.execute('SELECT plugin_id FROM PROJECTS WHERE id=?', (project_id,)).fetchone()
+                    if not old:
+                        raise DBError('Project no longer exists')
+                    if old[0] not in (None, plugin_id):
+                        raise DBError('Switch the project plugin before importing with another plugin')
+                    conn.execute('UPDATE PROJECTS SET name=?,descr=?,plugin_id=?,external_id=?,source_uri=?,'
+                                 'last_imported_at=?,needs_reload=0,properties_json=? WHERE id=?', values + (project_id,))
+                for row in rows:
+                    old = takePreviousComponent(previous, row)
+                    if old:
+                        logger.debug('Refreshing imported group: project=%s component=%s reference=%r quantity=%s->%s ignored=%s',
+                                     project_id, old['id'], row['reference'], old['quantity'], row['quantity'], old['ignored'])
+                        if (any(row[key] != old[key] for key in REQUIREMENTS) or
+                                self._requirementProperties(row['properties_json']) !=
+                                self._requirementProperties(old['properties_json'])):
+                            conn.execute('UPDATE PROJECT_COMPONENT_MATCHES SET needs_review=1 WHERE component_id=?', (old['id'],))
+                        conn.execute('UPDATE PROJECT_COMPONENTS SET ' +
+                                     ', '.join(key + '=?' for key in COMPONENT_FIELDS) + ' WHERE id=?',
+                                     tuple(row[key] for key in COMPONENT_FIELDS) + (old['id'],))
+                    else:
+                        logger.debug('Adding imported group: project=%s reference=%r quantity=%s',
+                                     project_id, row['reference'], row['quantity'])
+                        owner = original.get(row.get(COMPONENT_PREVIOUS_ID))
+                        cursor = conn.execute('INSERT INTO PROJECT_COMPONENTS(project_id, ' +
+                                     ', '.join(COMPONENT_FIELDS) + ',ignored) VALUES (' +
+                                     ', '.join('?' for _ in range(len(COMPONENT_FIELDS) + 2)) + ')',
+                                     (project_id,) + tuple(row[key] for key in COMPONENT_FIELDS) +
+                                     (int(owner['ignored']) if owner else 0,))
+                        if owner:
+                            conn.execute('INSERT INTO PROJECT_COMPONENT_MATCHES(component_id,part_id,needs_review,matched_at) '
+                                         'SELECT ?,part_id,1,matched_at FROM PROJECT_COMPONENT_MATCHES WHERE component_id=?',
+                                         (cursor.lastrowid, owner['id']))
+                            logger.debug('Inherited local state for split group: component=%s owner=%s ignored=%s',
+                                         cursor.lastrowid, owner['id'], owner['ignored'])
+                for removed in previous.values():
+                    logger.debug('Removing imported group and dependent demand: project=%s component=%s reference=%r',
+                                 project_id, removed['id'], removed['reference'])
+                    conn.execute('DELETE FROM PROJECT_COMPONENTS WHERE id=?', (removed['id'],))
+                if reserved:
+                    self._storeProjectReservation(project_id, True)
+        except Exception:
+            logger.exception('Project import failed and rolled back: project=%s plugin=%s', project_id, plugin_id)
+            raise
+        logger.debug('Project import saved: project=%s rows=%s reserved=%s imported_at=%s',
+                     project_id, len(rows), reserved, now)
         return project_id
 
     def deleteImportedProject(self, project_id: int):
@@ -1861,6 +1932,34 @@ def _migrate_to_14(scheme):
         scheme.db.execute("UPDATE ENVIRONMENT SET value='14' WHERE name=?", (ENV_DB_VERSION,))
 
 
+def _migrate_to_15(scheme):
+    """Add catalog timestamps and the Auto SI setting without rewriting user headers.
+
+    @param scheme [DBScheme] Connected version 14 database.
+    @return [None] Atomically add missing columns and record version 15.
+    """
+    logger.debug('Starting catalog timestamp and Auto SI schema migration')
+    try:
+        with scheme.db.transaction(require_idle=True, immediate=True):
+            for table, fields in (('PARTS', ('created_at', 'modified_at')), ('HEADERS', ('auto_si',))):
+                existing = {row[1] for row in scheme.db.table_info(table)}
+                if not existing:
+                    logger.debug('Skipping absent migration table: table=%s', table)
+                    continue
+                for field in fields:
+                    if field not in existing:
+                        definition = 'BOOLEAN' if field == 'auto_si' else 'TEXT'
+                        scheme.db.execute('ALTER TABLE ' + table + ' ADD COLUMN ' + field + ' ' + definition)
+                        logger.debug('Added catalog column: table=%s field=%s', table, field)
+                    else:
+                        logger.debug('Keeping existing catalog column: table=%s field=%s', table, field)
+            scheme.db.execute("UPDATE ENVIRONMENT SET value='15' WHERE name=?", (ENV_DB_VERSION,))
+    except Exception:
+        logger.exception('Catalog timestamp and Auto SI schema migration failed')
+        raise
+    logger.debug('Catalog timestamp and Auto SI schema migration complete; user headers preserved')
+
+
 MIGRATIONS = {
     2: _migrate_to_2,
     3: _migrate_to_3,
@@ -1875,25 +1974,17 @@ MIGRATIONS = {
     12: _migrate_to_12,
     13: _migrate_to_13,
     14: _migrate_to_14,
+    15: _migrate_to_15,
 }
 
 
-class Header:
-    """Store one catalog column setting and its pending local edits.
+class BaseHeader:
+    """Store generic column settings as named values without persistence.
 
-    @attr scheme [DBScheme] Schema used to load or save the setting.
-    @attr type_id [int] Catalog section whose effective setting is represented.
-    @attr field_name [str] Catalog column name.
-    @attr changedFields [set[str]] Locally edited fields pending save."""
-    def __init__(self, scheme: DBScheme, type_id, field_name):
-        """Initialize defaults for one effective column setting.
-
-        @param scheme [DBScheme, None] Domain query layer; None uses generic defaults.
-        @param type_id [int] Catalog section ID.
-        @param field_name [str] Name from the header/part schema.
-        @return [None] Create an unsaved, unmodified header."""
-        self.scheme = scheme
-        self.id = -1
+    @attr __dict__ [dict] Settings matching HEADER_FLD_NAMES.
+    """
+    def __init__(self):
+        """Initialize empty settings by SQL type. @return [None]."""
         for key in HEADER_FLD_NAMES:
             if key != "id":
                 if HEADER_FIELDS[key] == "BOOLEAN":
@@ -1903,12 +1994,79 @@ class Header:
                 else:
                     self.__dict__[key] = ""
 
+    def setFields(self, el):
+        """Leave generic settings unchanged. @param el [list,tuple] Header row. @return [None]."""
+        pass
+
+    def getFields(self):
+        """List declared field names. @return [tuple[str]] Header setting names."""
+        hds_dict: dict = {}
+        for fldName in HEADER_FLD_NAMES:
+            hds_dict[fldName] = self.__dict__[fldName]
+        return tuple(hds_dict)
+
+    def __getitem__(self, index):
+        """Read a header setting by name or schema-column position.
+
+        @param index [str, int] Known field name or position in HEADER_FLD_NAMES.
+        @return [object] Stored effective setting."""
+        if type(index) == int:
+            return self.__dict__[HEADER_FLD_NAMES[index]]
+        else:
+            return self.__dict__[index]
+
+    def __setitem__(self, index, value):
+        # def setFiled(self, name, value):
+        """Edit a setting and mark only that field for persistence.
+
+        @param index [str, int] Known header field name or schema-column position.
+        @param value [object] New value appropriate for the header field.
+        """
+        if type(index) == int:
+            index = HEADER_FLD_NAMES[index]
+        self.__dict__[index] = value
+
+    def save(self):
+        """Keep generic settings in memory. @return [None]."""
+        pass
+
+
+class Header(BaseHeader):
+    """Store one catalog column setting and its pending local edits.
+
+    @attr scheme [DBScheme] Schema used to load or save the setting.
+    @attr type_id [int] Catalog section whose effective setting is represented.
+    @attr field_name [str] Catalog column name.
+    @attr _key_explicit [bool] True for an explicit is_key value; False preserves SQL NULL and the basic-type default.
+    @attr changedFields [set[str]] Locally edited fields pending save."""
+    def __init__(self, scheme: DBScheme, type_id, field_name):
+        """Initialize defaults for one effective column setting.
+
+        @param scheme [DBScheme, None] Domain query layer; None uses generic defaults.
+        @param type_id [int] Catalog section ID.
+        @param field_name [str] Name from the header/part schema.
+        @return [None] Create an unsaved, unmodified header."""
+        super(Header, self).__init__()
+        self.scheme = scheme
+        self.id = -1
+        # for key in HEADER_FLD_NAMES:
+        #     if key != "id":
+        #         if HEADER_FIELDS[key] == "BOOLEAN":
+        #             self.__dict__[key] = False
+        #         elif HEADER_FIELDS[key] == "INTEGER":
+        #             self.__dict__[key] = 0
+        #         else:
+        #             self.__dict__[key] = ""
+
         self.changed = False
         self.changedFields = set()  # fields set since the last load/save: only they are written by save()
         self.type_id = type_id
         self.field_name = field_name
         self.position = defaultHeaderPosition(field_name)
+        self.auto_si = field_name in ('units', 'reduced_val_units')
         self.is_key = field_name == (scheme.defaultKeyField(type_id) if scheme else "part_num")
+
+        # False — значение не задано (NULL в БД), ключ определяется по умолчанию из базового типа.
         self._key_explicit = False
 
     def setFields(self, el):
@@ -1941,15 +2099,15 @@ class Header:
                                  else self.__dict__[fldName])
         return hds_dict
 
-    def __getitem__(self, index):
-        """Read a header setting by name or schema-column position.
-
-        @param index [str, int] Known field name or position in HEADER_FLD_NAMES.
-        @return [object] Stored effective setting."""
-        if type(index) == int:
-            return self.__dict__[HEADER_FLD_NAMES[index]]
-        else:
-            return self.__dict__[index]
+    # def __getitem__(self, index):
+    #     """Read a header setting by name or schema-column position.
+    #
+    #     @param index [str, int] Known field name or position in HEADER_FLD_NAMES.
+    #     @return [object] Stored effective setting."""
+    #     if type(index) == int:
+    #         return self.__dict__[HEADER_FLD_NAMES[index]]
+    #     else:
+    #         return self.__dict__[index]
 
     def __setitem__(self, index, value):
         # def setFiled(self, name, value):
@@ -1971,6 +2129,8 @@ class Header:
 
         @return [None] Insert a local override or update changed columns and clear pending edits."""
         if self.changed:
+            logger.debug('Saving catalog header: type_id=%s field=%s settings=%s',
+                         self.type_id, self.field_name, sorted(self.changedFields))
             if self.id < 0:
                 self.id = self.scheme.addHeader(self.getFields())
             else:
@@ -2071,6 +2231,7 @@ class Headers:
             return hdr
 
     def save(self):
+        """Persist pending local header settings. @return [None]."""
         for hdrName in self.headersAr.keys():
             self.headersAr[hdrName].save()
 
@@ -2208,7 +2369,7 @@ class Part:
         """
         self.id = recId
         self.scheme = scheme
-        for key in ELEMENT_FIELDS.keys():
+        for key in PART_TBL_COLUMN_TYPES.keys():
             if key != "id":
                 self.__dict__[key] = ""
         self.changed = False
@@ -2230,7 +2391,7 @@ class Part:
             raise RuntimeError("Unknown parts ID. Cannot load data.")
 
         el = self.scheme.loadPart(self.id)
-        f_names = list(ELEMENT_FIELDS)
+        f_names = list(PART_TBL_COLUMN_TYPES)
 
         for pos in range(0, len(el)):
             self.__setattr__(f_names[int(pos)], el[pos])
@@ -2241,7 +2402,7 @@ class Part:
         @param fl [dict[str, object]] fl supplied by the caller.
         @return [object, None] Requested data or completion of the documented catalog operation.
         """
-        allow_field = ELEMENT_FIELDS.keys()
+        allow_field = PART_TBL_COLUMN_TYPES.keys()
         for key in fl.keys():
             if key in allow_field:
                 self.__dict__[key] = fl[key]
@@ -2263,34 +2424,39 @@ class Part:
         @param value [object] value supplied by the caller.
         @return [object, None] Requested data or completion of the documented catalog operation.
         """
-        if value is None and ELEMENT_FIELDS[key].strip() in ('REAL', 'INTEGER'):
+        if value is None and PART_TBL_COLUMN_TYPES[key].strip() in ('REAL', 'INTEGER'):
             self.__dict__[key] = None
-        elif ELEMENT_FIELDS[key].strip() == "BOOLEAN" and type(value) == bool:
+        elif PART_TBL_COLUMN_TYPES[key].strip() == "BOOLEAN" and type(value) == bool:
             self.__dict__[key] = value
-        elif ELEMENT_FIELDS[key].strip() == "INTEGER" and type(value) == int:
+        elif PART_TBL_COLUMN_TYPES[key].strip() == "INTEGER" and type(value) == int:
             self.__dict__[key] = value
-        elif ELEMENT_FIELDS[key].strip() == "TEXT" and type(value) == str:
+        elif PART_TBL_COLUMN_TYPES[key].strip() == "TEXT" and type(value) == str:
             self.__dict__[key] = value
-        elif ELEMENT_FIELDS[key].strip() == "REAL" and (type(value) == int or type(value) == float):
+        elif PART_TBL_COLUMN_TYPES[key].strip() == "REAL" and (type(value) == int or type(value) == float):
             self.__dict__[key] = value
         else:
             raise ValueError("Incorrect parameter type for {}. got type {}".format(key, type(value)))
         self.changed = True
 
-    def save(self):
+    def save(self, quantity_edit=False):
         """Normalize SI nominal fields and persist the modified stock card.
 
-        @return [object, None] Requested data or completion of the documented catalog operation.
+        @param quantity_edit [bool] True only for a changed quantity in the catalog UI.
+        @return [None] Persist pending fields.
         """
         if self.changed:
+            if quantity_edit:
+                self.modified_at = datetime.now(timezone.utc).isoformat(timespec='microseconds')
+                logger.debug('Catalog quantity changed: part_id=%s quantity=%s', self.id, self.quantity)
             els = {}
-            for key in ELEMENT_FIELDS.keys():
+            for key in PART_TBL_COLUMN_TYPES.keys():
                 els[key] = self.__dict__[key]
             from ElData.ElDBDataUnits import UnitsDataStore
             els = UnitsDataStore(self.scheme).normalizePart(els)
             self.scheme.updatePart(els)
             self.copyData(els)
             self.changed = False
+            logger.debug('Catalog card saved: part_id=%s quantity_edit=%s', self.id, quantity_edit)
 
     def getID(self) -> int:
         """Return the internal stock card identifier.

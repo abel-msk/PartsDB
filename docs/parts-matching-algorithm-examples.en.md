@@ -326,10 +326,10 @@ in `Qt.UserRole`; all candidate IDs are stored in `MATCHING_CANDIDATES_ROLE`.
 Complete results are held in `ProjWindow.matchingCandidates`, keyed by the
 project component ID.
 
-In `prj_parts_all` and `no_matched_tbl`, **Status** (the leftmost column) shows green `YES`
+In the sole `prj_parts_all` table, **Status** (the leftmost column) shows green `YES`
 for a confirmed link, amber `Candidates: N` for unsaved candidates, and red
 `NO` when neither exists. Ignored positions are disabled and have an **Ignored**
-status; `no_matched_tbl` contains only active `NO` rows.
+status. Every position, including `NO` rows, stays in this table.
 The tooltip contains the confirmed card's `key_text`, otherwise the first
 candidate's key text, also stored in `MATCHING_LABEL_ROLE`.
 Status is plain colored text. Selecting a row updates the right-panel selectors

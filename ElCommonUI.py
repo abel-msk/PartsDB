@@ -16,7 +16,7 @@ from ElConstants import (SUBTITLE_ROLE, TWO_LINE_MARGIN, TWO_LINE_GAP,
                          ICON_CELL_FRAME_PADDING, ICON_CELL_FRAME_BACKGROUND, ICON_CELL_SHADOW_OFFSET,
                          ICON_CELL_SHADOW_BLUR, ICON_CELL_SHADOW_ALPHA, ICON_CELL_USE_SHADOW)
 import ElCommon
-from ElTranslations import TranslatedDialogMixin
+from ElTranslations import TranslatedDialogMixin, currentLanguage
 from ElWindowTexts import (sectionDialogTexts, partValuesDialogTexts,
                            iconDefaultTooltipText, iconMissingTooltipText)
 
@@ -225,11 +225,64 @@ class ElTreeEditDlg(TranslatedDialogMixin, QDialog):
         sectionDialogTexts(self)
 
 
+class SiUnitComboBox(TranslatedDialogMixin, QComboBox):
+    """Select an SI symbol with localized labels and stable English item values.
+
+    @attr units [list[tuple]] Dimension-specific SI reference snapshot.
+    @attr translations [dict] Known saved spellings and translated symbols.
+    """
+
+    def __init__(self, parent, units, aliases):
+        """Populate one localized choice per unit and a blank choice.
+
+        @param parent [QWidget] Editor owner.
+        @param units [list[tuple]] SI rows belonging to one dimension.
+        @param aliases [dict[int, tuple[str]]] Recognized legacy symbols.
+        @return [None] Initialize the selection without database writes.
+        """
+        super().__init__(parent)
+        from ElData.ElDBDataUnits import UnitsDataStore
+        self.units = sorted(units, key=lambda row: row[5])
+        self.translations = UnitsDataStore.markerTranslations(units, aliases)
+        self.ui = self
+        self.addItem('', '')
+        for unit in self.units:
+            self.addItem(unit[3], unit[3])
+        self.retranslate()
+        logger.debug('Created localized SI selector: language=%s choices=%s', currentLanguage(), len(units))
+
+    def selectValue(self, value):
+        """Select an existing spelling or retain an unknown custom value.
+
+        @param value [str, None] Saved English, localized or alternate symbol.
+        @return [None] Preserve unit identity without adding duplicate known symbols.
+        """
+        from ElData.ElDBDataUnits import UnitsDataStore
+        value = str(value or '')
+        canonical = UnitsDataStore.displayMarker(value, self.translations, 'en')
+        index = self.findData(canonical)
+        if index < 0:
+            self.addItem(value, value)
+            index = self.count()-1
+        self.setCurrentIndex(index)
+
+    def retranslate(self):
+        """Refresh symbols in place while retaining the selected unit.
+
+        @return [None] Update visible labels without emitting selection changes.
+        """
+        from ElData.ElDBDataUnits import UnitsDataStore
+        blocker = QSignalBlocker(self)
+        for index in range(self.count()):
+            self.setItemText(index, UnitsDataStore.displayMarker(self.itemData(index), self.translations, currentLanguage()))
+        del blocker
+
+
 class PartValuesDialog(TranslatedDialogMixin, QDialog):
     """Collect configured key values for a new part.
 
     @attr headers [list[Header]] Ordered key metadata.
-    @attr editors [dict[str, QLineEdit]] Pending values by field name.
+    @attr editors [dict[str, QLineEdit, QComboBox]] Pending values by field name.
     @attr labels [dict[str, QLabel]] Localized field labels.
     @attr buttons [QDialogButtonBox] Acceptance/cancellation controls."""
 
@@ -249,11 +302,19 @@ class PartValuesDialog(TranslatedDialogMixin, QDialog):
         form.addRow(self.prompt)
         for header in headers:
             field = header['field_name']
-            editor = QLineEdit(self)
+            from ElData.ElDBDataUnits import UnitsDataStore
+            store = UnitsDataStore(header.scheme)
+            base, units = store.sectionUnits(header['type_id']) if header['auto_si'] else (None, [])
+            if base is not None and units:
+                editor = SiUnitComboBox(self, units, store.aliases())
+                editor.currentTextChanged.connect(self.validate)
+                logger.debug('Created Auto SI input: field=%s type_id=%s', field, header['type_id'])
+            else:
+                editor = QLineEdit(self)
+                editor.textChanged.connect(self.validate)
             self.editors[field] = editor
             self.labels[field] = QLabel(self)
             form.addRow(self.labels[field], editor)
-            editor.textChanged.connect(self.validate)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
@@ -265,7 +326,8 @@ class PartValuesDialog(TranslatedDialogMixin, QDialog):
         """Read all pending key values with surrounding whitespace removed.
 
         @return [dict[str, str]] Trimmed pending key values."""
-        return {field: editor.text().strip() for field, editor in self.editors.items()}
+        return {field: (editor.currentData() if isinstance(editor, SiUnitComboBox) else editor.text()).strip()
+                for field, editor in self.editors.items()}
 
     def validate(self):
         """Enable acceptance only when every key field contains a value.

@@ -107,7 +107,7 @@ components and matches them against your catalog.
 
 Imports and matching do not change stock quantities. The search includes catalog
 cards regardless of availability, so a match does not establish that enough parts
-are in stock. Release reservations before reimporting or changing links. After editing the schematic, use **Reload Data**; existing links are
+are in stock. Release reservations before changing links. Reimport is allowed while reserved and reconciles demand atomically. After editing the schematic, use **Reload Data**; existing links are
 retained and changed requirements are marked for review. Click **Auto Link Part** again
 to run a new search.
 
