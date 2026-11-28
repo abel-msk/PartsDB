@@ -44,7 +44,7 @@ class TestProjectImportSchema(unittest.TestCase):
     def make_v4(self):
         """Replace project tables with the version 4 fixture. @return [None] Leave catalog cards intact."""
         with self.conn:
-            self.conn.execute('DROP TABLE PROJECT_PURCHASES')
+            self.conn.execute('DROP TABLE IF EXISTS PROJECT_PURCHASES')
             self.conn.execute('DROP TABLE PROJECT_RESERVATIONS')
             self.conn.execute('DROP TABLE PROJECT_COMPONENT_MATCHES')
             self.conn.execute('DROP TABLE PROJECT_COMPONENTS')
@@ -58,8 +58,8 @@ class TestProjectImportSchema(unittest.TestCase):
         self.scheme.createTables()
         self.assertEqual(self.columns('PROJECTS'), ['id', 'name', 'descr', 'plugin_id', 'external_id',
                          'source_uri', 'last_imported_at', 'needs_reload', 'properties_json', 'reserved'])
-        self.assertTrue({'PROJECT_COMPONENTS', 'PROJECT_COMPONENT_MATCHES', 'PROJECT_RESERVATIONS', 'PROJECT_PURCHASES'} <= self.tables())
-        self.assertTrue({'PROJECT_SOURCES', 'PROJECT_IMPORTS'}.isdisjoint(self.tables()))
+        self.assertTrue({'PROJECT_COMPONENTS', 'PROJECT_COMPONENT_MATCHES', 'PROJECT_RESERVATIONS'} <= self.tables())
+        self.assertTrue({'PROJECT_SOURCES', 'PROJECT_IMPORTS', 'PROJECT_PURCHASES'}.isdisjoint(self.tables()))
         self.assertNotIn('sheet_path', self.columns('PROJECT_COMPONENTS'))
         self.assertEqual(self.scheme.getDBVersion(), db.DB_VERSION)
 

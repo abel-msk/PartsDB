@@ -26,6 +26,7 @@ from ElData.ElDBScheme import DBFactory, Type, Part, Document
 from ElFileDialog import FileListW
 from ElHdrEditDialog import HeaderEditDialog
 from ElProjWindow import ProjWindow
+from ElPurchaseWindow import PurchaseWindow
 from ElUnitsDialog import UnitsDialog
 from ElPluginsDialog import PluginsDialog
 from ElPluginMgr.ElProjectImports import ProjectImports
@@ -78,6 +79,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
     @attr typesTree [TypesTree] Catalog section navigation.
     @attr partsTable [TableView] Catalog part and document views.
     @attr projWindow [ProjWindow] Project tab controller.
+    @attr purchaseWindow [PurchaseWindow] Purchases tab controller.
     @attr languageManager [LanguageManager] Application language and translation state."""
     def __init__(self, dbFactory: DBFactory, config: ElConfig, *args, **kwargs):
         """Create the main form, attach tab controllers and connect application actions.
@@ -129,6 +131,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.DelPartBtn.clicked.connect(self.partsTable.deleteRow)
 
         self.projWindow = ProjWindow(self.factory, self)
+        self.purchaseWindow = PurchaseWindow(self.factory, self)
+        self.projWindow.reservationsChanged.connect(self.purchaseWindow.refreshReservationTotals)
+        self.purchaseWindow.partSaved.connect(self.projWindow.refreshMatching)
         self.projectImports = ProjectImports(self)
 
         self._defineMenu_()
@@ -151,6 +156,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         @return [None] No value is returned."""
         mainWindowTexts(self)
         self.projWindow.retranslate()
+        self.purchaseWindow.retranslate()
         for language, action in self.languageActions.items():
             action.setChecked(language == self.languageManager.preference)
         for action in self.findChildren(QAction):
@@ -627,6 +633,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         previous = self.factory
         self.partsTable.setFactory(factory, iconsDir)
         self.factory = factory
+        self.purchaseWindow.setFactory(factory)
         self.projWindow.setFactory(factory)
         self.projectImports.refresh_plugins()
         ElDBScheme.DB_FACTORY = factory

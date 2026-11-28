@@ -232,10 +232,6 @@ p, li { white-space: pre-wrap; }
       <translation>Electronic parts workbench</translation>
     </message>
     <message>
-      <source>From  Projects</source>
-      <translation>From  Projects</translation>
-    </message>
-    <message>
       <source>Imported by</source>
       <translation>Imported by</translation>
     </message>
@@ -246,6 +242,10 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Link</source>
       <translation>Link</translation>
+    </message>
+    <message>
+      <source>New part detail</source>
+      <translation>New part detail</translation>
     </message>
     <message>
       <source>Open App</source>
@@ -260,12 +260,16 @@ p, li { white-space: pre-wrap; }
       <translation>Order complete</translation>
     </message>
     <message>
-      <source>Order datails</source>
-      <translation>Order datails</translation>
+      <source>Order details</source>
+      <translation>Order details</translation>
     </message>
     <message>
       <source>Order selected part</source>
       <translation>Order selected part</translation>
+    </message>
+    <message>
+      <source>Part used in projects</source>
+      <translation>Part used in projects</translation>
     </message>
     <message>
       <source>Parts</source>
@@ -274,10 +278,6 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Parts in Catalog</source>
       <translation>Parts in Catalog</translation>
-    </message>
-    <message>
-      <source>Parts to be puchased</source>
-      <translation>Parts to be puchased</translation>
     </message>
     <message>
       <source>Project Name</source>
@@ -336,12 +336,20 @@ p, li { white-space: pre-wrap; }
       <translation>Reset</translation>
     </message>
     <message>
+      <source>Save part to catalog</source>
+      <translation>Save part to catalog</translation>
+    </message>
+    <message>
       <source>Search</source>
       <translation>Search</translation>
     </message>
     <message>
       <source>Sections</source>
       <translation>Sections</translation>
+    </message>
+    <message>
+      <source>The parts need to be purchased</source>
+      <translation>The parts need to be purchased</translation>
     </message>
     <message>
       <source>Track</source>
@@ -1307,6 +1315,57 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>This component already has matches. Replace the match?</source>
       <translation>This component already has matches. Replace the match?</translation>
+    </message>
+  </context>
+  <context>
+    <name>Purchases</name>
+    <message>
+      <source>Additional parameters</source>
+      <translation>Additional parameters</translation>
+    </message>
+    <message>
+      <source>Could not save the part: {}</source>
+      <translation>Could not save the part: {}</translation>
+    </message>
+    <message>
+      <source>Fill in all key fields.</source>
+      <translation>Fill in all key fields.</translation>
+    </message>
+    <message>
+      <source>Footprint</source>
+      <translation>Footprint</translation>
+    </message>
+    <message>
+      <source>Part / Model</source>
+      <translation>Part / Model</translation>
+    </message>
+    <message>
+      <source>Project</source>
+      <translation>Project</translation>
+    </message>
+    <message>
+      <source>Purchase requirements changed; refresh the list.</source>
+      <translation>Purchase requirements changed; refresh the list.</translation>
+    </message>
+    <message>
+      <source>Quantity to buy</source>
+      <translation>Quantity to buy</translation>
+    </message>
+    <message>
+      <source>Save part</source>
+      <translation>Save part</translation>
+    </message>
+    <message>
+      <source>Section</source>
+      <translation>Section</translation>
+    </message>
+    <message>
+      <source>Select a catalog section.</source>
+      <translation>Select a catalog section.</translation>
+    </message>
+    <message>
+      <source>Value</source>
+      <translation>Value</translation>
     </message>
   </context>
   <context>

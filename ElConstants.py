@@ -110,3 +110,39 @@ ICON_CELL_SHADOW_ALPHA = 60
 ICON_CELL_USE_SHADOW = False
 # Default project matching sidebar width in logical pixels.
 PROJECT_RIGHT_DEFAULT_WIDTH = 100
+
+# Source fields for configured catalog keys when a purchase has no stock card.
+PURCHASE_KEY_SOURCE_FIELDS = {
+    'part_num': ('model', 'value_raw'),
+    'device_code': ('model', 'value_raw'),
+    'value': ('nominal_value', 'value_raw'),
+    'units': ('nominal_unit',),
+    'package': ('footprint',),
+    'description': ('description',),
+    'quantity': ('quantity',),
+}
+
+CATALOG_READONLY_FIELDS = ('id', 'type_id', 'created_at', 'modified_at')
+
+# Stable column identities for purchase-tab layouts; future order models use positions.
+PURCHASE_TABLE_COLUMNS = {
+    'purchase_tbl': ('model', 'value_raw', 'footprint', 'quantity', 'properties'),
+    'purch_part_tbl': ('field', 'value'),
+    'in_proj_tbl': ('project', 'quantity'),
+    'cur_order_tbl': None,
+    'hist_order_tbl': None,
+    'order_detail_tbl': None,
+}
+
+# Columns that fill the remaining viewport width and are never persisted.
+PURCHASE_TABLE_STRETCH_FIELDS = {'in_proj_tbl': 'project', 'purch_part_tbl': 'value'}
+
+# Qt logical pixels (points on macOS); proportional columns stop shrinking here.
+PROJECT_TABLE_MIN_CONTENT_WIDTH = 500
+# Unitless integer shares; the complete layout sums to this value.
+PROJECT_TABLE_PROPORTION_TOTAL = 1000000
+
+# False keeps purchase_tbl column widths in logical pixels; True scales saved proportions.
+PURCHASE_TABLE_SCALE_COLUMNS = False
+# Separate settings prevent proportional weights from being interpreted as pixel widths.
+PURCHASE_TABLE_ABSOLUTE_LAYOUT = 'purchase_tbl_absolute'

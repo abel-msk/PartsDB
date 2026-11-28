@@ -68,13 +68,15 @@ Preferences are shared by projects in the active DB and apply to the sole
 component table. Stable field names identify columns, rather than translated
 captions.
 
-Mouse resizing saves widths. Automatic expansion and loading another project
-do not overwrite them. Before the first user resize, each column's base width
-is 100 pixels.
+Mouse resizing saves unitless column proportions only when their ratio changes.
+Shares are normalized to a total of 1,000,000 in `PROJECT_COLUMN_WIDTHS.width`;
+legacy pixel values are read as relative weights until the next changed layout is saved. Automatic expansion and loading another project
+do not overwrite them. Before the first user resize, visible columns receive equal shares.
 
-If available width exceeds the sum of saved widths, every column expands by
-the same ratio: `width = saved × available / sum(saved)`. Narrowing restores
-saved sizes, then enables horizontal scrolling. Switching projects keeps the
+On both window growth and shrinkage, visible columns scale proportionally:
+`width = saved × available / sum(saved visible)`. Rounding is distributed so the
+total matches the viewport down to 500 logical pixels (points on macOS).
+Below that width, column sizes remain based on 500 points and horizontal scrolling appears. Minimum column widths are respected during allocation. Hidden columns do not participate in allocation. Switching projects keeps the
 settings; switching databases loads the selected database's preferences.
 
 ## Application layers

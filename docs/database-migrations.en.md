@@ -165,18 +165,21 @@ Implementation: `_migrate_to_12`, `groupedComponents`.
 
 ## 12 → 13: project reservations and purchases
 
-Add PROJECTS.reserved INTEGER NOT NULL DEFAULT 0 CHECK(reserved IN (0,1)). Create
-PROJECT_RESERVATIONS with its part_id index, and PROJECT_PURCHASES. Create structures
-in one immediate transaction; the common runner records the version after success.
-Existing tables and rows are retained.
+Add PROJECTS.reserved INTEGER NOT NULL DEFAULT 0 CHECK(reserved IN (0,1)).
+The revised migration creates only PROJECT_RESERVATIONS and its part_id index.
+Each active position has one row: full quantity, purchase_quantity, nullable part_id
+and imported attributes. Unmatched positions have NULL part_id and purchase_quantity
+equal to quantity. Existing projects start unreserved; stock is not consumed.
 
-A reservation links a project, project group and stock card to its full demand.
-Purchases store shortage quantities, optional stock links and snapshots of source
-attributes. Existing projects start unreserved. The migration itself creates no
-demand or purchases and does not alter stock quantities.
+No new migration version is introduced. Databases that already contain the earlier
+PROJECT_PURCHASES layout are consolidated in one immediate transaction on opening,
+including databases already at version 15. Matched rows retain full reserved quantities
+and saved shortages; unmatched purchase rows become reservations with NULL part_id.
+Source attributes are retained, then PROJECT_PURCHASES is dropped. Failure rolls back
+the schema and data together. Repeated opening preserves the unified rows.
 
-Implementation: `_migrate_to_13`, `_createReservationTables`.
-See [operation rules](project-reservations.en.md) and
+Implementation: `_migrate_to_13`, `_createReservationTables`, compatibility check in
+`DBScheme.migrate`. See [operation rules](project-reservations.en.md) and
 [table fields](database-schema.en.md#project_reservations).
 
 ## 13 → 14: local ignored positions

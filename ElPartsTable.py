@@ -305,7 +305,11 @@ class PartUnitDelegate(QtWidgets.QStyledItemDelegate):
         base, units = store.sectionUnits(part['type_id'])
         if not index.data(UNIT_REFERENCE_ROLE) or base is None or not units:
             return super().createEditor(parent, option, index)
-        return SiUnitComboBox(parent, units, store.aliases())
+        editor = SiUnitComboBox(parent, units, store.aliases())
+        # Custom editors need the opaque background normally set by QStyledItemDelegate.
+        editor.setAutoFillBackground(True)
+        logger.debug('Created opaque catalog SI editor: row=%s column=%s', index.row(), index.column())
+        return editor
 
     def setEditorData(self, editor, index):
         """Select the saved spelling without losing a legacy custom value.

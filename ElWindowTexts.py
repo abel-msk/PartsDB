@@ -28,6 +28,18 @@ def mainWindowTexts(window):
     window.languageMenu.setTitle(translate("PartsDB", "Language"))
 
 
+def purchaseWindowTexts(window):
+    """Translate Purchases tab captions without changing pending input.
+
+    @param window [MainWindow] Form containing purchase widgets.
+    @return [None] Update labels only.
+    """
+    ui = window
+    ui.view.setTabText(ui.view.indexOf(ui.purchases_tab), translate("MainWindow", "Purchases"))
+    ui.label_9.setText(translate("MainWindow", "The parts need to be purchased"))
+    ui.save_part_cmd.setText(translate("MainWindow", "Save part to catalog"))
+
+
 def projWindowTexts(window):
     """Apply localized captions to the Projects tab.
 
@@ -428,3 +440,38 @@ def projectReservationStatusText(reserved):
     """
     return (translate('ProjectSelector', 'Reserved') if reserved
             else translate('ProjectSelector', 'Not reserved'))
+
+
+def purchaseHeaders():
+    """Return localized purchase columns. @return [list[str]] Visible titles without IDs."""
+    return [translate('Purchases', 'Part / Model'), translate('Purchases', 'Value'),
+            translate('Purchases', 'Footprint'), translate('Purchases', 'Quantity to buy'),
+            translate('Purchases', 'Additional parameters')]
+
+
+def purchaseProjectHeaders():
+    """Return localized project breakdown titles. @return [list[str]] Project and quantity to buy."""
+    return [translate('Purchases', 'Project'), translate('Purchases', 'Quantity to buy')]
+
+
+def purchasePropertyHeaders():
+    """Return the purchase property table titles. @return [list[str]] Field name and value."""
+    return [translate('PartsDB', 'Field'), translate('Purchases', 'Value')]
+
+
+def purchaseSectionText():
+    """Name the editable section row. @return [str] Localized section label."""
+    return translate('Purchases', 'Section')
+
+
+def purchaseSaveErrorText(error):
+    """Translate expected draft validation errors, retaining unexpected failure details.
+
+    @param error [Exception] Save failure. @return [str] User-facing explanation.
+    """
+    messages = {
+        'Key field values are required.': translate('Purchases', 'Fill in all key fields.'),
+        'Select a catalog section': translate('Purchases', 'Select a catalog section.'),
+        'Purchase requirements changed; refresh the list': translate('Purchases', 'Purchase requirements changed; refresh the list.'),
+    }
+    return messages.get(str(error), translate('Purchases', 'Could not save the part: {}').format(str(error)))

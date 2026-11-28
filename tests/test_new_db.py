@@ -58,6 +58,9 @@ class TestNewDatabase(unittest.TestCase):
         factory = self.window.factory
         self.assertEqual(factory.db_file, str(path))
         self.assertIs(ElDBScheme.DB_FACTORY, factory)
+        self.assertIs(self.window.purchaseWindow.factory, factory)
+        self.assertTrue(all(layout.factory is factory
+                            for layout in self.window.purchaseWindow.purchaseLayouts.values()))
         self.assertIs(self.window.typesTree.dbFactory, factory)
         table = self.window.partsTable
         self.assertIs(table.factory, factory)

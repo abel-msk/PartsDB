@@ -57,8 +57,8 @@ class IgnoredProjectPartsTests(unittest.TestCase):
 
     def purchaseRows(self):
         """Read purchase quantities. @return [list[tuple[int,int]]] Position and shortage."""
-        return self.scheme.db.execute('SELECT component_id,quantity FROM PROJECT_PURCHASES '
-                                      'WHERE project_id=? ORDER BY component_id', (self.project_id,)).fetchall()
+        return self.scheme.db.execute('SELECT component_id,purchase_quantity FROM PROJECT_RESERVATIONS WHERE purchase_quantity>0 AND '
+                                      'project_id=? ORDER BY component_id', (self.project_id,)).fetchall()
 
     def test_ignore_survives_reimport_and_restart_and_skips_matching(self):
         """Preserve user-local exclusion across imports and prevent direct and automatic matching."""
@@ -225,7 +225,7 @@ class IgnoredProjectPartsTests(unittest.TestCase):
         persistent = QPersistentModelIndex(index)
         position = (view.verticalScrollBar().value(), view.horizontalScrollBar().value())
         self.assertGreater(position[0], 0)
-        self.assertGreater(position[1], 0)
+        self.assertEqual(position[1], 0)  # Proportional columns fill the viewport without horizontal scrolling.
         component_id = index.siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
         resets = QSignalSpy(model.modelReset)
         for ignored in (True, False):

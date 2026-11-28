@@ -436,27 +436,56 @@ def _createProjectImportTables(conn):
     for sql in PROJECT_IMPORT_SCHEMA_SQL:
         conn.execute(sql)
 
+PROJECT_RESERVATIONS_TABLE_SQL = """CREATE TABLE IF NOT EXISTS PROJECT_RESERVATIONS (
+    project_id INTEGER NOT NULL REFERENCES PROJECTS(id) ON DELETE CASCADE,
+    component_id INTEGER PRIMARY KEY REFERENCES PROJECT_COMPONENTS(id) ON DELETE CASCADE,
+    part_id INTEGER REFERENCES PARTS(id) ON DELETE RESTRICT,
+    quantity INTEGER NOT NULL CHECK(quantity>0),
+    purchase_quantity INTEGER NOT NULL DEFAULT 0 CHECK(purchase_quantity>=0 AND purchase_quantity<=quantity),
+    value_raw TEXT NOT NULL, footprint TEXT, properties_json TEXT NOT NULL,
+    model TEXT, description TEXT, nominal_value TEXT, nominal_unit TEXT)"""
+
+
 def _createReservationTables(conn):
-    """Create project reservation state and demand snapshots.
+    """Create unified demand storage or merge the former purchase table without recalculation.
 
     @param conn [SQLiteConnector] Connected schema; caller owns the transaction.
-    @return [None] Preserve existing reservations when initializing a database.
+    @return [None] Retain full demand, shortage snapshots and imported component metadata.
     """
     if 'reserved' not in {row[1] for row in conn.table_info('PROJECTS')}:
         conn.execute('ALTER TABLE PROJECTS ADD COLUMN reserved INTEGER NOT NULL DEFAULT 0 CHECK(reserved IN (0,1))')
-    conn.execute("""CREATE TABLE IF NOT EXISTS PROJECT_RESERVATIONS (
-        project_id INTEGER NOT NULL REFERENCES PROJECTS(id) ON DELETE CASCADE,
-        component_id INTEGER PRIMARY KEY REFERENCES PROJECT_COMPONENTS(id) ON DELETE CASCADE,
-        part_id INTEGER NOT NULL REFERENCES PARTS(id) ON DELETE RESTRICT,
-        quantity INTEGER NOT NULL CHECK(quantity>0))""")
+    legacy = conn.table_definition('PROJECT_PURCHASES') is not None
+    if legacy:
+        logger.debug('Merging legacy project purchases into reservations')
+        conn.execute(PROJECT_RESERVATIONS_TABLE_SQL.replace('PROJECT_RESERVATIONS (', 'PROJECT_RESERVATIONS_NEW ('))
+        conn.execute("""INSERT INTO PROJECT_RESERVATIONS_NEW
+            (project_id,component_id,part_id,quantity,purchase_quantity,value_raw,footprint,
+             properties_json,model,description,nominal_value,nominal_unit)
+            SELECT r.project_id,r.component_id,r.part_id,r.quantity,COALESCE(u.quantity,0),
+                COALESCE(u.value_raw,c.value_raw),COALESCE(u.footprint,c.footprint),
+                COALESCE(u.properties_json,c.properties_json),COALESCE(u.model,c.model),
+                COALESCE(u.description,c.description),COALESCE(u.nominal_value,c.nominal_value),
+                COALESCE(u.nominal_unit,c.nominal_unit)
+            FROM PROJECT_RESERVATIONS r JOIN PROJECT_COMPONENTS c ON c.id=r.component_id
+            LEFT JOIN PROJECT_PURCHASES u ON u.component_id=r.component_id
+            UNION ALL
+            SELECT u.project_id,u.component_id,u.part_id,u.quantity,u.quantity,u.value_raw,u.footprint,
+                u.properties_json,u.model,u.description,u.nominal_value,u.nominal_unit
+            FROM PROJECT_PURCHASES u
+            WHERE NOT EXISTS(SELECT 1 FROM PROJECT_RESERVATIONS r WHERE r.component_id=u.component_id)""")
+        expected = conn.execute('SELECT COUNT(*) FROM (SELECT component_id FROM PROJECT_RESERVATIONS '
+                                'UNION SELECT component_id FROM PROJECT_PURCHASES)').fetchone()[0]
+        copied = conn.execute('SELECT COUNT(*) FROM PROJECT_RESERVATIONS_NEW').fetchone()[0]
+        if copied != expected:
+            raise RuntimeError('Cannot consolidate reservations with missing project components')
+        logger.debug('Copied unified reservation snapshots: rows=%s', copied)
+        conn.execute('DROP TABLE PROJECT_PURCHASES')
+        conn.execute('DROP TABLE PROJECT_RESERVATIONS')
+        conn.execute('ALTER TABLE PROJECT_RESERVATIONS_NEW RENAME TO PROJECT_RESERVATIONS')
+        logger.debug('Legacy purchase table removed; unified reservation snapshots retained')
+    else:
+        conn.execute(PROJECT_RESERVATIONS_TABLE_SQL)
     conn.execute('CREATE INDEX IF NOT EXISTS idx_reservations_part ON PROJECT_RESERVATIONS(part_id)')
-    conn.execute("""CREATE TABLE IF NOT EXISTS PROJECT_PURCHASES (
-        project_id INTEGER NOT NULL REFERENCES PROJECTS(id) ON DELETE CASCADE,
-        component_id INTEGER PRIMARY KEY REFERENCES PROJECT_COMPONENTS(id) ON DELETE CASCADE,
-        part_id INTEGER REFERENCES PARTS(id) ON DELETE SET NULL,
-        quantity INTEGER NOT NULL CHECK(quantity>0),
-        value_raw TEXT NOT NULL, footprint TEXT, properties_json TEXT NOT NULL,
-        model TEXT, description TEXT, nominal_value TEXT, nominal_unit TEXT)""")
 
 
 EL_BY_PROJECT_TABLE_SQL = "CREATE TABLE IF NOT EXISTS " + EL_BY_PROJECT_TABLE + " (" \
@@ -608,6 +637,14 @@ class DBScheme:
             self.db.commit()
             self.setEnvironment(ENV_DB_VERSION, target)
 
+        # Compatibility with databases that already ran the earlier 12 -> 13 definition.
+        if self.db.table_definition('PROJECT_PURCHASES') is not None:
+            try:
+                with self.db.transaction(require_idle=True, immediate=True):
+                    _createReservationTables(self.db)
+            except Exception:
+                logger.exception('Could not consolidate legacy reservation storage')
+                raise
         self.ensureEnvironment()
 
     def loadTypes(self, parent_id: int = 0):
@@ -776,12 +813,12 @@ class DBScheme:
         return cards
 
     def loadProjectColumnWidths(self, table_name):
-        """Read minimum widths. @param table_name [str] stable project table identifier."""
+        """Read column proportions or fixed widths. @param table_name [str] stable project table identifier."""
         return dict(self.db.select_params(
             "SELECT field_name,width FROM PROJECT_COLUMN_WIDTHS WHERE table_name=?;", (table_name,)).fetchall())
 
     def saveProjectColumnWidths(self, table_name, widths):
-        """Store user widths atomically. @param table_name [str]; widths [dict[str,int]] positive pixels."""
+        """Store column layout atomically. @param table_name [str]; widths [dict[str,int]] positive shares or pixels."""
         with self.db.transaction():
             self.db.executemany(
                 "INSERT INTO PROJECT_COLUMN_WIDTHS(table_name,field_name,width) VALUES(?,?,?) "
@@ -823,11 +860,12 @@ class DBScheme:
         curr = self.db.select(sql)
         return curr.fetchall()
 
-    def addPart(self, type_id: int, els: dict) -> int:
+    def addPart(self, type_id: int, els: dict, commit=True) -> int:
         """Insert a catalog card with a UTC creation timestamp.
 
         @param type_id [int] Destination section ID.
         @param els [dict] Initial catalog field values.
+        @param commit [bool] Commit immediately; False joins the caller transaction.
         @return [int] Created card ID.
         """
         els = dict(els)
@@ -862,7 +900,8 @@ class DBScheme:
 
         sql = "INSERT INTO " + PARTS_TABLE_NAME + " ( " + f_names + " )"
         sql += " VALUES (" + params + ");"
-        recId = self.db.exec_insert(sql, values)
+        recId = (self.db.exec_insert(sql, values) if commit
+                 else self.db.execute(sql, values).lastrowid)
         logger.debug('Catalog card created: part_id=%s type_id=%s', recId, type_id)
         # self.db.commit()
         return recId
@@ -908,7 +947,6 @@ class DBScheme:
                 self.db.begin(immediate=True)
             self.ensurePartNotInProjects(partId)
             self.db.execute("DELETE FROM PROJECT_COMPONENT_MATCHES WHERE part_id = ?;", (partId,))
-            self.db.execute("UPDATE PROJECT_PURCHASES SET part_id=NULL WHERE part_id=?", (partId,))
             self.db.execute("DELETE FROM DATASHEETS WHERE part_id = ?;", (partId,))
             self.db.execute("DELETE FROM PARTS WHERE id = ?;", (partId,))
 
@@ -1045,9 +1083,70 @@ class DBScheme:
         row = self.db.execute('SELECT reserved FROM PROJECTS WHERE id=?', (project_id,)).fetchone()
         return bool(row and row[0])
 
+    def loadPurchaseRows(self):
+        """Read purchase snapshots with source and optional catalog details.
+
+        @return [list[dict]] Active purchase rows across reserved projects; IDs stay internal.
+        """
+        fields = ('project_id', 'component_id', 'part_id', 'quantity', 'value_raw', 'footprint',
+                  'properties_json', 'model', 'description', 'nominal_value', 'nominal_unit',
+                  'kind', 'reference', 'project_name', 'part_num', 'device_code', 'catalog_value',
+                  'catalog_units', 'catalog_package')
+        rows = self.db.execute("""SELECT u.project_id,u.component_id,u.part_id,u.purchase_quantity,
+            u.value_raw,u.footprint,u.properties_json,u.model,u.description,u.nominal_value,u.nominal_unit,
+            c.kind,c.reference,COALESCE(p.name,p.source_uri,''),
+            a.part_num,a.device_code,a.value,a.units,a.package
+            FROM PROJECT_RESERVATIONS u
+            JOIN PROJECTS p ON p.id=u.project_id
+            JOIN PROJECT_COMPONENTS c ON c.id=u.component_id
+            LEFT JOIN PARTS a ON a.id=u.part_id
+            WHERE u.purchase_quantity>0 AND p.reserved=1 AND c.ignored=0 AND c.dnp=0 AND c.on_board=1
+            ORDER BY u.project_id,u.component_id""").fetchall()
+        logger.debug('Loaded purchase snapshots: rows=%s', len(rows))
+        return [dict(zip(fields, row)) for row in rows]
+
+    def createPurchasePart(self, type_id, values, sources):
+        """Create an absent stock card and rebind all selected purchase sources atomically.
+
+        @param type_id [int] Existing section; values [dict] Validated and normalized draft fields.
+        @param sources [list[dict]] Purchase snapshots originally displayed to the user.
+        @return [int] New stock identity. @raise [ValueError] Missing, stale or repeated source snapshot.
+        """
+        logger.debug('Creating stock from purchase: section=%s sources=%s', type_id, len(sources))
+        try:
+            with self.db.transaction(require_idle=True, foreign_keys=True, immediate=True):
+                if not sources or len({row['component_id'] for row in sources}) != len(sources):
+                    raise ValueError('Purchase requirements changed; refresh the list')
+                current = {row['component_id']: row for row in self.loadPurchaseRows()}
+                fields = ('project_id', 'part_id', 'quantity', 'kind', 'value_raw', 'footprint',
+                          'properties_json', 'model', 'description', 'nominal_value', 'nominal_unit')
+                for source in sources:
+                    row = current.get(source['component_id'])
+                    if row is None or any(row[field] != source[field] for field in fields):
+                        raise ValueError('Purchase requirements changed; refresh the list')
+                if self.db.execute('SELECT 1 FROM TYPES WHERE id=?', (type_id,)).fetchone() is None:
+                    raise ValueError('Select a catalog section')
+                values = {field: value for field, value in values.items()
+                          if field not in ('id', 'created_at', 'modified_at')}
+                values['present'] = False
+                part_id = self.addPart(type_id, values, commit=False)
+                projects = set()
+                for source in sources:
+                    self.db.execute('INSERT INTO PROJECT_COMPONENT_MATCHES(component_id,part_id,needs_review) '
+                        'VALUES(?,?,0) ON CONFLICT(component_id) DO UPDATE SET part_id=excluded.part_id,needs_review=0,'
+                        "matched_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')", (source['component_id'], part_id))
+                    projects.add(source['project_id'])
+                for project_id in sorted(projects):
+                    self._storeProjectReservation(project_id, True)
+        except Exception:
+            logger.exception('Could not create and link stock from purchase: section=%s', type_id)
+            raise
+        logger.debug('Stock created from purchase: part=%s projects=%s', part_id, sorted(projects))
+        return part_id
+
     def reservedQuantities(self):
         """Read aggregate catalog demand. @return [dict[int,int]] Stock IDs and reserved totals."""
-        return dict(self.db.execute('SELECT part_id,SUM(quantity) FROM PROJECT_RESERVATIONS GROUP BY part_id'))
+        return dict(self.db.execute('SELECT part_id,SUM(quantity) FROM PROJECT_RESERVATIONS WHERE part_id IS NOT NULL GROUP BY part_id'))
 
     def setProjectReserved(self, project_id, reserved):
         """Reserve current assembly requirements or release all project snapshots atomically.
@@ -1077,7 +1176,6 @@ class DBScheme:
         @param project_id [int] Existing project; reserved [bool] True rebuilds, False releases.
         @return [None] Update state together with active component demand.
         """
-        self.db.execute('DELETE FROM PROJECT_PURCHASES WHERE project_id=?', (project_id,))
         self.db.execute('DELETE FROM PROJECT_RESERVATIONS WHERE project_id=?', (project_id,))
         if reserved:
             totals = self.reservedQuantities()
@@ -1094,16 +1192,13 @@ class DBScheme:
                     stock = self.db.execute('SELECT quantity FROM PARTS WHERE id=?', (part_id,)).fetchone()[0]
                     available = max(0, float(stock or 0) - totals.get(part_id, 0))
                     shortage = max(0, quantity - int(available))
-                    self.db.execute('INSERT INTO PROJECT_RESERVATIONS VALUES(?,?,?,?)',
-                                    (project_id, component['id'], part_id, quantity))
                     totals[part_id] = totals.get(part_id, 0) + quantity
-                if shortage:
-                    self.db.execute('INSERT INTO PROJECT_PURCHASES '
-                        '(project_id,component_id,part_id,quantity,value_raw,footprint,properties_json,'
-                        'model,description,nominal_value,nominal_unit) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-                        (project_id, component['id'], part_id, shortage, component['value_raw'],
-                         component['footprint'], component['properties_json'], component['model'],
-                         component['description'], component['nominal_value'], component['nominal_unit']))
+                self.db.execute('INSERT INTO PROJECT_RESERVATIONS '
+                    '(project_id,component_id,part_id,quantity,purchase_quantity,value_raw,footprint,properties_json,'
+                    'model,description,nominal_value,nominal_unit) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                    (project_id, component['id'], part_id, quantity, shortage, component['value_raw'],
+                     component['footprint'], component['properties_json'], component['model'],
+                     component['description'], component['nominal_value'], component['nominal_unit']))
                 logger.debug('Reserved component: component=%s part=%s demand=%s purchase=%s',
                              component['id'], part_id, quantity, shortage)
         self.db.execute('UPDATE PROJECTS SET reserved=? WHERE id=?', (int(reserved), project_id))
@@ -1910,13 +2005,19 @@ def _migrate_to_12(scheme: DBScheme):
 
 
 def _migrate_to_13(scheme):
-    """Add reservation and purchase tables atomically.
+    """Add unified reservation/shortage storage, retaining earlier reservation snapshots.
 
-    @param scheme [DBScheme] Connected version 12 schema.
+    @param scheme [DBScheme] Connected version 12 schema or an earlier reservation layout.
     @return [None] Commit the schema extension; migration runner records its version.
     """
-    with scheme.db.transaction(require_idle=True, immediate=True):
-        _createReservationTables(scheme.db)
+    logger.debug('Starting unified project reservation schema initialization')
+    try:
+        with scheme.db.transaction(require_idle=True, immediate=True):
+            _createReservationTables(scheme.db)
+    except Exception:
+        logger.exception('Unified project reservation schema initialization failed')
+        raise
+    logger.debug('Unified project reservation schema initialization complete')
 
 
 def _migrate_to_14(scheme):

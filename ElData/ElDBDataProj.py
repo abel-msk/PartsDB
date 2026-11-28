@@ -1,18 +1,49 @@
 """Data access for project table layouts, grouped imports, matches and reservations."""
 import ElCommon
+from ElConstants import PROJECT_TABLE_DEFAULT_WIDTH, PROJECT_TABLE_PROPORTION_TOTAL
 
 
 logger = ElCommon.setLogger(__name__)
 
 
 def columnWidths(factory, table_name):
-    """Read saved minimum widths. @param factory [DBFactory]; table_name [str] table identifier."""
+    """Read saved column shares or fixed widths. @param factory [DBFactory]; table_name [str] table identifier."""
     return factory.scheme.loadProjectColumnWidths(table_name)
 
 
 def saveColumnWidths(factory, table_name, widths):
-    """Save user widths. @param factory [DBFactory]; table_name [str]; widths [dict[str,int]] positive pixels."""
+    """Save user widths. @param factory [DBFactory]; table_name [str]; widths [dict[str,int]] positive shares or fixed pixels."""
     factory.scheme.saveProjectColumnWidths(table_name, widths)
+
+
+
+def columnProportions(widths, previous, fields):
+    """Normalize visible column ratios while retaining hidden columns' shares.
+
+    @param widths [dict[str,int]] Positive visible pixel sizes.
+    @param previous [dict[str,int]] Existing relative weights, including legacy pixel widths.
+    @param fields [tuple[str]] All current model fields, including hidden fields.
+    @return [dict[str,int]] Positive unitless shares summing to PROJECT_TABLE_PROPORTION_TOTAL.
+    """
+    default = sum(previous.values()) / len(previous) if previous else PROJECT_TABLE_DEFAULT_WIDTH
+    weights = dict(previous)
+    for field in fields:
+        weights.setdefault(field, default)
+    budget = sum(weights[field] for field in widths)
+    total = sum(widths.values())
+    for field, width in widths.items():
+        weights[field] = budget * width / total
+    total = sum(weights.values())
+    result = {}
+    accumulated = used = 0
+    for index, field in enumerate(sorted(weights)):
+        accumulated += weights[field]
+        boundary = round(PROJECT_TABLE_PROPORTION_TOTAL * accumulated / total)
+        # Keep positive shares even for columns smaller than the normalization precision.
+        boundary = max(used + 1, min(boundary, PROJECT_TABLE_PROPORTION_TOTAL - (len(weights) - index - 1)))
+        result[field] = boundary - used
+        used = boundary
+    return result
 
 
 def groupedComponents(rows, previous=None, matches=None):
@@ -124,3 +155,62 @@ def setProjectReserved(factory, project_id, reserved):
 def setComponentIgnored(factory, component_id, ignored):
     """Set a project's local ignore flag. @param factory [DBFactory]; component_id [int]; ignored [bool]."""
     factory.scheme.setProjectComponentIgnored(component_id, ignored)
+
+
+def groupedPurchases(factory):
+    """Combine purchase snapshots by stock card or unmatched component requirements.
+
+    @param factory [DBFactory] Active catalog.
+    @return [list[dict]] Totals with source rows retained for project/component provenance.
+    """
+    import json
+    groups = {}
+    for source in factory.scheme.loadPurchaseRows():
+        properties = factory.scheme._requirementProperties(source['properties_json'])
+        key = ('part', source['part_id']) if source['part_id'] is not None else (
+            'unmatched', source['kind'] or '', source['value_raw'] or '', source['footprint'] or '',
+            source['model'] or '', json.dumps(properties, ensure_ascii=False, sort_keys=True))
+        if key not in groups:
+            row = dict(source)
+            row.update(quantity=0, sources=[], properties=properties, group_key=key)
+            if source['part_id'] is not None:
+                row['value_raw'] = ' '.join(str(source[name]) for name in ('catalog_value', 'catalog_units')
+                                          if source[name] is not None and str(source[name]).strip())
+                row['footprint'] = source['catalog_package'] or ''
+                row['model'] = source['part_num'] or source['device_code'] or source['model'] or ''
+            groups[key] = row
+        row = groups[key]
+        row['quantity'] += source['quantity']
+        row['sources'].append(source)
+    result = list(groups.values())
+    logger.debug('Grouped purchases: groups=%s quantity=%s', len(result),
+                 sum(row['quantity'] for row in result))
+    return result
+
+
+def createPurchasePart(factory, purchase, type_id, values):
+    """Validate a draft, normalize SI and atomically create/link one stock card for a purchase.
+
+    @param factory [DBFactory] Active catalog.
+    @param purchase [dict] Grouped purchase with unchanged source snapshots.
+    @param type_id [int] Destination catalog section.
+    @param values [dict[str, object]] Pending catalog fields.
+    @return [int] Created stock identity. @raise [ValueError] Missing section, keys or invalid values.
+    """
+    from ElConstants import CATALOG_READONLY_FIELDS
+    from ElData import ElDBDataParts
+    from ElData.ElDBDataUnits import UnitsDataStore
+    paths = ElDBDataParts.sectionPaths(factory)
+    if type_id not in paths:
+        raise ValueError('Select a catalog section')
+    values = {field: ElDBDataParts.catalogFieldValue(field, value) for field, value in values.items()
+              if field in ElDBDataParts.ELEMENT_FLD_NAMES and field not in CATALOG_READONLY_FIELDS}
+    for header in ElDBDataParts.visibleHeaders(factory, type_id):
+        if header['is_key'] and (values.get(header['field_name']) is None or
+                                 not str(values.get(header['field_name'], '')).strip()):
+            raise ValueError('Key field values are required.')
+    values['present'] = False
+    values.setdefault('part_num', '')
+    values.setdefault('quantity', 0)
+    values = UnitsDataStore(factory.scheme).normalizePart(dict(values, type_id=type_id))
+    return factory.scheme.createPurchasePart(type_id, values, purchase['sources'])

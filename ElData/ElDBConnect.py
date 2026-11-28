@@ -103,14 +103,14 @@ class SQLiteConnector:
         """Execute a complete SQL str; the caller owns and closes the returned cursor."""
         if not sqlite3.complete_statement(sql_str):
             raise DBSyntax('SQLite get: Incorrect SQL syntax {}'.format(sql_str))
-        logger.debug('SQLite select: %s', sql_str)
+        # logger.debug('SQLite select: %s', sql_str)
         return self.execute(sql_str)
 
     def select_params(self, sql_str: str, values) -> Cursor:
         """Execute complete SQL with bound sequence/mapping values and return its cursor."""
         if not sqlite3.complete_statement(sql_str):
             raise DBSyntax('SQLite get: Incorrect SQL syntax {}'.format(sql_str))
-        logger.debug('SQLite select: %s', sql_str)
+        # logger.debug('SQLite select: %s', sql_str)
         return self.execute(sql_str, values)
 
     def exec(self, sql_str: str) -> int:

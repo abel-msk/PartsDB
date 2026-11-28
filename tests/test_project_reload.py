@@ -89,21 +89,21 @@ class ProjectReloadTests(unittest.TestCase):
                          {row_id: stamp for row_id, stamp in before_links.items() if row_id in matches})
         self.assertTrue(self.scheme.projectReserved(self.project_id))
         self.assertEqual(self.scheme.reservedQuantities(), {self.first_stock.id: 2})
-        purchases = self.conn.execute('SELECT component_id,quantity FROM PROJECT_PURCHASES').fetchall()
+        purchases = self.conn.execute('SELECT component_id,purchase_quantity FROM PROJECT_RESERVATIONS WHERE purchase_quantity>0').fetchall()
         self.assertEqual(purchases, [(rows['9K']['id'], 1)])
         self.assertEqual(self.scheme.loadProjectRows()[0][6], '2026-11-27T11:00:00.000Z')
         self.assertEqual(self.factory.loadElementById(self.first_stock.id)['quantity'], 10)
         self.assertEqual(self.factory.loadElementById(self.second_stock.id)['quantity'], 5)
         self.reload()
         self.assertEqual(self.repo.components(self.project_id), list(rows.values()))
-        self.assertEqual(self.conn.execute('SELECT component_id,quantity FROM PROJECT_PURCHASES').fetchall(), purchases)
+        self.assertEqual(self.conn.execute('SELECT component_id,purchase_quantity FROM PROJECT_RESERVATIONS WHERE purchase_quantity>0').fetchall(), purchases)
 
     def test_unreserved_reload_does_not_create_reserves_or_clear_ignore(self):
         """Update an ordinary project without reserving it or replacing local choices."""
         self.reload()
         self.assertFalse(self.scheme.projectReserved(self.project_id))
         self.assertEqual(self.scheme.reservedQuantities(), {})
-        self.assertEqual(self.conn.execute('SELECT * FROM PROJECT_PURCHASES').fetchall(), [])
+        self.assertEqual(self.conn.execute('SELECT * FROM PROJECT_RESERVATIONS WHERE purchase_quantity>0').fetchall(), [])
         self.assertTrue(next(row for row in self.repo.components(self.project_id) if row['value_raw'] == '10K')['ignored'])
 
     def test_failed_reserve_rebuild_rolls_back_rows_choices_and_import_time(self):
@@ -123,7 +123,7 @@ class ProjectReloadTests(unittest.TestCase):
         self.assertEqual(self.repo.components(self.project_id), [])
         self.assertEqual(self.repo.matches(self.project_id), {})
         self.assertEqual(self.scheme.reservedQuantities(), {})
-        self.assertEqual(self.conn.execute('SELECT * FROM PROJECT_PURCHASES').fetchall(), [])
+        self.assertEqual(self.conn.execute('SELECT * FROM PROJECT_RESERVATIONS WHERE purchase_quantity>0').fetchall(), [])
         self.assertTrue(self.scheme.projectReserved(self.project_id))
 
     def test_split_group_retains_ignore_and_match_for_every_surviving_member(self):
@@ -224,7 +224,7 @@ class ProjectReloadTests(unittest.TestCase):
         self.assertEqual(row['quantity'], 12)
         self.assertEqual(self.repo.matches(self.project_id)[row['id']]['part_id'], self.first_stock.id)
         self.assertEqual(self.scheme.reservedQuantities(), {self.first_stock.id: 14, self.second_stock.id: 1})
-        self.assertEqual(self.conn.execute('SELECT quantity FROM PROJECT_PURCHASES WHERE component_id=?',
+        self.assertEqual(self.conn.execute('SELECT purchase_quantity FROM PROJECT_RESERVATIONS WHERE component_id=?',
                                           (row['id'],)).fetchone(), (4,))
         self.assertEqual(self.conn.execute('SELECT * FROM PROJECT_RESERVATIONS WHERE project_id=?', (other,)).fetchall(),
                          other_before)

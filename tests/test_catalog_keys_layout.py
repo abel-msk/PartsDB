@@ -15,7 +15,7 @@ from ElData import ElDBDataParts, ElDBDataProj
 from ElCommonUI import PartValuesDialog, ElTreeEditDlg
 from ElHdrEditDialog import HeaderEditDialog
 from ElPartsTable import PartsTableModel, TableView
-from ElProjWindow import ProjectTableLayout
+from ElTableLayout import ProjectTableLayout
 from ElCommonUI import TwoLineDelegate
 from ElTypesTree import TypesTree
 from tests.qt_support import application
@@ -246,6 +246,7 @@ class CatalogKeysTests(unittest.TestCase):
             view.resize(400, 250)
             view.show()
             events()
+            hidden_share = None
             for column, field in enumerate(PROJECT_TABLE_FIELDS):
                 if field == 'on_board':
                     continue
@@ -255,8 +256,10 @@ class CatalogKeysTests(unittest.TestCase):
                     header.resizeSection(column, width)
                     layout.eventFilter(header.viewport(), QEvent(QEvent.Type.MouseButtonRelease))
                     saved = ElDBDataProj.columnWidths(self.factory, table_name)
-                    self.assertEqual(saved[field], width)
-                    self.assertEqual(saved['on_board'], 144)
+                    self.assertEqual(sum(saved.values()), 1000000)
+                    if hidden_share is not None:
+                        self.assertEqual(saved['on_board'], hidden_share)
+                    hidden_share = saved['on_board']
                     self.assertTrue(all(value > 0 for value in saved.values()))
                     self.assertTrue(view.isColumnHidden(PROJECT_TABLE_FIELDS.index('on_board')))
             view.close()
@@ -270,16 +273,19 @@ class CatalogKeysTests(unittest.TestCase):
         header = view.horizontalHeader()
         layout.eventFilter(header.viewport(), QEvent(QEvent.Type.MouseButtonPress))
         header.resizeSection(PROJECT_TABLE_FIELDS.index('quantity'), 170)
-        with mock.patch('ElProjWindow.ElDBDataProj.saveColumnWidths', side_effect=RuntimeError('test write failure')):
-            with self.assertLogs('ElProjWindow', level='ERROR'):
+        with mock.patch('ElTableLayout.ElDBDataProj.saveColumnWidths', side_effect=RuntimeError('test write failure')):
+            with self.assertLogs('ElTableLayout', level='ERROR'):
                 layout.eventFilter(header.viewport(), QEvent(QEvent.Type.MouseButtonRelease))
         self.assertTrue(layout.dirty)
         self.assertEqual(ElDBDataProj.columnWidths(self.factory, 'project_components'), {})
         self.assertTrue(layout.saveUserWidths())
         self.assertFalse(layout.dirty)
-        self.assertEqual(ElDBDataProj.columnWidths(self.factory, 'project_components')['quantity'], 170)
+        saved = ElDBDataProj.columnWidths(self.factory, 'project_components')
+        self.assertEqual(sum(saved.values()), 1000000)
+        self.assertGreater(saved['quantity'], 0)
 
-    def test_widths_expand_proportionally_stop_and_remain_separate(self):
+    def test_widths_resize_proportionally_and_remain_separate(self):
+        """Fill the viewport on growth and shrinkage, retaining saved proportions per database."""
         fields = PROJECT_TABLE_FIELDS
         widths = {field: 60 + index * 10 for index, field in enumerate(fields)}
         ElDBDataProj.saveColumnWidths(self.factory, 'all', widths)
@@ -297,18 +303,22 @@ class CatalogKeysTests(unittest.TestCase):
         self.assertAlmostEqual(ratio, widths[fields[0]] / widths[fields[1]], delta=.02)
         view.resize(400, 250)
         events()
-        self.assertEqual([header.sectionSize(i) for i in range(len(fields))], list(widths.values()))
+        self.assertEqual(header.length(), 500)
         self.assertGreater(view.horizontalScrollBar().maximum(), 0)
+        for index, field in enumerate(fields):
+            self.assertAlmostEqual(header.sectionSize(index),
+                                   500 * widths[field] / sum(widths.values()), delta=1)
         layout.dragging = True
         header.resizeSection(0, 123)
         layout.dragging = False
         self.assertTrue(layout.dirty)
         layout.saveUserWidths()
-        self.assertEqual(ElDBDataProj.columnWidths(self.factory, 'all')[fields[0]], 123)
+        saved = ElDBDataProj.columnWidths(self.factory, 'all')
+        self.assertEqual(sum(saved.values()), 1000000)
         self.assertEqual(ElDBDataProj.columnWidths(self.factory, 'unmatched'), {})
         view.resize(1600, 250)
         events()
-        self.assertEqual(ElDBDataProj.columnWidths(self.factory, 'all')[fields[0]], 123)
+        self.assertEqual(ElDBDataProj.columnWidths(self.factory, 'all'), saved)
         other = DBFactory(str(Path(self.temp.name) / 'other.sqlite'))
         self.addCleanup(other.disconnect)
         layout.setFactory(other)

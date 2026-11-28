@@ -2,7 +2,7 @@
 
 [Русская версия](database-schema.md)
 
-Updated: November 27, 2026. Current working tree after release **2.1**, database
+Updated: November 28, 2026. Current working tree after release **2.1**, database
 schema **15**. This reference covers every application table, field, default,
 constraint, seeded reference and storage convention. It was checked against
 `ElData/ElDBScheme.py`, `ElConstants.py` and a new disposable database; the personal
@@ -31,7 +31,6 @@ stock database was not opened or changed for this update.
 | [PROJECT_COMPONENTS](#project_components) | Groups of identical imported requirements, introduced in schema 12. |
 | [PROJECT_COMPONENT_MATCHES](#project_component_matches) | Confirmed links from project groups to stock cards. |
 | [PROJECT_RESERVATIONS](#project_reservations) | Full reserved project demand; stock quantities are not consumed. |
-| [PROJECT_PURCHASES](#project_purchases) | Purchase requirement snapshots; there is no purchase interface yet. |
 | [EL_BY_PROJECT](#el_by_project) | Legacy project-to-part quantities. |
 | [PROJECT_COLUMN_WIDTHS](#project_column_widths) | Saved minimum widths for the project component table. |
 | [ENVIRONMENT](#environment) | Database settings, including the schema version. |
@@ -57,10 +56,7 @@ erDiagram
     PARTS ||--o{ PROJECT_COMPONENT_MATCHES : part_id
     PROJECTS ||--o{ PROJECT_RESERVATIONS : project_id
     PROJECT_COMPONENTS ||--o| PROJECT_RESERVATIONS : component_id
-    PARTS ||--o{ PROJECT_RESERVATIONS : part_id
-    PROJECTS ||--o{ PROJECT_PURCHASES : project_id
-    PROJECT_COMPONENTS ||--o| PROJECT_PURCHASES : component_id
-    PARTS o|--o{ PROJECT_PURCHASES : part_id
+    PARTS o|--o{ PROJECT_RESERVATIONS : part_id
 ```
 
 These are declared SQL references. TYPES.parent_id, PROJECTS.plugin_id and both
@@ -404,29 +400,15 @@ active positions; Save persists unique results without replacing confirmed links
 
 ## PROJECT_RESERVATIONS
 
-Full reserved project demand; stock quantities are not consumed.
+Unified full demand and purchase shortage snapshots for reserved projects.
 
 | Field | SQL type and constraints | Meaning |
 |---|---|---|
-| `project_id` | INTEGER NOT NULL | Owning project; deletion cascades. |
-| `component_id` | INTEGER PRIMARY KEY | Project group; deletion cascades; one reservation per group. |
-| `part_id` | INTEGER NOT NULL | Stock card; deletion is restricted while reserved. |
-| `quantity` | INTEGER NOT NULL | Full required count, including any shortage. |
-
-project_id and component_id are cascade foreign keys; part_id uses ON DELETE
-RESTRICT. SQL requires quantity > 0. `idx_reservations_part(part_id)` supports
-catalog Reserved totals. Ignored, DNP and on_board=0 positions are excluded.
-
-## PROJECT_PURCHASES
-
-Purchase requirement snapshots; there is no purchase interface yet.
-
-| Field | SQL type and constraints | Meaning |
-|---|---|---|
-| `project_id` | INTEGER NOT NULL | Owning project; deletion cascades. |
-| `component_id` | INTEGER PRIMARY KEY | Project group; deletion cascades. |
-| `part_id` | INTEGER | Optional stock card; NULL for unmatched demand; SET NULL on card deletion. |
-| `quantity` | INTEGER NOT NULL | Shortage to buy for this project position. |
+| `project_id` | INTEGER NOT NULL FK | PROJECTS(id), ON DELETE CASCADE. |
+| `component_id` | INTEGER PRIMARY KEY FK | PROJECT_COMPONENTS(id), ON DELETE CASCADE; one row per group. |
+| `part_id` | INTEGER FK, nullable | PARTS(id), ON DELETE RESTRICT; NULL for unmatched positions. |
+| `quantity` | INTEGER NOT NULL CHECK(quantity > 0) | Full required quantity, including shortage. |
+| `purchase_quantity` | INTEGER NOT NULL DEFAULT 0 CHECK(purchase_quantity >= 0 AND purchase_quantity <= quantity) | Quantity to buy; equals quantity for unmatched positions. |
 | `value_raw` | TEXT NOT NULL | Original value or model. |
 | `footprint` | TEXT | Imported footprint. |
 | `properties_json` | TEXT NOT NULL | Additional properties and source group membership. |
@@ -435,17 +417,16 @@ Purchase requirement snapshots; there is no purchase interface yet.
 | `nominal_value` | TEXT | Normalized decimal value. |
 | `nominal_unit` | TEXT | Normalized unit. |
 
-project_id and component_id use ON DELETE CASCADE; part_id uses ON DELETE SET NULL.
-SQL requires quantity > 0. Unmatched positions create purchases for their entire
-demand. Matched positions buy only the shortage after previous reservations are
-subtracted from stock. Requirements sharing a card consume availability in
-component ID order. Unknown stock and negative availability count as zero.
+`idx_reservations_part(part_id)` supports catalog Reserved totals, summing quantity
+only for non-NULL stock links. Ignored, DNP and on_board=0 positions are excluded.
+The Purchases table groups rows with purchase_quantity > 0 across projects.
+PROJECT_PURCHASES is no longer created or used. Databases with the former layout
+are consolidated transactionally on opening without changing their version or
+recalculating saved shortages. The legacy table is then dropped.
 
-Project state, reservations and purchases commit in one transaction. Release
-clears both snapshots for that project. Toggling ignored on a reserved project
-rebuilds its snapshots atomically. Other projects keep their previous snapshots
-until recalculated. Release before manually changing links. Reimport can reconcile
-a reserved project in the same transaction as its updated requirements.
+Project state and unified snapshots commit in one transaction. Release deletes
+that project's rows. Ignore and reimport reconcile reserved requirements atomically.
+Other projects retain their saved snapshots until recalculated. Stock is not consumed.
 See [reservation examples](project-reservations.en.md).
 
 ## EL_BY_PROJECT
@@ -465,17 +446,20 @@ Imported positions use PROJECT_COMPONENT_MATCHES and are not duplicated here.
 
 ## PROJECT_COLUMN_WIDTHS
 
-Saved minimum widths for the project component table.
+Saved widths for the project component table and all purchase-tab tables.
 
 | Field | SQL type and constraints | Meaning |
 |---|---|---|
-| `table_name` | TEXT part of PRIMARY KEY NOT NULL | project_components for the project component table. |
-| `field_name` | TEXT part of PRIMARY KEY NOT NULL | Displayed model field. |
-| `width` | INTEGER NOT NULL | Minimum positive width in pixels. |
+| `table_name` | TEXT part of PRIMARY KEY NOT NULL | project_components, purchase_tbl, purchase_tbl_absolute, purch_part_tbl, in_proj_tbl, cur_order_tbl, hist_order_tbl or order_detail_tbl. |
+| `field_name` | TEXT part of PRIMARY KEY NOT NULL | Stable model field; order tables currently use column_0, column_1, etc. |
+| `width` | INTEGER NOT NULL | Positive unitless share (complete layout total: 1,000,000); absolute logical pixels for purchase_tbl_absolute and the non-stretch column of in_proj_tbl and purch_part_tbl. |
 
 The composite primary key is `(table_name, field_name)`; SQL requires width > 0.
-Settings belong to the current database and are separate for the two views.
-They are UI preferences rather than part of the importer contract.
+Settings belong to the current database and are independent for every table.
+Changed column proportions are saved; automatic resizing and unchanged ratios do not write.
+Legacy pixel widths are treated as relative weights and normalized on the next changed save.
+Column proportions are restored after model resets and language changes. They are
+UI preferences rather than part of the importer contract; no new migration is needed.
 
 ## ENVIRONMENT
 

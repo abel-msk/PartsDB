@@ -134,3 +134,46 @@ def sectionPaths(factory):
     @return [dict[int, str]] Slash-separated section names by ID.
     """
     return factory.scheme.sectionPaths()
+
+
+def purchaseKeyValues(purchase, headers):
+    """Project purchase attributes onto configured visible catalog keys without creating a card.
+
+    @param purchase [dict] Grouped purchase snapshot with additional properties.
+    @param headers [list[Header]] Effective visible catalog columns.
+    @return [dict[str, object]] Key values; non-key and unavailable values stay blank.
+    """
+    from ElConstants import PURCHASE_KEY_SOURCE_FIELDS
+    properties = purchase.get('properties', {})
+    values = {}
+    for header in headers:
+        field = header['field_name']
+        value = ''
+        if header['is_key']:
+            candidates = [properties.get(field), properties.get(header['display'])]
+            candidates.extend(purchase.get(source) for source in PURCHASE_KEY_SOURCE_FIELDS.get(field, ()))
+            value = next((value for value in candidates if value is not None and str(value).strip()), '')
+        values[field] = value
+    return values
+
+
+def catalogFieldValue(field, value):
+    """Convert a pending value with the catalog's integer, decimal and checkbox rules.
+
+    @param field [str] Catalog schema field name.
+    @param value [object] Editor value; decimal comma is accepted, blank REAL becomes None.
+    @return [object] Valid SQLite value. @raise [ValueError] Invalid or non-finite numeric input.
+    """
+    import math
+    from .ElDBScheme import PART_TBL_COLUMN_TYPES
+    column_type = PART_TBL_COLUMN_TYPES[field].strip()
+    if column_type == 'BOOLEAN':
+        return value in (True, 1, 'True', 'true', '1')
+    if column_type == 'INTEGER':
+        return int(value) if value not in ('', None) else 0
+    if column_type == 'REAL':
+        result = float(str(value).replace(',', '.')) if value not in ('', None) else None
+        if result is not None and not math.isfinite(result):
+            raise ValueError('A finite number is required')
+        return result
+    return '' if value is None else str(value)

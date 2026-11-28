@@ -225,10 +225,6 @@ p, li { white-space: pre-wrap; }
       <translation>Склад электронных компонентов</translation>
     </message>
     <message>
-      <source>From  Projects</source>
-      <translation>Из проектов</translation>
-    </message>
-    <message>
       <source>Imported by</source>
       <translation>Импортировано с помощью</translation>
     </message>
@@ -239,6 +235,10 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Link</source>
       <translation>Привязать</translation>
+    </message>
+    <message>
+      <source>New part detail</source>
+      <translation>Данные новой детали</translation>
     </message>
     <message>
       <source>Open App</source>
@@ -253,12 +253,16 @@ p, li { white-space: pre-wrap; }
       <translation>Заказ выполнен</translation>
     </message>
     <message>
-      <source>Order datails</source>
-      <translation>Сведения о заказе</translation>
+      <source>Order details</source>
+      <translation>Данные заказа</translation>
     </message>
     <message>
       <source>Order selected part</source>
       <translation>Заказать выбранную деталь</translation>
+    </message>
+    <message>
+      <source>Part used in projects</source>
+      <translation>Деталь используется в проектах</translation>
     </message>
     <message>
       <source>Parts</source>
@@ -267,10 +271,6 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Parts in Catalog</source>
       <translation>Детали каталога</translation>
-    </message>
-    <message>
-      <source>Parts to be puchased</source>
-      <translation>Детали для закупки</translation>
     </message>
     <message>
       <source>Project Name</source>
@@ -329,12 +329,20 @@ p, li { white-space: pre-wrap; }
       <translation>Сбросить</translation>
     </message>
     <message>
+      <source>Save part to catalog</source>
+      <translation>Сохранить деталь в каталог</translation>
+    </message>
+    <message>
       <source>Search</source>
       <translation>Поиск</translation>
     </message>
     <message>
       <source>Sections</source>
       <translation>Разделы</translation>
+    </message>
+    <message>
+      <source>The parts need to be purchased</source>
+      <translation>Детали к закупке</translation>
     </message>
     <message>
       <source>Track</source>
@@ -1300,6 +1308,57 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>This component already has matches. Replace the match?</source>
       <translation>Для этого компонента уже есть сопоставления. Заменить сопоставление?</translation>
+    </message>
+  </context>
+  <context>
+    <name>Purchases</name>
+    <message>
+      <source>Additional parameters</source>
+      <translation>Дополнительные параметры</translation>
+    </message>
+    <message>
+      <source>Could not save the part: {}</source>
+      <translation>Не удалось сохранить деталь: {}</translation>
+    </message>
+    <message>
+      <source>Fill in all key fields.</source>
+      <translation>Заполните все ключевые поля.</translation>
+    </message>
+    <message>
+      <source>Footprint</source>
+      <translation>Посадочное место</translation>
+    </message>
+    <message>
+      <source>Part / Model</source>
+      <translation>Деталь / Модель</translation>
+    </message>
+    <message>
+      <source>Project</source>
+      <translation>Проект</translation>
+    </message>
+    <message>
+      <source>Purchase requirements changed; refresh the list.</source>
+      <translation>Потребность закупки изменилась; обновите список.</translation>
+    </message>
+    <message>
+      <source>Quantity to buy</source>
+      <translation>К закупке</translation>
+    </message>
+    <message>
+      <source>Save part</source>
+      <translation>Сохранение детали</translation>
+    </message>
+    <message>
+      <source>Section</source>
+      <translation>Раздел</translation>
+    </message>
+    <message>
+      <source>Select a catalog section.</source>
+      <translation>Выберите раздел каталога.</translation>
+    </message>
+    <message>
+      <source>Value</source>
+      <translation>Значение</translation>
     </message>
   </context>
   <context>

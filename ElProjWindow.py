@@ -1,7 +1,6 @@
 """Controller for the Projects tab; import actions are exposed to its backend."""
 import ElCommon
-from PyQt6 import sip
-from PyQt6.QtCore import QObject, Qt, QProcess, QUrl, pyqtSignal, QTimer, QEvent, QAbstractItemModel, QSignalBlocker
+from PyQt6.QtCore import QObject, Qt, QProcess, QUrl, pyqtSignal, QTimer, QSignalBlocker
 from pathlib import Path
 import shlex
 import sys
@@ -13,10 +12,11 @@ from ElCommonUI import SectionSelector, PropertyValueDelegate
 from ElDefaultIcons import DefaultPartIcons
 from ElData.ElDBDataPlagins import PluginDataStore
 from ElProjList import ProjList
+from ElTableLayout import ProjectTableLayout
 from ElConstants import (PROJECT_TABLE_ALL, MATCHING_CANDIDATES_ROLE,
                          PROJECT_MATCH_STATUS_COLUMN, MATCHING_STATUS_ROLE, MATCHING_LABEL_ROLE, MATCHING_CONFIRMED_ROLE,
                          PROJECT_MATCHED_COLOR, PROJECT_UNMATCHED_COLOR, PROJECT_CANDIDATE_COLOR,
-                         PROJECT_TABLE_FIELDS, PROJECT_TABLE_DEFAULT_WIDTH, PROJECT_ON_BOARD_COLUMN, CATALOG_SORT_ROLE, PROJECT_IGNORED_ROLE)
+                         PROJECT_TABLE_FIELDS, PROJECT_ON_BOARD_COLUMN, CATALOG_SORT_ROLE, PROJECT_IGNORED_ROLE)
 from ElPartsMatching import PartsMatching
 from ElMatchingLog import MatchingLogDialog
 from ElWindowTexts import (projWindowTexts, projectMatchTexts, projectComponentHeaders,
@@ -25,114 +25,6 @@ from ElTranslations import translate, defaultHeaderText
 from ElPluginMgr.repository import ProjectRepository
 
 logger = ElCommon.setLogger(__name__)
-
-
-class ProjectTableLayout(QObject):
-    """Keep user widths separate from automatic expansion; holds view, factory and stable table ID."""
-
-    def __init__(self, view, factory, table_name):
-        """Bind layout. @param view [QTableView]; factory [DBFactory]; table_name [str] stable identifier."""
-        super().__init__(view)
-        self.view, self.factory, self.table_name = view, factory, table_name
-        self.minimums = {}
-        self.applying = False
-        self.dragging = False
-        self.dirty = False
-        self.pending = False
-        header = view.horizontalHeader()
-        self.headerViewport = header.viewport()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        header.setStretchLastSection(False)
-        header.sectionResized.connect(self.sectionResized)
-        view.viewport().installEventFilter(self)
-        header.viewport().installEventFilter(self)
-        self.setFactory(factory)
-
-    def setFactory(self, factory):
-        """Read widths for the selected database. @param factory [DBFactory]."""
-        self.factory = factory
-        self.minimums = ElDBDataProj.columnWidths(factory, self.table_name)
-        self.dragging = self.dirty = False
-        self.schedule()
-
-    def schedule(self):
-        """Apply after Qt has updated viewport geometry; takes no parameters."""
-        if not self.pending:
-            self.pending = True
-            QTimer.singleShot(0, self.apply)
-
-    def apply(self):
-        """Expand in saved proportions; shrink only to saved widths; takes no parameters."""
-        self.pending = False
-        if sip.isdeleted(self.view) or self.dragging:
-            return
-        header = self.view.horizontalHeader()
-        columns = [(index, field) for index, field in enumerate(PROJECT_TABLE_FIELDS)
-                   if index < header.count() and not header.isSectionHidden(index)]
-        if not columns:
-            return
-        bases = [max(header.minimumSectionSize(), self.minimums.get(field, PROJECT_TABLE_DEFAULT_WIDTH))
-                 for _, field in columns]
-        available = max(sum(bases), self.view.viewport().width())
-        # Cumulative rounding gives the viewport's exact width, without one-pixel overflow.
-        total, used, accumulated = sum(bases), 0, 0
-        self.applying = True
-        try:
-            for (index, _), base in zip(columns, bases):
-                accumulated += base
-                boundary = round(available * accumulated / total)
-                header.resizeSection(index, max(base, boundary - used))
-                used = boundary
-        finally:
-            self.applying = False
-
-    def sectionResized(self, index, old_size, new_size):
-        """Track user gestures only. @param index, old_size, new_size [int] header resize values."""
-        if self.dragging and not self.applying:
-            self.dirty = True
-
-    def saveUserWidths(self):
-        """Persist positive visible widths while retaining hidden columns' stored settings.
-
-        @return [bool] True after saving; False for empty layouts or a logged persistence error.
-        """
-        header = self.view.horizontalHeader()
-        widths = {field: header.sectionSize(index)
-                  for index, field in enumerate(PROJECT_TABLE_FIELDS)
-                  if index < header.count() and not header.isSectionHidden(index)
-                  and header.sectionSize(index) > 0}
-        if not widths:
-            self.dirty = False
-            logger.debug('Skipping project widths: table=%s has no visible positive widths', self.table_name)
-            return False
-        logger.debug('Saving project column widths: table=%s widths=%s', self.table_name, widths)
-        try:
-            ElDBDataProj.saveColumnWidths(self.factory, self.table_name, widths)
-        except Exception:
-            self.dirty = True
-            logger.exception('Could not save project column widths: table=%s', self.table_name)
-            return False
-        self.minimums.update(widths)
-        self.dirty = False
-        self.schedule()
-        logger.debug('Project column widths saved: table=%s', self.table_name)
-        return True
-
-    def eventFilter(self, watched, event):
-        """Handle viewport geometry and user resize gestures. @param watched [QObject]; event [QEvent]."""
-        if sip.isdeleted(self.view):
-            return False
-        if watched is self.headerViewport:
-            if event.type() == QEvent.Type.MouseButtonPress:
-                self.dragging = True
-            elif event.type() == QEvent.Type.MouseButtonRelease:
-                self.dragging = False
-                if self.dirty:
-                    self.saveUserWidths()
-        elif event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
-            self.schedule()
-        return super().eventFilter(watched, event)
-
 
 
 class ProjSelectableModel(QStandardItemModel):
@@ -163,11 +55,12 @@ class ProjWindow(QObject):
     @attr projList [ProjList] Loader and navigation controller.
     @attr componentsModel [QStandardItemModel] All imported component rows.
     @attr matchingRequested [pyqtBoundSignal] Selects a component in the matching sidebar.
+    @attr reservationsChanged [pyqtBoundSignal] Notify purchase and catalog reservation views.
     @attr importerName [str] Cached name read from saved importer metadata.
     @attr reserved [bool] Cached reservation state for translated project controls.
     @attr ignoreRevision [int] Exclusion edits invalidating a pending matching refresh.
     @attr matchingCandidates [dict[int, list[CatalogMatch]]] Automatic candidates keyed by hidden component ID.
-    @attr tableLayouts [list[ProjectTableLayout]] Saved sizing preferences for the component table.
+    @attr tableLayouts [list[ProjectTableLayout]] Saved component table sizing preferences.
     @attr sectionSelector [SectionSelector] Shared catalog section combo controller.
     @attr catalogModel [QStandardItemModel] Key labels and hidden stock cards.
     @attr propertyModel [QStandardItemModel] Two-column table of visible field names and values.
@@ -177,6 +70,7 @@ class ProjWindow(QObject):
     removeProjectRequested = pyqtSignal(object)
     reloadProjectRequested = pyqtSignal(object)
     matchingRequested = pyqtSignal(int)
+    reservationsChanged = pyqtSignal()
 
     def __init__(self, factory, window):
         """Connect project widgets, models and action signals, then load projects.
@@ -267,7 +161,7 @@ class ProjWindow(QObject):
         @return [None] No value is returned."""
         self.sectionSelector.reload()
         self.projList.load()
-        self.refreshReservationTotals()
+        self.reservationsChanged.emit()
 
     def retranslate(self):
         """Update captions and table headers without reloading component data.
@@ -505,7 +399,7 @@ class ProjWindow(QObject):
             ElDBDataProj.setProjectReserved(factory, self.project.id, not reserved)
             self.reserved = not reserved
             self.onProjectSelected(self.project, load_components=False)
-            self.refreshReservationTotals()
+            self.reservationsChanged.emit()
             self.resetSelectors()
         except Exception as exc:
             logger.exception('Could not change project reservation: project=%s', self.project.id)
@@ -780,7 +674,7 @@ class ProjWindow(QObject):
             self.matchingResults.pop((self.project.id, component_id), None)
             self.ignoreRevision += 1
             self.updateIgnoredRow(component_id, ignored)
-            self.refreshReservationTotals()
+            self.reservationsChanged.emit()
             logger.debug('Ignore UI refreshed: component=%s ignored=%s', component_id, ignored)
         except Exception as exc:
             logger.exception('Component ignore update failed: component=%s', component_id)
@@ -819,12 +713,12 @@ class ProjWindow(QObject):
             return
         logger.debug('Ignore row absent from current model: component=%s', component_id)
 
-    def refreshReservationTotals(self):
-        """Refresh the loaded catalog's aggregate reservation snapshot. @return [None]."""
-        model = self.ui.partsTable.tableModel if hasattr(self.ui, 'partsTable') else None
-        if model is not None:
-            model.reservations = ElDBDataParts.reservedQuantities(self.projList.factory)
-            model.layoutChanged.emit()
+    def refreshMatching(self):
+        """Reload project matching after an external catalog link change. @return [None]."""
+        self.matchingResults.clear()
+        self.matchingCandidates.clear()
+        self.onProjectSelected(self.project)
+        logger.debug('Project matching refreshed after catalog link change')
 
     def matchMenu(self, position):
         """Offer stock matching actions for the component under the pointer.

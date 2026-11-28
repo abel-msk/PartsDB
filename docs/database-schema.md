@@ -2,7 +2,7 @@
 
 [English version](database-schema.en.md)
 
-Актуальность: 27 ноября 2026. Текущая рабочая версия после выпуска **2.1**, схема БД **15**.
+Актуальность: 28 ноября 2026. Текущая рабочая версия после выпуска **2.1**, схема БД **15**.
 Это единый справочник текущих таблиц: поля, типы, ограничения, начальные значения
 и правила интерпретации. Источник — `ElData/ElDBScheme.py` и `ElConstants.py`;
 сведения сверены с новой временной БД, без обращения к личной базе склада.
@@ -28,7 +28,6 @@
 | [PROJECT_COMPONENTS](#project_components) | Группы одинаковых позиций импортированных проектов (схема 12). |
 | [PROJECT_COMPONENT_MATCHES](#project_component_matches) | Подтверждённые соответствия позиций складским деталям. |
 | [PROJECT_RESERVATIONS](#project_reservations) | Полная зарезервированная потребность проектов. |
-| [PROJECT_PURCHASES](#project_purchases) | Дефицит и несопоставленные позиции для закупки. |
 | [EL_BY_PROJECT](#el_by_project) | Старые связи проектов и деталей с количеством. |
 | [PROJECT_COLUMN_WIDTHS](#project_column_widths) | Сохранённые ширины колонок таблицы компонентов проекта. |
 | [ENVIRONMENT](#environment) | Служебные настройки базы, в том числе версия схемы. |
@@ -55,10 +54,7 @@ erDiagram
     PARTS ||--o{ PROJECT_COMPONENT_MATCHES : part_id
     PROJECTS ||--o{ PROJECT_RESERVATIONS : project_id
     PROJECT_COMPONENTS ||--o| PROJECT_RESERVATIONS : component_id
-    PARTS ||--o{ PROJECT_RESERVATIONS : part_id
-    PROJECTS ||--o{ PROJECT_PURCHASES : project_id
-    PROJECT_COMPONENTS ||--o| PROJECT_PURCHASES : component_id
-    PARTS o|--o{ PROJECT_PURCHASES : part_id
+    PARTS o|--o{ PROJECT_RESERVATIONS : part_id
 ```
 
 На диаграмме показаны объявленные SQL-ссылки. `TYPES.parent_id`, `PROJECTS.plugin_id`
@@ -409,28 +405,15 @@ Ohm / Ом (R / Ом), Volt / Вольт (V / В), Ampere / Ампер (A / А).
 
 ## PROJECT_RESERVATIONS
 
-Полная потребность зарезервированных проектов; остатки склада не списываются.
+Единые снимки полной потребности и дефицита зарезервированных проектов.
 
 | Поле | SQL-тип и ограничения | Назначение |
 |---|---|---|
 | `project_id` | INTEGER NOT NULL FK | PROJECTS(id), ON DELETE CASCADE. |
 | `component_id` | INTEGER PK FK | PROJECT_COMPONENTS(id), ON DELETE CASCADE; одна запись на группу. |
-| `part_id` | INTEGER NOT NULL FK | PARTS(id), ON DELETE RESTRICT. |
-| `quantity` | INTEGER NOT NULL CHECK(quantity > 0) | Полная потребность группы, включая необеспеченную часть. |
-
-Индекс `idx_reservations_part(part_id)` обслуживает сумму quantity в колонке
-каталога «Зарезервировано». Игнорируемые, DNP и позиции on_board=0 исключаются.
-
-## PROJECT_PURCHASES
-
-Снимок потребности в закупке; отдельного интерфейса пока нет.
-
-| Поле | SQL-тип и ограничения | Назначение |
-|---|---|---|
-| `project_id` | INTEGER NOT NULL FK | PROJECTS(id), ON DELETE CASCADE. |
-| `component_id` | INTEGER PK FK | PROJECT_COMPONENTS(id), ON DELETE CASCADE. |
-| `part_id` | INTEGER FK, nullable | PARTS(id), ON DELETE SET NULL; NULL у несопоставленной позиции. |
-| `quantity` | INTEGER NOT NULL CHECK(quantity > 0) | Недостающее количество для этой позиции проекта. |
+| `part_id` | INTEGER FK, nullable | PARTS(id), ON DELETE RESTRICT; NULL у несопоставленной позиции. |
+| `quantity` | INTEGER NOT NULL CHECK(quantity > 0) | Полная потребность, включая необеспеченную часть. |
+| `purchase_quantity` | INTEGER NOT NULL DEFAULT 0 CHECK(purchase_quantity >= 0 AND purchase_quantity <= quantity) | Количество к закупке; у несопоставленной позиции равно quantity. |
 | `value_raw` | TEXT NOT NULL | Исходный номинал или модель. |
 | `footprint` | TEXT | Посадочное место из проекта. |
 | `properties_json` | TEXT NOT NULL | Дополнительные параметры и исходные участники группы. |
@@ -439,15 +422,17 @@ Ohm / Ом (R / Ом), Volt / Вольт (V / В), Ampere / Ампер (A / А).
 | `nominal_value` | TEXT | Нормализованный номинал. |
 | `nominal_unit` | TEXT | Нормализованная единица. |
 
-Несопоставленная позиция создаёт закупку всей потребности. Для сопоставленной
-покупается нехватка после вычета существующих резервов из остатка. Позиции одного
-проекта используют остаток в порядке ID; отрицательный доступный или неизвестный
-остаток считается нулевым. Записи других проектов остаются снимками до их пересчёта.
+Индекс `idx_reservations_part(part_id)` обслуживает сумму quantity в колонке
+каталога «Зарезервировано»: учитываются только непустые part_id. Игнорируемые,
+DNP и позиции on_board=0 исключаются. Таблица закупок группирует строки с
+purchase_quantity > 0 из разных проектов. PROJECT_PURCHASES больше не создаётся
+и не используется. При открытии базы старой структуры данные объединяются
+транзакционно без смены версии и пересчёта дефицита; старая таблица удаляется.
 
-Состояние проекта, резервы и закупки сохраняются одной транзакцией. Отмена очищает
-обе таблицы для выбранного проекта. Переключение ignored у зарезервированного
-проекта пересчитывает его записи атомарно. Перед изменением связей или повторным
-импортом резервирование нужно снять. [Примеры](project-reservations.md).
+Состояние проекта и единые снимки записываются одной транзакцией. Снятие резерва
+удаляет строки выбранного проекта. Ignore и повторный импорт согласуют потребность
+зарезервированного проекта атомарно. Другие проекты сохраняют прежние снимки до
+пересчёта. Остатки склада не списываются. [Примеры](project-reservations.md).
 
 ## EL_BY_PROJECT
 
@@ -467,17 +452,20 @@ Ohm / Ом (R / Ом), Volt / Вольт (V / В), Ampere / Ампер (A / А).
 
 ## PROJECT_COLUMN_WIDTHS
 
-Сохранённые ширины колонок таблицы компонентов проекта.
+Сохранённые ширины колонок таблицы компонентов проекта и всех таблиц вкладки закупок.
 
 | Поле | SQL-тип и ограничения | Назначение |
 |---|---|---|
-| `table_name` | TEXT часть PK NOT NULL | Идентификатор используемой таблицы интерфейса: project_components. |
-| `field_name` | TEXT часть PK NOT NULL | Имя отображаемой колонки. |
-| `width` | INTEGER NOT NULL | Минимальная ширина колонки в пикселях; строго больше нуля. |
+| `table_name` | TEXT часть PK NOT NULL | project_components, purchase_tbl, purchase_tbl_absolute, purch_part_tbl, in_proj_tbl, cur_order_tbl, hist_order_tbl или order_detail_tbl. |
+| `field_name` | TEXT часть PK NOT NULL | Стабильное имя колонки; таблицы заказов пока используют column_0, column_1 и т. д. |
+| `width` | INTEGER NOT NULL | Положительная безразмерная доля (сумма по таблице 1 000 000); абсолютные логические пиксели для purchase_tbl_absolute и нерастягиваемой колонки in_proj_tbl и purch_part_tbl. |
 
 Составной PRIMARY KEY `(table_name, field_name)`, CHECK(width > 0).
-Ширины сохраняются в текущей БД отдельно для двух представлений. Это настройки
-интерфейса, а не часть контракта импортёра.
+Настройки сохраняются в текущей БД отдельно для каждой таблицы только при изменении
+пропорций; автоматический ресайз не вызывает запись. Старые пиксельные значения
+читаются как относительные веса и нормализуются при следующем изменённом сохранении. Пропорции
+восстанавливаются после сброса моделей и смены языка. Это настройки интерфейса,
+а не часть контракта импортёра; новая миграция не требуется.
 
 ## ENVIRONMENT
 
