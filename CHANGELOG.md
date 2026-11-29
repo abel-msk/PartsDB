@@ -2,7 +2,7 @@
 
 [Русская версия](CHANGELOG.ru.md)
 
-## Unreleased
+## 2.2 — 2026-11-29
 
 - Repeat imports now retain stock links and Ignore while reconciling reserved
   demand, removed groups, new positions and quantity changes atomically. Project
@@ -26,7 +26,7 @@
   shortages and unmatched positions. Release deletes the project's snapshots;
   toggling Ignore rebuilds an already reserved project's demand atomically.
 - Added schema migrations 12–14 and bilingual guides for current workflows,
-  tables and migrations. These changes have not been published as a new release.
+  tables and migrations.
 
 ## 2.1 — 2026-11-24
 

@@ -1,18 +1,20 @@
-# PartsDB 2.1
+# PartsDB 2.2
 
 [Русская версия](README.ru.md)
 
 PartsDB (window title: *Electronic parts workbench*) is a small desktop application for cataloguing
-electronic components and their datasheets. It is written in Python with PyQt6 and keeps everything
+your electronic components and their datasheets. It is written in Python with PyQt6 and keeps everything
 in a single SQLite file.
+
+Plugins can import components used in PCB design applications and match them to parts in your stock.
+When a required part is unavailable, PartsDB records it for purchasing and combines demand across
+active projects. Each purchase item can store an order number for later delivery tracking. In the future,
+plugins may automate ordering and shipment tracking when a supplier provides an API, followed by adding
+received parts to the catalog.
 
 ![Catalog: Main window.](docs/images/main_win.png)
 
-The latest published release is **2.1**. The current working tree uses database
-schema **14** and adds grouped project quantities, independent tab searches,
-ignored positions, reservations and purchase requirements.
-See the [unreleased changes](CHANGELOG.md#unreleased) and the
-[reservation guide](docs/project-reservations.en.md).
+Version 2.2 includes grouped project quantities, independent tab searches, ignored positions, project reservations and purchase requirements. The database schema is **14**. See the [2.2 changelog](CHANGELOG.md#22--2026-11-29) and [reservation guide](docs/project-reservations.en.md).
 
 ## Features
 
@@ -44,9 +46,11 @@ See the [unreleased changes](CHANGELOG.md#unreleased) and the
   web links. Add them with *Attach Document* or by dragging a file from Finder or a URL from the browser onto
   the document area. Double-click opens a document in the application configured for its file extension
   (**Setup → Docs open exe**).
-- **Several databases.** **File → Open DB** (`Ctrl+O`) and **File → Create new DB** (`Ctrl+N`).
+- **Create and use multiple databases.** **File → Open DB** (`Ctrl+O`) and **File → Create new DB** (`Ctrl+N`).
   Creating a database opens a file chooser, creates an empty SQLite database and switches to it.
   Existing files are never overwritten. Add sections and parts to start filling the new inventory.
+
+### Integration with external PCB design applications
 
 - **Projects and KiCad import.** Install the KiCad importer wheel through **Setup → Plugins...**,
   then add a project on the **Projects** tab. Preview the component list before saving it.
@@ -70,10 +74,16 @@ See the [unreleased changes](CHANGELOG.md#unreleased) and the
   enable/disable or remove it, and view its log. Plugins run in separate Python environments and processes.
   The standalone application needs an installed Python 3.9+ to create plugin environments.
 
-- **Units and basic types.** **Setup → Units and basic types...** edits the SI unit and
-  component type references. Each prefixed unit points to its base unit; a component type
-  can have a base unit or no unit. Deletions require confirmation; Save commits both tables
-  together and Cancel discards edits. [Reference editor and schema](docs/database-schema.en.md#si_units).
+### Basic types
+
+- **Component types.** **Setup → Units and basic types...** lets you define basic electronic
+  component types, usually reflected in schematic component names. Assign a basic type to each
+  catalog section because it determines which properties are later used to match imported
+  components to stock. For example, chips are matched by part number and resistors by nominal value.
+- **Units.** **Setup → Units and basic types...** manages standard physical units used in
+  electronic schematics, such as volts and amperes. Units support automation and conversion to
+  a common scale for searching and sorting, and are associated with component types.
+  [Reference editor and schema](docs/units-and-project-applications.en.md).
 - **Open projects in an external application.** Set the application path and arguments for
   an importer in **Setup → Plugins...**, then use **Open App** on its project. `{file}` is
   replaced with the project source path. The application keeps running after PartsDB closes.

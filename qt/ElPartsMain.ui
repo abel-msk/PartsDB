@@ -1715,19 +1715,19 @@
            </property>
            <layout class="QVBoxLayout" name="verticalLayout_4">
             <property name="spacing">
-             <number>6</number>
+             <number>12</number>
             </property>
             <property name="leftMargin">
-             <number>0</number>
+             <number>12</number>
             </property>
             <property name="topMargin">
              <number>0</number>
             </property>
             <property name="rightMargin">
-             <number>0</number>
+             <number>12</number>
             </property>
             <property name="bottomMargin">
-             <number>0</number>
+             <number>12</number>
             </property>
             <item>
              <layout class="QHBoxLayout" name="horizontalLayout_7">
@@ -1775,15 +1775,15 @@
             <item>
              <widget class="QToolBox" name="toolBox_2">
               <property name="currentIndex">
-               <number>0</number>
+               <number>1</number>
               </property>
               <widget class="QWidget" name="cur_order_tab_2">
                <property name="geometry">
                 <rect>
                  <x>0</x>
                  <y>0</y>
-                 <width>311</width>
-                 <height>238</height>
+                 <width>287</width>
+                 <height>237</height>
                 </rect>
                </property>
                <attribute name="label">
@@ -1812,8 +1812,8 @@
                 <rect>
                  <x>0</x>
                  <y>0</y>
-                 <width>314</width>
-                 <height>261</height>
+                 <width>287</width>
+                 <height>219</height>
                 </rect>
                </property>
                <attribute name="label">
@@ -1840,6 +1840,13 @@
              </widget>
             </item>
             <item>
+             <widget class="Line" name="line_2">
+              <property name="orientation">
+               <enum>Qt::Horizontal</enum>
+              </property>
+             </widget>
+            </item>
+            <item>
              <widget class="QFrame" name="frame_9">
               <property name="frameShape">
                <enum>QFrame::NoFrame</enum>
@@ -1852,7 +1859,7 @@
                 <number>6</number>
                </property>
                <property name="topMargin">
-                <number>12</number>
+                <number>6</number>
                </property>
                <property name="rightMargin">
                 <number>0</number>
@@ -1874,7 +1881,7 @@
                  </property>
                  <property name="sizeHint" stdset="0">
                   <size>
-                   <width>215</width>
+                   <width>191</width>
                    <height>20</height>
                   </size>
                  </property>
