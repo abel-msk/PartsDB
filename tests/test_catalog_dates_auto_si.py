@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QComboBox, QLineEdit, QTableView, QListWidget, QStyleOptionViewItem
-from ElData.ElDBScheme import DBFactory, ELEMENT_FLD_NAMES
+from ElData.ElDBScheme import DBFactory, DB_VERSION, ELEMENT_FLD_NAMES
 from ElCommonUI import PartValuesDialog
 from ElPartsTable import PartsTableModel, SearchTableModel, PartUnitDelegate, TableView, PARTS_COLUMN_COUNT
 from ElHdrEditDialog import HeaderTableModel
@@ -120,7 +120,7 @@ class CatalogDatesAutoSiTests(unittest.TestCase):
         db.commit()
         before = db.execute('SELECT id,type_id,field_name,display,hidden,is_key FROM HEADERS').fetchall()
         self.factory.scheme.migrate()
-        self.assertEqual(self.factory.scheme.getDBVersion(), 15)
+        self.assertEqual(self.factory.scheme.getDBVersion(), DB_VERSION)
         self.assertEqual(db.execute('SELECT id,type_id,field_name,display,hidden,is_key FROM HEADERS').fetchall(), before)
         self.assertEqual(db.execute('SELECT auto_si FROM HEADERS').fetchall(), [(None,)])
         self.assertEqual(db.execute('SELECT quantity,created_at,modified_at FROM PARTS').fetchall(), [(10,None,None)])
@@ -162,7 +162,8 @@ class CatalogDatesAutoSiTests(unittest.TestCase):
                 raise RuntimeError('test migration failure')
             return original(sql, values)
         with mock.patch.object(driver, 'execute', side_effect=execute):
-            with self.assertRaisesRegex(RuntimeError, 'test migration failure'):
+            with self.assertLogs('ElData.ElDBScheme', level='ERROR'), \
+                    self.assertRaisesRegex(RuntimeError, 'test migration failure'):
                 self.factory.scheme.migrate()
         self.assertEqual(self.factory.scheme.getDBVersion(), 14)
         self.assertNotIn('auto_si', {row[1] for row in db.execute('PRAGMA table_info(HEADERS)')})

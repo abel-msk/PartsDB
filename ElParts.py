@@ -651,7 +651,7 @@ class Ui_MainWindow(object):
         self.toolBox_2 = QtWidgets.QToolBox(parent=self.frame_6)
         self.toolBox_2.setObjectName("toolBox_2")
         self.cur_order_tab_2 = QtWidgets.QWidget()
-        self.cur_order_tab_2.setGeometry(QtCore.QRect(0, 0, 287, 237))
+        self.cur_order_tab_2.setGeometry(QtCore.QRect(0, 0, 477, 220))
         self.cur_order_tab_2.setObjectName("cur_order_tab_2")
         self.verticalLayout_17 = QtWidgets.QVBoxLayout(self.cur_order_tab_2)
         self.verticalLayout_17.setContentsMargins(0, 0, 0, 0)
@@ -661,7 +661,7 @@ class Ui_MainWindow(object):
         self.verticalLayout_17.addWidget(self.cur_order_tbl)
         self.toolBox_2.addItem(self.cur_order_tab_2, "")
         self.old_hist_tab_2 = QtWidgets.QWidget()
-        self.old_hist_tab_2.setGeometry(QtCore.QRect(0, 0, 287, 219))
+        self.old_hist_tab_2.setGeometry(QtCore.QRect(0, 0, 477, 220))
         self.old_hist_tab_2.setObjectName("old_hist_tab_2")
         self.verticalLayout_16 = QtWidgets.QVBoxLayout(self.old_hist_tab_2)
         self.verticalLayout_16.setContentsMargins(0, 0, 0, 0)
@@ -688,6 +688,9 @@ class Ui_MainWindow(object):
         self.horizontalLayout_11.addWidget(self.label_16)
         spacerItem13 = QtWidgets.QSpacerItem(191, 20, QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Minimum)
         self.horizontalLayout_11.addItem(spacerItem13)
+        self.order_open_cmd = QtWidgets.QPushButton(parent=self.frame_9)
+        self.order_open_cmd.setObjectName("order_open_cmd")
+        self.horizontalLayout_11.addWidget(self.order_open_cmd)
         self.verticalLayout_4.addWidget(self.frame_9)
         self.order_detail_tbl = QtWidgets.QTableView(parent=self.frame_6)
         self.order_detail_tbl.setObjectName("order_detail_tbl")
@@ -706,7 +709,7 @@ class Ui_MainWindow(object):
 
         self.retranslateUi(MainWindow)
         self.view.setCurrentIndex(2)
-        self.toolBox_2.setCurrentIndex(1)
+        self.toolBox_2.setCurrentIndex(0)
         QtCore.QMetaObject.connectSlotsByName(MainWindow)
 
     def retranslateUi(self, MainWindow):
@@ -759,4 +762,5 @@ class Ui_MainWindow(object):
         self.toolBox_2.setItemText(self.toolBox_2.indexOf(self.cur_order_tab_2), _translate("MainWindow", "Currnet Orders"))
         self.toolBox_2.setItemText(self.toolBox_2.indexOf(self.old_hist_tab_2), _translate("MainWindow", "Order History"))
         self.label_16.setText(_translate("MainWindow", "Order details"))
+        self.order_open_cmd.setText(_translate("MainWindow", "Open order page"))
         self.view.setTabText(self.view.indexOf(self.purchases_tab), _translate("MainWindow", "Purchases"))

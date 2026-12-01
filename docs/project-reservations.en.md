@@ -2,7 +2,7 @@
 
 [Русская версия](project-reservations.md)
 
-Updated: November 28, 2026. Application schema **15**.
+Updated: November 30, 2026. Application schema **15**.
 
 ## Reserve and release
 
@@ -30,7 +30,12 @@ and purchases and clears its state.
 Available quantity is the card's stock minus previously reserved demand.
 Each position creates a purchase only for its own shortage, capped at its full
 demand. Positions sharing a card consume availability in internal component ID
-order. Blank or unknown stock and negative availability count as zero.
+order. If `present IN (1, 'True')` and quantity is blank or NULL, the count is
+unknown: matched positions are fully reserved without creating purchases, including
+when several projects share the card. A blank quantity without the presence flag
+creates purchase demand for the full requirement. An explicit numeric zero means
+no available stock; numeric quantities retain the shortage calculation. Negative
+availability counts as zero.
 
 Example: stock is 5, and two project positions require 3 and 4 units.
 
@@ -54,8 +59,11 @@ parameters stay separate. Matched and unmatched requirements remain separate.
 
 Columns show part/model, value, footprint, quantity to buy and additional parameters.
 There is no Projects column: requirements from different projects share one purchase
-row. Selecting it fills `in_proj_tbl` with separate Project and Quantity to buy columns
-for each project. Multiple source positions within a project are summed; projects
+row. Selecting it fills `in_proj_tbl` with Project, Quantity to buy and Reference
+(`reference`) columns for each project.
+References from every contributing group in that project are joined with commas
+without duplicates, for example `R1, R6`.
+Multiple source positions within a project are summed; projects
 with identical names remain separate. The breakdown clears when selection is lost. Internal IDs and all source rows remain in the model.
 The list refreshes on opening the tab, reservation/release, Ignore, project
 reload/deletion and database switching; it is restored from the database after restart.
@@ -77,14 +85,14 @@ Column widths are saved independently for all purchase-tab tables: purchases,
 card properties, source projects, current orders, order history and order details.
 Drag a column boundary to save changed proportions in the active database's PROJECT_COLUMN_WIDTHS.
 Unitless shares sum to 1,000,000; automatic resizing and unchanged ratios cause no writes.
-For purchase and order tables, saved widths define proportions: columns scale
+For order history (and purchases when proportional mode is enabled), saved widths define proportions: columns scale
 on both growth and shrinkage, and their total fills the viewport down to
 500 logical pixels (points on macOS). Below this threshold columns stop shrinking
 and horizontal scrolling appears.
 Automatic resizing does not overwrite saved proportions. These proportions survive
 refresh, selection/language changes and restart. Switching
-databases restores that database's settings. Order tables restore widths when their
-models are populated; their columns are identified by position until their schema is defined.
+databases restores that database's settings. Order history restores widths when its
+model is populated; its columns are identified by position until its schema is defined.
 
 
 `PURCHASE_TABLE_SCALE_COLUMNS` in `ElConstants.py` controls `purchase_tbl` only.
@@ -95,10 +103,21 @@ proportional mode described above. Absolute widths use `purchase_tbl_absolute`
 in `PROJECT_COLUMN_WIDTHS.table_name`; proportions keep `purchase_tbl`, so toggling
 the constant cannot confuse pixels with proportions.
 
-In `in_proj_tbl`, only the right Quantity to buy column width is saved; the left
-Project column fills the remaining space. In `purch_part_tbl`, only the left
+In `in_proj_tbl`, Quantity to buy and Reference column widths are saved; the left
+Project column fills the remaining space. Resizing any of the three columns with
+the mouse is saved on release. Dragging a boundary redistributes space between
+adjacent columns: expanding Quantity to buy shrinks Reference without changing
+Project. Refreshing the list and reopening the database
+restore saved widths. Narrow windows temporarily compress columns without
+overwriting stored preferences.
+In `purch_part_tbl`, only the left
 Field column width is saved; the right Value column fills the remaining space.
-Both tables fill their available width when the window is resized.
+These tables fill their available width when the window is resized.
+`cur_order_tbl` and `order_detail_tbl` use the same behavior: the left column
+(Shop or Field) has a saved fixed width, while the right column (Order number
+or Value) fills the remaining space. The 500-pixel threshold does not apply.
+Fixed preferences use separate keys, `cur_order_tbl_fixed` and
+`order_detail_tbl_fixed`, so earlier proportions are never interpreted as pixels.
 
 `PurchaseWindow` in `ElPurchaseWindow.py` owns purchase models, editors, card saving,
 translations and table preferences. `ProjWindow` signals reservation changes through
@@ -131,7 +150,16 @@ refresh after saving. Order creation is still not implemented.
 
 ## Project changes and Ignore
 
-Release reservations before manually changing stock matches. Reimport is allowed
+**Link** saves manual matches in the same table as automatic matches.
+An already reserved project does not need to be released: the link, reservations
+and purchases are reconciled in one transaction, and catalog and purchase views
+refresh immediately. Sufficient available stock removes the position from purchases;
+otherwise only the shortage remains. Replacing a link releases the previous card,
+and clearing it restores the full unmatched purchase demand. Failure rolls back
+the whole operation. For an unreserved project, Link saves only the match;
+**Reserve parts** creates the reservation, just as for saved automatic matches.
+
+Reimport is allowed
 for reserved projects: saved links and Ignore survive, removed positions release
 demand, and quantities follow the new source. Reservations and purchases are
 reconciled in the same transaction as the import.

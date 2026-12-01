@@ -2,14 +2,14 @@
 
 [Русская версия](database-migrations.md)
 
-Updated: November 27, 2026. Current schema version: **15**.
+Updated: December 1, 2026. Current schema version: **18**.
 This document covers every upgrade step. Fields, constraints, reference data and
 storage examples are in the [table reference](database-schema.en.md).
 
 ## Upgrade mechanism
 
 The implementation is `DBScheme.migrate()`, `_migrate_to_2` through
-`_migrate_to_15` and `MIGRATIONS` in `ElData/ElDBScheme.py`. The connection,
+`_migrate_to_18` and `MIGRATIONS` in `ElData/ElDBScheme.py`. The connection,
 transactions and metadata driver is `ElData/ElDBConnect.py`; see its
 [detailed API](sqlite-driver.md) (Russian).
 
@@ -20,7 +20,7 @@ step; after a failure, the next open resumes from the last completed version.
 A newer database is not downgraded: the application logs a warning and skips migrations.
 
 Steps check whether columns exist or a type already has its expected definition.
-Reopening an upgraded database does not reset user edits. Steps 4–12 and 14–15 commit
+Reopening an upgraded database does not reset user edits. Steps 4–12 and 14–18 commit
 their changes and version together. Steps 2 and 3 use individually committed
 operations rather than a single transaction and are designed for safe retry.
 Step 13 atomically creates reservation structures; the common migration runner
@@ -219,3 +219,25 @@ headers were explicitly marked. Implementation: `_migrate_to_15`.
 
 Run `./build.sh -t`. Success removes the scratch database and test backups;
 failure preserves diagnostics according to the project instructions.
+
+## 15 → 16: markets
+
+Create the `markets` directory with `id`, `name`, `url` and `description`.
+The table and schema version are committed atomically. Existing catalog and
+project data remain unchanged; the directory starts empty.
+
+## 16 → 17: orders
+
+Create `orders` with a shop reference, a shop name snapshot, external order
+number, status and creation timestamp. Commit the table and version together.
+Existing shops, catalog cards and projects are preserved; the new directory
+starts empty. Deleting a shop clears its internal order references while
+preserving the recorded name.
+
+## 17 → 18: shop categories and order page templates
+
+Add `markets.type` (TEXT NOT NULL DEFAULT 'shop') and `markets.order_url`
+(TEXT NOT NULL DEFAULT ''). Normalize unset categories to shop, preserving all
+other shop and order data. Commit DDL, defaults and version 18 together.
+Browser executable and argument preferences remain in configuration, outside
+the database. See [variable templates](string-templates.en.md).

@@ -2,6 +2,29 @@
 
 [Русская версия](CHANGELOG.ru.md)
 
+## 3.0 — 2026-12-01
+
+- Added the shop and delivery-service directory under Setup, with confirmed
+  deletion, category selection, website links, descriptions and order-page URL templates.
+  Browser executable and argument preferences are stored separately in configuration.
+- Added order creation by shop and external order number. Orders start In progress,
+  retain their creation date and shop name, and expose details without internal IDs.
+  Current orders and order details fill their tables using saved fixed/stretch widths.
+- Added shared `{file}`, `{url}` and `{order_id}` templates with chained `re.sub`
+  modifiers, including `{order_id:s/ //}` to remove spaces. Project/document
+  launch and browser order links use the same parser.
+- Isolated browser commands for macOS, Linux and Windows. macOS resolves `.app`
+  executables directly; Windows preserves native path backslashes and quoting.
+  INFO logs include the platform, command, expanded arguments and order URL.
+- Manual stock links refresh reserved demand atomically. Purchases include project
+  reference designators; quantity-unknown cards marked present do not create false shortages.
+  Improved table layout restoration and catalog key settings regression coverage.
+- Database schema **18** adds `markets` and `orders`, shop categories and order URL
+  templates. Migrations preserve existing catalog and project data.
+- Updated Russian/English interface catalogs and documentation. Validation: **544**
+  tests run, one skipped, no failures; Linux/Windows command preparation is tested
+  on macOS, without native execution on those platforms.
+
 ## 2.2 — 2026-11-29
 
 - Repeat imports now retain stock links and Ignore while reconciling reserved

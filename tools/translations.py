@@ -25,7 +25,7 @@ def messages():
     sources = (list(ROOT.glob("*.py")) + list((ROOT / "ElPluginMgr").rglob("*.py"))
                + list((ROOT / "ElData").rglob("*.py")))
     for path in sorted(sources):
-        if path.name in ("resources.py", "ElParts.py", "ElAppPathWnd.py", "ElLogWnd.py", "ElHdrEditWnd.py", "ElPluginsWnd.py", "ElUnitsWnd.py"):
+        if path.name in ("resources.py", "ElParts.py", "ElAppPathWnd.py", "ElLogWnd.py", "ElHdrEditWnd.py", "ElPluginsWnd.py", "ElUnitsWnd.py", "ElMarketsWnd.py"):
             continue
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if not isinstance(node, ast.Call):

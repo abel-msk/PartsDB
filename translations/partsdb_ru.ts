@@ -245,6 +245,10 @@ p, li { white-space: pre-wrap; }
       <translation>Открыть приложение</translation>
     </message>
     <message>
+      <source>Open order page</source>
+      <translation>Открыть страницу заказа</translation>
+    </message>
+    <message>
       <source>Order History</source>
       <translation>История заказов</translation>
     </message>
@@ -354,6 +358,121 @@ p, li { white-space: pre-wrap; }
     </message>
   </context>
   <context>
+    <name>MarketsDialog</name>
+    <message>
+      <source>Add shop</source>
+      <translation>Добавить магазин</translation>
+    </message>
+    <message>
+      <source>Browser parameters</source>
+      <translation>Параметры браузера</translation>
+    </message>
+    <message>
+      <source>Browser path</source>
+      <translation>Путь к браузеру</translation>
+    </message>
+    <message>
+      <source>Cannot delete shop</source>
+      <translation>Не удалось удалить магазин</translation>
+    </message>
+    <message>
+      <source>Cannot save browser settings</source>
+      <translation>Не удалось сохранить настройки браузера</translation>
+    </message>
+    <message>
+      <source>Cannot save shop</source>
+      <translation>Не удалось сохранить магазин</translation>
+    </message>
+    <message>
+      <source>Clear fields to enter a new shop</source>
+      <translation>Очистить поля для нового магазина</translation>
+    </message>
+    <message>
+      <source>Close</source>
+      <translation>Закрыть</translation>
+    </message>
+    <message>
+      <source>Delete shop</source>
+      <translation>Удаление магазина</translation>
+    </message>
+    <message>
+      <source>Delete shop "{}"?</source>
+      <translation>Удалить магазин «{}»?</translation>
+    </message>
+    <message>
+      <source>Delivery</source>
+      <translation>Доставка</translation>
+    </message>
+    <message>
+      <source>Description</source>
+      <translation>Описание</translation>
+    </message>
+    <message>
+      <source>Market name must not be empty</source>
+      <translation>Имя магазина не должно быть пустым</translation>
+    </message>
+    <message>
+      <source>Market no longer exists</source>
+      <translation>Магазин больше не существует</translation>
+    </message>
+    <message>
+      <source>Name</source>
+      <translation>Имя</translation>
+    </message>
+    <message>
+      <source>Order page URL</source>
+      <translation>URL страницы заказа</translation>
+    </message>
+    <message>
+      <source>Remove</source>
+      <translation>Удалить</translation>
+    </message>
+    <message>
+      <source>Save</source>
+      <translation>Сохранить</translation>
+    </message>
+    <message>
+      <source>Save and Remove apply immediately</source>
+      <translation>Сохранение и удаление применяются сразу</translation>
+    </message>
+    <message>
+      <source>Save the new or selected shop</source>
+      <translation>Сохранить новый или выбранный магазин</translation>
+    </message>
+    <message>
+      <source>Select browser</source>
+      <translation>Выбрать браузер</translation>
+    </message>
+    <message>
+      <source>Shop</source>
+      <translation>Магазин</translation>
+    </message>
+    <message>
+      <source>Shops</source>
+      <translation>Магазины</translation>
+    </message>
+    <message>
+      <source>Type</source>
+      <translation>Тип</translation>
+    </message>
+    <message>
+      <source>Unknown shop type</source>
+      <translation>Неизвестный тип магазина</translation>
+    </message>
+    <message>
+      <source>Use {order_id} for the order number; {order_id:s/ //} removes spaces.</source>
+      <translation>Используйте {order_id} для номера заказа; {order_id:s/ //} удаляет пробелы.</translation>
+    </message>
+    <message>
+      <source>Use {url} for the order page URL. Quote arguments containing spaces.</source>
+      <translation>Используйте {url} для URL страницы заказа. Аргументы с пробелами заключайте в кавычки.</translation>
+    </message>
+    <message>
+      <source>Website URL</source>
+      <translation>Ссылка на сайт</translation>
+    </message>
+  </context>
+  <context>
     <name>MatchingLog</name>
     <message>
       <source>Cancelled</source>
@@ -392,6 +511,81 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>No match</source>
       <translation>Не найдено</translation>
+    </message>
+  </context>
+  <context>
+    <name>Orders</name>
+    <message>
+      <source>Add a shop in Setup → Shops before creating an order.</source>
+      <translation>Перед созданием заказа добавьте магазин через Настройки → Магазины.</translation>
+    </message>
+    <message>
+      <source>Browser application bundle does not exist</source>
+      <translation>Приложение браузера не существует</translation>
+    </message>
+    <message>
+      <source>Browser application bundle has no executable</source>
+      <translation>В приложении браузера не найден исполняемый файл</translation>
+    </message>
+    <message>
+      <source>Cannot create order</source>
+      <translation>Не удалось создать заказ</translation>
+    </message>
+    <message>
+      <source>Cannot open order page</source>
+      <translation>Не удалось открыть страницу заказа</translation>
+    </message>
+    <message>
+      <source>Configure the browser in Setup → Shops</source>
+      <translation>Настройте браузер через Настройки → Магазины</translation>
+    </message>
+    <message>
+      <source>Configure the order URL in Setup → Shops</source>
+      <translation>Задайте URL страницы заказа через Настройки → Магазины</translation>
+    </message>
+    <message>
+      <source>Could not start the browser</source>
+      <translation>Не удалось запустить браузер</translation>
+    </message>
+    <message>
+      <source>Created at</source>
+      <translation>Дата создания</translation>
+    </message>
+    <message>
+      <source>In progress</source>
+      <translation>В работе</translation>
+    </message>
+    <message>
+      <source>New order</source>
+      <translation>Новый заказ</translation>
+    </message>
+    <message>
+      <source>Open order page</source>
+      <translation>Открыть страницу заказа</translation>
+    </message>
+    <message>
+      <source>Order number</source>
+      <translation>Номер заказа</translation>
+    </message>
+    <message>
+      <source>Order number must not be empty</source>
+      <translation>Номер заказа не должен быть пустым</translation>
+    </message>
+    <message>
+      <source>Select an existing shop</source>
+      <translation>Выберите существующий магазин</translation>
+    </message>
+    <message>
+      <source>Shop</source>
+      <translation>Магазин</translation>
+    </message>
+    <message>
+      <source>Status</source>
+      <translation>Статус</translation>
+    </message>
+    <message>
+      <source>The order shop no longer exists</source>
+      <translation>Магазин этого заказа больше не существует</translation>
     </message>
   </context>
   <context>
@@ -865,6 +1059,10 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>Shop link</source>
       <translation>Ссылка на магазин</translation>
+    </message>
+    <message>
+      <source>Shops...</source>
+      <translation>Магазины...</translation>
     </message>
     <message>
       <source>Show Column on right if any</source>

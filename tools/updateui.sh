@@ -8,6 +8,7 @@ pyuic6  $SCRIPT_DIR/../qt/ElLogWnd.ui -o ElLogWnd.py
 pyuic6  $SCRIPT_DIR/../qt/ElHdrEditWnd.ui -o ElHdrEditWnd.py
 pyuic6  $SCRIPT_DIR/../qt/ElPluginsWnd.ui -o ElPluginsWnd.py
 pyuic6  $SCRIPT_DIR/../qt/ElUnitsWnd.ui -o ElUnitsWnd.py
+pyuic6  $SCRIPT_DIR/../qt/ElMarketsWnd.ui -o ElMarketsWnd.py
 #pyuic5  qt/ElPartAddDialog.ui -o ElPartAddDialog.py
 #pyuic5  qt/ElPartHeaders.ui -o ElPartHeaders.py
 #pyuic5  qt/ElAddTypeDlg.ui -o ElAddTypeDlg.py

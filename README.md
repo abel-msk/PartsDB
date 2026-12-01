@@ -1,4 +1,4 @@
-# PartsDB 2.2
+# PartsDB 3.0
 
 [Русская версия](README.ru.md)
 
@@ -8,13 +8,18 @@ in a single SQLite file.
 
 Plugins can import components used in PCB design applications and match them to parts in your stock.
 When a required part is unavailable, PartsDB records it for purchasing and combines demand across
-active projects. Each purchase item can store an order number for later delivery tracking. In the future,
+active projects. Shop orders store external order numbers for opening the corresponding order pages. In the future,
 plugins may automate ordering and shipment tracking when a supplier provides an API, followed by adding
 received parts to the catalog.
 
 ![Catalog: Main window.](docs/images/main_win.png)
 
-Version 2.2 includes grouped project quantities, independent tab searches, ignored positions, project reservations and purchase requirements. The database schema is **14**. See the [2.2 changelog](CHANGELOG.md#22--2026-11-29) and [reservation guide](docs/project-reservations.en.md).
+Version **3.0** adds shops and delivery services, order creation and details,
+order-page opening in a configured browser, and shared variable templates with
+regex modifiers. Browser command preparation supports macOS, Linux and Windows.
+The database schema is **18**. See the [3.0 changelog](CHANGELOG.md#30--2026-12-01),
+[reservation guide](docs/project-reservations.en.md) and
+[variable templates and browser setup](docs/string-templates.en.md).
 
 ## Features
 
@@ -117,7 +122,8 @@ components and matches them against your catalog.
 
 Imports and matching do not change stock quantities. The search includes catalog
 cards regardless of availability, so a match does not establish that enough parts
-are in stock. Release reservations before changing links. Reimport is allowed while reserved and reconciles demand atomically. After editing the schematic, use **Reload Data**; existing links are
+are in stock. Manual link changes and reimports reconcile reserved demand atomically
+without releasing reservations. After editing the schematic, use **Reload Data**; existing links are
 retained and changed requirements are marked for review. Click **Auto Link Part** again
 to run a new search.
 
@@ -178,7 +184,7 @@ test fails.
 Plugin sources are in `ElPartsPluginSrc/kicad`.
 The SDK defines `project_import`, `parts_order` and `shipment_tracking` types.
 Each plugin declares its type in the manifest and `get_plugin_type()`; it is
-validated before use and stored in SQLite `PLUGINS` (current database schema: 14).
+validated before use and stored in SQLite `PLUGINS` (current database schema: 18).
 
 
 Use `./build.sh -p` to build the KiCad plugin wheel in `dist/plugins/`, or
@@ -302,7 +308,7 @@ after success or `--failed` after failure.
 - [Plugin installation and Projects interface](docs/plugins-ui.en.md).
 - [Reservations and purchase requirements](docs/project-reservations.en.md).
 - [All database tables, reference data and import storage](docs/database-schema.en.md).
-- [Database migrations 1–14](docs/database-migrations.en.md).
+- [Database migrations 1–18](docs/database-migrations.en.md).
 
 ### Database access rules
 

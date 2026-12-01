@@ -66,6 +66,24 @@ class ProjectSelectorTests(unittest.TestCase):
                 return
         self.fail('Catalog card missing')
 
+    def test_manual_link_refreshes_reserved_catalog_and_purchase_views(self):
+        """Link a reserved row and refresh purchases immediately without a release. @return [None]."""
+        self.first['quantity'] = 5
+        self.first.save()
+        self.window.reserve_cmd.click()
+        self.assertEqual(self.purchase.purchaseModel.rowCount(), 1)
+        self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 2))
+        self.choose(self.first)
+        self.assertTrue(self.window.p_link_cmd.isEnabled())
+        self.window.p_link_cmd.click()
+        self.assertEqual(self.repo.matches(self.project_id)[self.component_id]['part_id'], self.first.id)
+        self.assertTrue(self.factory.scheme.projectReserved(self.project_id))
+        self.assertEqual(self.factory.scheme.reservedQuantities(), {self.first.id: 1})
+        self.assertEqual(self.purchase.purchaseModel.rowCount(), 0)
+        self.assertEqual(self.controller.selectedComponentId, self.component_id)
+        self.controller.refresh()
+        self.assertTrue(self.window.p_link_cmd.isEnabled())
+
     def test_purchase_table_refresh_and_translation(self):
         """Show global purchase demand, hidden provenance, localized headers and release updates."""
         self.assertEqual(self.purchase.purchaseModel.rowCount(), 0)
@@ -91,11 +109,12 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertEqual(model.rowCount(), 1)
 
     def test_purchase_project_breakdown_aggregates_by_project_identity(self):
-        """Sum linked source groups per project, retain equal names, and follow sorted selections."""
+        """Aggregate project quantities and references across sorted purchases. @return [None]."""
         self.repo.set_match(self.component_id, self.first.id)
         second = self.repo.save(ImportedProject('Test', components=[
             ImportedComponent('b', 'R2', kind='resistor', value_raw='different'),
-            ImportedComponent('c', 'R3', kind='resistor', value_raw='another')]),
+            ImportedComponent('c', 'R3', kind='resistor', value_raw='another'),
+            ImportedComponent('e', 'R4', kind='resistor', value_raw='another')]),
             'test', '/tmp/breakdown-second')
         for component in self.repo.components(second):
             self.repo.set_match(component['id'], self.first.id)
@@ -109,16 +128,21 @@ class ProjectSelectorTests(unittest.TestCase):
         model = self.purchase.purchaseModel
         self.assertEqual(model.rowCount(), 2)
         self.window.purchase_tbl.setCurrentIndex(model.index(0, 3))
-        self.assertEqual(model.index(0, 3).data(), 3)
+        self.assertEqual(model.index(0, 3).data(), 4)
         detail = self.purchase.purchaseProjectsModel
         self.assertEqual(detail.rowCount(), 2)
         self.assertEqual([detail.index(row, 0).data() for row in range(2)], ['Test', 'Test'])
         self.assertEqual({detail.index(row, 0).data(Qt.ItemDataRole.UserRole): detail.index(row, 1).data()
-                          for row in range(2)}, {self.project_id: 1, second: 2})
+                          for row in range(2)}, {self.project_id: 1, second: 3})
+        self.assertEqual(detail.columnCount(), 3)
+        self.assertEqual({detail.index(row, 0).data(Qt.ItemDataRole.UserRole): detail.index(row, 2).data()
+                          for row in range(2)}, {self.project_id: 'R1', second: 'R2, R3, R4'})
         self.purchase.refreshPurchases()
         self.assertEqual(detail.rowCount(), 2)
         self.window.purchase_tbl.setCurrentIndex(model.index(1, 2))
         self.assertEqual(detail.rowCount(), 1)
+        self.assertEqual(detail.index(0, 2).data(), 'U1')
+        self.assertFalse(detail.flags(detail.index(0, 2)) & Qt.ItemFlag.ItemIsEditable)
         self.assertEqual(detail.index(0, 0).data(), 'Unmatched')
         self.assertEqual(detail.index(0, 1).data(), 1)
         self.factory.scheme.setProjectReserved(other, False)
@@ -126,6 +150,7 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertEqual(detail.rowCount(), 0)
         self.window.languageManager.setLanguage('ru')
         self.assertEqual(detail.headerData(0, Qt.Orientation.Horizontal), 'Проект')
+        self.assertEqual(detail.headerData(2, Qt.Orientation.Horizontal), 'Обозначение')
 
     def purchaseProperties(self):
         """Read selected purchase property metadata. @return [dict[str,str]] Visible raw values."""
@@ -392,14 +417,16 @@ class ProjectSelectorTests(unittest.TestCase):
                     self.assertEqual(header.sectionSize(column), expected_width)
 
     def test_purchase_detail_tables_fill_viewport_and_save_only_fixed_column(self):
-        """Resize both detail tables and restore only their fixed column after model replacement."""
+        """Resize detail and current-order tables and restore only their fixed column after model replacement."""
         from PyQt6.QtGui import QStandardItemModel
         from PyQt6.QtWidgets import QTableView
         from ElTableLayout import ProjectTableLayout
         from PyQt6.QtTest import QTest
         from ElData import ElDBDataProj
         for name, fields, stretch in (('in_proj_tbl', ('project', 'quantity'), 'project'),
-                                      ('purch_part_tbl', ('field', 'value'), 'value')):
+                                      ('purch_part_tbl', ('field', 'value'), 'value'),
+                                      ('cur_order_tbl', ('market_name', 'order_number'), 'order_number'),
+                                      ('order_detail_tbl', ('field', 'value'), 'value')):
             with self.subTest(table=name):
                 view = QTableView()
                 self.addCleanup(view.close)
@@ -442,7 +469,7 @@ class ProjectSelectorTests(unittest.TestCase):
         from ElTableLayout import ProjectTableLayout
         from ElConstants import PURCHASE_TABLE_COLUMNS
         from ElData import ElDBDataProj
-        for name in ('purchase_tbl', 'cur_order_tbl', 'hist_order_tbl', 'order_detail_tbl'):
+        for name in ('purchase_tbl', 'hist_order_tbl'):
             with self.subTest(table=name):
                 fields = PURCHASE_TABLE_COLUMNS[name]
                 count = len(fields) if fields else 3
@@ -827,7 +854,7 @@ class ProjectSelectorTests(unittest.TestCase):
         self.window.reserve_cmd.click()
         self.assertTrue(self.factory.scheme.projectReserved(self.project_id))
         self.assertEqual(self.window.reserve_cmd.text(), 'Release reservations')
-        self.assertFalse(self.window.p_link_cmd.isEnabled())
+        self.assertTrue(self.window.p_link_cmd.isEnabled())
         self.assertEqual(self.factory.scheme.reservedQuantities(), {self.first.id: 1})
         self.window.reserve_cmd.click()
         self.assertFalse(self.factory.scheme.projectReserved(self.project_id))

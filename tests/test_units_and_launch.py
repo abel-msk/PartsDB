@@ -166,7 +166,8 @@ class UnitsAndLaunchTests(unittest.TestCase):
             controller.onOpenProject()
         launch.assert_called_once_with('/tmp/My executable', ['--flag', filename, '--name', 'two words'])
         with mock.patch.object(QProcess, 'startDetached', return_value=(False, 0)), \
-                mock.patch.object(QMessageBox, 'critical') as error:
+                mock.patch.object(QMessageBox, 'critical') as error, \
+                self.assertLogs('ElProjWindow', level='ERROR'):
             controller.onOpenProject()
         error.assert_called_once()
         bundle = self.root / 'My Tool.app'

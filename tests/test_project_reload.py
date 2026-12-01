@@ -107,11 +107,12 @@ class ProjectReloadTests(unittest.TestCase):
         self.assertTrue(next(row for row in self.repo.components(self.project_id) if row['value_raw'] == '10K')['ignored'])
 
     def test_failed_reserve_rebuild_rolls_back_rows_choices_and_import_time(self):
-        """Rollback the whole import when recalculating reserved demand fails."""
+        """Rollback the whole import when recalculating reserved demand fails. @return [None] Verify expected failure handling."""
         self.scheme.setProjectReserved(self.project_id, True)
         before = list(self.conn.iterdump())
         with mock.patch.object(self.scheme, '_storeProjectReservation', side_effect=RuntimeError('rebuild failed')):
-            with self.assertRaisesRegex(RuntimeError, 'rebuild failed'):
+            with self.assertLogs('ElData.ElDBScheme', level='ERROR'), \
+                    self.assertRaisesRegex(RuntimeError, 'rebuild failed'):
                 self.reload()
         self.assertEqual(list(self.conn.iterdump()), before)
         self.assertEqual(self.scheme.loadProjectRows()[0][6], '2026-11-27T10:00:00.000Z')

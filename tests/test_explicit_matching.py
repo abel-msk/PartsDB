@@ -1,5 +1,7 @@
 """Explicit project matching reports progress, supports cancellation and keeps catalog data intact."""
 import tempfile
+import sqlite3
+from contextlib import closing
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -119,7 +121,7 @@ class ExplicitMatchingTests(unittest.TestCase):
         identity = self.repo.components(self.project_id)[0]['id']
         self.assertEqual(self.repo.matches(self.project_id)[identity]['part_id'], self.stock.id)
         self.assertEqual(len(self.repo.matches(self.project_id)), 1)
-        with sqlite3.connect('file:' + str(self.root / 'catalog.sqlite') + '?mode=ro', uri=True) as conn:
+        with closing(sqlite3.connect('file:' + str(self.root / 'catalog.sqlite') + '?mode=ro', uri=True)) as conn:
             self.assertEqual(conn.execute('SELECT component_id,part_id FROM PROJECT_COMPONENT_MATCHES').fetchall(),
                              [(identity, self.stock.id)])
 
@@ -146,33 +148,43 @@ class ExplicitMatchingTests(unittest.TestCase):
         self.assertEqual(self.repo.matches(self.project_id), before)
 
     def test_save_failure_rolls_back_all_links_and_keeps_dialog_open(self):
-        """Reject a stale deleted candidate and roll back earlier inserts in the same batch."""
+        """Reject a stale deleted candidate and roll back earlier inserts in the same batch. @return [None] Verify expected failure handling."""
         second = self.factory.createPart(self.section, {'part_num': 'Second', 'value': 7, 'units': 'кОм'})
         dialog = self.runPass()
         self.factory.deletePart(second)
-        with mock.patch.object(QMessageBox, 'critical') as error:
+        with mock.patch.object(QMessageBox, 'critical') as error, \
+                self.assertLogs('ElMatchingLog', level='ERROR') as logs:
             dialog.ui.buttonBox.button(QDialogButtonBox.StandardButton.Save).click()
+        self.assertEqual(len(logs.records), 1)
+        self.assertIsInstance(logs.records[0].exc_info[1], sqlite3.IntegrityError)
         error.assert_called_once()
         self.assertFalse(dialog.saved)
         self.assertTrue(dialog.isVisible())
         self.assertEqual(self.repo.matches(self.project_id), {})
 
     def test_changed_project_rejects_stale_matching_results(self):
-        """Refuse to apply a completed snapshot after source component requirements change."""
+        """Refuse to apply a completed snapshot after source component requirements change. @return [None] Verify expected failure handling."""
         dialog = self.runPass()
         conn = self.factory.scheme.db.conn
         with conn:
             conn.execute('UPDATE PROJECT_COMPONENTS SET value_raw=? WHERE project_id=?', ('changed', self.project_id))
-        with mock.patch.object(QMessageBox, 'critical') as error:
+        with mock.patch.object(QMessageBox, 'critical') as error, \
+                self.assertLogs('ElMatchingLog', level='ERROR') as logs:
             dialog.accept()
+        self.assertEqual(len(logs.records), 1)
+        self.assertIsInstance(logs.records[0].exc_info[1], ValueError)
         error.assert_called_once()
         self.assertFalse(dialog.saved)
         self.assertEqual(self.repo.matches(self.project_id), {})
 
     def test_failed_pass_cannot_be_saved(self):
-        """Leave Save disabled after a matching error and allow Cancel to close the log."""
-        with mock.patch.object(PartsMatching, 'findCandidates', side_effect=RuntimeError('test failure')):
+        """Leave Save disabled after a matching error and allow Cancel to close the log. @return [None] Verify expected failure handling."""
+        with mock.patch.object(PartsMatching, 'findCandidates', side_effect=RuntimeError('test failure')), \
+                self.assertLogs('ElProjWindow', level='ERROR') as logs:
             dialog = self.runPass()
+        self.assertEqual(len(logs.records), 1)
+        self.assertIsInstance(logs.records[0].exc_info[1], RuntimeError)
+        self.assertEqual(str(logs.records[0].exc_info[1]), 'test failure')
         self.assertFalse(dialog.completed)
         self.assertFalse(dialog.ui.buttonBox.button(QDialogButtonBox.StandardButton.Save).isEnabled())
         dialog.accept()

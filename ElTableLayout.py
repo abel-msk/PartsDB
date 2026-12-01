@@ -1,7 +1,7 @@
 """Shared proportional and fixed-column sizing for project and purchase tables."""
 from PyQt6 import sip
 from PyQt6.QtCore import QObject, QTimer, QEvent
-from PyQt6.QtWidgets import QHeaderView
+from PyQt6.QtWidgets import QHeaderView, QAbstractItemView
 
 import ElCommon
 from ElData import ElDBDataProj
@@ -35,6 +35,8 @@ class ProjectTableLayout(QObject):
         self.dragging = False
         self.dirty = False
         self.pending = False
+        # Pixel scrolling also reaches the end of a single oversized visible column.
+        view.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         header = view.horizontalHeader()
         self.minimumSectionSize = header.minimumSectionSize()
         self.headerViewport = header.viewport()
@@ -77,7 +79,10 @@ class ProjectTableLayout(QObject):
             QTimer.singleShot(0, self.apply)
 
     def apply(self):
-        """Restore saved widths and fill the viewport using the configured expansion policy; takes no parameters."""
+        """Restore saved widths using the configured expansion policy.
+
+        @return [None] Fit visible fixed columns and leave room for the expanding column.
+        """
         self.pending = False
         if sip.isdeleted(self.view) or self.dragging:
             return
@@ -105,14 +110,14 @@ class ProjectTableLayout(QObject):
                 available = max(len(columns) * minimum, self.view.viewport().width())
                 used = 0
 
-                #  Проходимся по всем колонкам кроме растягиваемой.
-                #  Выставляем ширину  минимальную ширину и вычисляем остаток.
-                for index, field in columns:
-                    if field != self.stretchField:
-                        width = max(minimum, min(self.minimums.get(field, PROJECT_TABLE_DEFAULT_WIDTH),
-                                                 available - minimum))
-                        header.resizeSection(index, width)
-                        used += width
+                # Restore fixed widths while reserving minimum space for every remaining column.
+                fixed = [(index, field) for index, field in columns if field != self.stretchField]
+                for position, (index, field) in enumerate(fixed):
+                    remaining = len(fixed) - position
+                    width = max(minimum, min(self.minimums.get(field, PROJECT_TABLE_DEFAULT_WIDTH),
+                                             available - used - minimum * remaining))
+                    header.resizeSection(index, width)
+                    used += width
 
                 #  Для растягиваемой колонки устанавливаем вычисленной остаток ширины
                 for index, field in columns:
@@ -157,20 +162,31 @@ class ProjectTableLayout(QObject):
             self.applying = False
 
     def sectionResized(self, index, old_size, new_size):
-        """Track user gestures only. @param index, old_size, new_size [int] header resize values."""
+        """Track user resizing and redistribute width between adjacent visible columns.
+
+        @param index [int] Logical resized section; old_size, new_size [int] Pixel widths.
+        @return [None] Mark changed widths for persistence on mouse release.
+        """
         if self.dragging and not self.applying:
             if self.stretchField is not None:
                 header = self.view.horizontalHeader()
-                other = 1 - index
-                if index not in (0, 1) or header.count() != 2:
+                columns = [column for column in range(min(header.count(), len(self.fieldNames())))
+                           if not header.isSectionHidden(column)]
+                stretch = next((column for column in columns
+                                if self.fieldNames()[column] == self.stretchField), None)
+                if index not in columns or stretch is None or len(columns) < 2:
                     return
+                # Move the selected boundary between adjacent visible columns, retaining other widths.
+                position = columns.index(index)
+                other = columns[position + 1] if position + 1 < len(columns) else columns[position - 1]
                 minimum = header.minimumSectionSize()
-                available = max(2 * minimum, self.view.viewport().width())
+                available = max(len(columns) * minimum, self.view.viewport().width())
+                used = sum(header.sectionSize(column) for column in columns if column not in (index, other))
                 self.applying = True
                 try:
-                    width = max(minimum, min(new_size, available - minimum))
+                    width = max(minimum, min(new_size, available - used - minimum))
                     header.resizeSection(index, width)
-                    header.resizeSection(other, available - width)
+                    header.resizeSection(other, max(minimum, available - used - width))
                 finally:
                     self.applying = False
             self.dirty = True
@@ -224,8 +240,14 @@ class ProjectTableLayout(QObject):
         return True
 
     def eventFilter(self, watched, event):
-        """Handle viewport geometry and user resize gestures. @param watched [QObject]; event [QEvent]."""
-        if sip.isdeleted(self.view):
+        """Handle viewport geometry and user resize gestures while the view is available.
+
+        @param watched [QObject] Event source; event [QEvent] Viewport or header event.
+        @return [bool] False during construction/destruction, otherwise Qt filter result.
+        """
+        # Qt can still call the filter while Python clears a collected object's attributes.
+        view = getattr(self, 'view', None)
+        if view is None or sip.isdeleted(view):
             return False
         if watched is self.headerViewport:
             if event.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):

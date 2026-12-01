@@ -135,7 +135,9 @@ survives reimport of retained positions. Confirmed links are retained.
 
 **Reserve parts** creates reservations and purchase shortages; its caption changes
 to **Release reservations**. Catalog **Reserved** totals include full reserved
-demand. Release is required before manually changing links. Reimport remains
+demand. Manual **Link** and clearing a match are available without releasing
+reservations: demand and purchases are reconciled atomically. Sufficient available
+stock removes the matched position from purchases; otherwise its shortage remains. Reimport remains
 available while reserved: removed positions release demand, changed quantities
 update it and new positions are added. Existing matches and Ignore are retained;
 purchases are reconciled atomically. Toggling Ignore

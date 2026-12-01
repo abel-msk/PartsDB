@@ -1,17 +1,23 @@
 """Purchases tab controller, draft editors, project breakdowns and order table layouts."""
-from PyQt6.QtCore import QObject, Qt, pyqtSignal, QRegularExpression
+from PyQt6.QtCore import QObject, Qt, pyqtSignal, QRegularExpression, QProcess
 from PyQt6.QtGui import QStandardItem, QStandardItemModel, QRegularExpressionValidator
-from PyQt6.QtWidgets import QAbstractItemView, QMessageBox, QStyledItemDelegate, QComboBox, QLineEdit
+from PyQt6.QtWidgets import QAbstractItemView, QMessageBox, QStyledItemDelegate, QComboBox, QLineEdit, QDialog
 
 import ElCommon
+import sys
 from ElCommonUI import SiUnitComboBox
-from ElConstants import CATALOG_READONLY_FIELDS, MATCHING_NUMBER_PATTERN, PURCHASE_TABLE_COLUMNS, PURCHASE_TABLE_STRETCH_FIELDS, PURCHASE_TABLE_SCALE_COLUMNS, PURCHASE_TABLE_ABSOLUTE_LAYOUT
+from ElConstants import CATALOG_READONLY_FIELDS, MATCHING_NUMBER_PATTERN, PURCHASE_TABLE_COLUMNS, PURCHASE_TABLE_STRETCH_FIELDS, PURCHASE_TABLE_SCALE_COLUMNS, PURCHASE_TABLE_ABSOLUTE_LAYOUT, PURCHASE_TABLE_FIXED_LAYOUTS, ORDER_DETAIL_FIELDS
 from ElData import ElDBDataProj, ElDBDataParts
+from ElData.ElDBDataOrders import OrdersDataStore
+from ElOrderDialog import OrderDialog
+from ElBrowserLaunch import browserCommand, browserCommandText
+from ElConstants import CONFIG_BROWSER_PATH, CONFIG_BROWSER_PARAMS, DEFAULT_BROWSER_PARAMS
 from ElPartsMatching import PartsMatching
 from ElTableLayout import ProjectTableLayout
 from ElTranslations import translate, defaultHeaderText
 from ElWindowTexts import (purchaseWindowTexts, purchaseHeaders, purchaseProjectHeaders,
-                           purchasePropertyHeaders, purchaseSectionText, purchaseSaveErrorText)
+                           purchasePropertyHeaders, purchaseSectionText, purchaseSaveErrorText,
+                           orderHeaders, orderDetailLabels, orderStatusText, projectImportDateText, orderOpenErrorText)
 
 logger = ElCommon.setLogger(__name__)
 
@@ -120,12 +126,15 @@ class PurchaseWindow(QObject):
     @attr ui [MainWindow] Form containing the Purchases tab.
     @attr factory [DBFactory] Current catalog connection.
     @attr purchaseModel [QStandardItemModel] Grouped purchase requirements and hidden sources.
-    @attr purchaseProjectsModel [QStandardItemModel] Selected requirement's project quantities.
+    @attr purchaseProjectsModel [QStandardItemModel] Selected requirement's project quantities and references.
     @attr purchasePropertiesModel [PurchasePropertiesModel] Pending catalog-card fields.
     @attr purchasePropertyDelegate [PurchasePropertyDelegate] Section and field editors.
     @attr purchaseDraftType [int, None] Destination section of the pending card.
     @attr purchaseDraftSource [dict, None] Selected grouped requirement.
     @attr purchaseLayouts [dict[str, ProjectTableLayout]] Independent table sizing preferences.
+    @attr ordersStore [OrdersDataStore] Order persistence facade for the active database.
+    @attr ordersModel [QStandardItemModel] Current shops and numbers, with hidden order data.
+    @attr orderDetailsModel [QStandardItemModel] Read-only selected order properties.
     @attr partSaved [pyqtBoundSignal] Notify project matching after a catalog card is created.
     """
     partSaved = pyqtSignal(int)
@@ -163,16 +172,32 @@ class PurchaseWindow(QObject):
         window.in_proj_tbl.verticalHeader().hide()
         window.purchase_tbl.selectionModel().currentChanged.connect(self.selectPurchase)
         window.view.currentChanged.connect(self.onPurchaseTabSelected)
+        self.ordersStore = OrdersDataStore(factory.scheme)
+        self.ordersModel = QStandardItemModel(0, 2, self)
+        self.orderDetailsModel = QStandardItemModel(0, 2, self)
+        for view, model in ((window.cur_order_tbl, self.ordersModel),
+                            (window.order_detail_tbl, self.orderDetailsModel)):
+            view.setModel(model)
+            view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+            view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+            view.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+            view.verticalHeader().hide()
+        window.cur_order_tbl.setSortingEnabled(True)
+        window.cur_order_tbl.selectionModel().currentChanged.connect(self.selectOrder)
+        window.start_order_cmd.clicked.connect(self.startOrder)
+        window.order_open_cmd.clicked.connect(self.openOrder)
         self.purchaseLayouts = {
             name: ProjectTableLayout(getattr(window, name), factory, name, fields,
                                      stretch_field=PURCHASE_TABLE_STRETCH_FIELDS.get(name),
                                      scale_columns=PURCHASE_TABLE_SCALE_COLUMNS if name == 'purchase_tbl' else True,
                                      settings_key=PURCHASE_TABLE_ABSOLUTE_LAYOUT
-                                     if name == 'purchase_tbl' and not PURCHASE_TABLE_SCALE_COLUMNS else None)
+                                     if name == 'purchase_tbl' and not PURCHASE_TABLE_SCALE_COLUMNS
+                                     else PURCHASE_TABLE_FIXED_LAYOUTS.get(name))
             for name, fields in PURCHASE_TABLE_COLUMNS.items()
         }
         self.retranslate()
         self.refreshReservationTotals()
+        self.refreshOrders()
         logger.debug('Purchase controls connected: tables=%s', list(self.purchaseLayouts))
 
     def setFactory(self, factory):
@@ -182,11 +207,14 @@ class PurchaseWindow(QObject):
         @return [None] Discard the previous database's selection and pending draft.
         """
         self.factory = factory
+        self.ordersStore = OrdersDataStore(factory.scheme)
+        self.ui.cur_order_tbl.setCurrentIndex(self.ordersModel.index(-1, -1))
         self.ui.purchase_tbl.clearSelection()
         self.ui.purchase_tbl.setCurrentIndex(self.purchaseModel.index(-1, -1))
         for layout in self.purchaseLayouts.values():
             layout.setFactory(factory)
         self.refreshReservationTotals()
+        self.refreshOrders()
         logger.debug('Purchase database switched; rows=%s', self.purchaseModel.rowCount())
 
     def retranslate(self):
@@ -195,11 +223,15 @@ class PurchaseWindow(QObject):
         self.purchaseModel.setHorizontalHeaderLabels(purchaseHeaders())
         self.purchaseProjectsModel.setHorizontalHeaderLabels(purchaseProjectHeaders())
         self.retranslatePurchaseProperties()
+        self.ordersModel.setHorizontalHeaderLabels(orderHeaders())
+        self.orderDetailsModel.setHorizontalHeaderLabels(purchasePropertyHeaders())
+        self.selectOrder(self.ui.cur_order_tbl.currentIndex())
 
     def onPurchaseTabSelected(self, index):
         """Refresh purchases when their tab opens. @param index [int] Current tab index."""
         if self.ui.view.widget(index) is self.ui.purchases_tab:
             self.refreshPurchases()
+            self.refreshOrders()
 
     def refreshPurchases(self):
         """Populate the cross-project purchase totals. @return [None] Retain source IDs in UserRole."""
@@ -229,12 +261,116 @@ class PurchaseWindow(QObject):
         self.selectPurchase(view.currentIndex())
         logger.debug('Purchase table refreshed: rows=%s', len(rows))
 
+    def startOrder(self):
+        """Open order creation and select the new persisted order after acceptance.
+
+        @return [None] Leave current orders unchanged when creation is cancelled.
+        """
+        logger.debug('Starting order creation')
+        dialog = OrderDialog(self.factory.scheme, self.ui)
+        try:
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                self.refreshOrders(dialog.orderId)
+                self.ui.toolBox_2.setCurrentWidget(self.ui.cur_order_tab_2)
+            else:
+                logger.debug('Order creation cancelled from purchases')
+        finally:
+            dialog.deleteLater()
+
+    def openOrder(self):
+        """Open the selected order page in the globally configured browser.
+
+        @return [None] Report missing configuration or launch errors without changing orders.
+        """
+        selected = self.ui.cur_order_tbl.currentIndex().siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
+        if not selected:
+            logger.debug('Order page opening skipped: no order selected')
+            return
+        try:
+            config = getattr(self.ui, 'config', None)
+            path = config.get_value(CONFIG_BROWSER_PATH) if config is not None else None
+            if not path or not path.strip():
+                raise ValueError('Configure the browser in Setup → Shops')
+            params = config.get_value(CONFIG_BROWSER_PARAMS)
+            if params is None:
+                params = DEFAULT_BROWSER_PARAMS
+            url = self.ordersStore.orderUrl(selected['id'])
+            program, arguments = browserCommand(path, params, {'url': url, 'order_id': selected['order_number']},
+                                                platform=sys.platform)
+            logger.info('Opening browser: platform=%s order=%s command=%s arguments=%r url=%s',
+                        sys.platform, selected['id'], browserCommandText(program, arguments, platform=sys.platform),
+                        arguments, url)
+            started, pid = QProcess.startDetached(program, arguments)
+            if not started:
+                raise RuntimeError('Could not start the browser')
+            logger.debug('Order page opened: order=%s pid=%s', selected['id'], pid)
+        except Exception as exc:
+            logger.exception('Could not open order page: order=%s', selected['id'])
+            QMessageBox.critical(self.ui, translate('Orders', 'Cannot open order page'), orderOpenErrorText(str(exc)))
+
+    def refreshOrders(self, selected_id=None):
+        """Populate current orders while restoring the selected internal identity.
+
+        @param selected_id [int, None] Newly created order; None preserves the current selection.
+        @return [None] Update visible shop names and order numbers only.
+        """
+        view = self.ui.cur_order_tbl
+        selected = view.currentIndex().siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
+        if selected_id is None and selected:
+            selected_id = selected['id']
+        rows = self.ordersStore.orders()
+        view.setSortingEnabled(False)
+        self.ordersModel.clear()
+        self.ordersModel.setHorizontalHeaderLabels(orderHeaders())
+        for order in rows:
+            items = [QStandardItem(order[field]) for field in ('market_name', 'order_number')]
+            for item in items:
+                item.setEditable(False)
+            items[0].setData(order, Qt.ItemDataRole.UserRole)
+            self.ordersModel.appendRow(items)
+        view.setSortingEnabled(True)
+        for row in range(self.ordersModel.rowCount()):
+            index = self.ordersModel.index(row, 0)
+            if index.data(Qt.ItemDataRole.UserRole)['id'] == selected_id:
+                view.setCurrentIndex(index)
+                break
+        self.selectOrder(view.currentIndex())
+        self.purchaseLayouts['cur_order_tbl'].schedule()
+        logger.debug('Current orders refreshed: count=%s selected=%s', len(rows), selected_id)
+
+    def selectOrder(self, current, previous=None):
+        """Display selected order fields with shop names replacing internal references.
+
+        @param current [QModelIndex] Any cell in the selected order row, or invalid.
+        @param previous [QModelIndex, None] Previous Qt selection; unused.
+        @return [None] Clear stale details and expose no internal IDs.
+        """
+        self.orderDetailsModel.removeRows(0, self.orderDetailsModel.rowCount())
+        self.orderDetailsModel.setHorizontalHeaderLabels(purchasePropertyHeaders())
+        order = current.siblingAtColumn(0).data(Qt.ItemDataRole.UserRole) if current.isValid() else None
+        labels = orderDetailLabels()
+        for field in ORDER_DETAIL_FIELDS if order else ():
+            value = order[field]
+            if field == 'status':
+                value = orderStatusText(value)
+            elif field == 'created_at':
+                manager = getattr(self.ui, 'languageManager', None)
+                value = projectImportDateText(value, manager.locale() if manager else None)
+            items = [QStandardItem(labels[field]), QStandardItem(str(value))]
+            for item in items:
+                item.setEditable(False)
+            self.orderDetailsModel.appendRow(items)
+        if hasattr(self, 'purchaseLayouts'):
+            self.purchaseLayouts['order_detail_tbl'].schedule()
+        self.ui.order_open_cmd.setEnabled(order is not None)
+        logger.debug('Order details selected: id=%s', order['id'] if order else None)
+
     def selectPurchase(self, current, previous=None):
         """Show the selected purchase's shortage totals per project, clearing stale details.
 
         @param current [QModelIndex] Selected purchase cell, or an invalid index.
         @param previous [QModelIndex, None] Prior selection supplied by Qt.
-        @return [None] Group by internal project ID; expose only names and quantities.
+        @return [None] Group by internal project ID; expose names, quantities and references.
         """
         self.purchaseProjectsModel.clear()
         self.purchaseProjectsModel.setHorizontalHeaderLabels(purchaseProjectHeaders())
@@ -242,8 +378,13 @@ class PurchaseWindow(QObject):
         self.showPurchaseProperties(purchase)
         projects = {}
         for source in purchase['sources'] if purchase else []:
-            project = projects.setdefault(source['project_id'], dict(name=source['project_name'], quantity=0))
+            project = projects.setdefault(source['project_id'], dict(name=source['project_name'], quantity=0,
+                                                                    references=[]))
             project['quantity'] += source['quantity']
+            for reference in (source.get('reference') or '').split(','):
+                reference = reference.strip()
+                if reference and reference not in project['references']:
+                    project['references'].append(reference)
         for project_id, project in projects.items():
             name = QStandardItem(project['name'])
             quantity = QStandardItem()
@@ -251,7 +392,11 @@ class PurchaseWindow(QObject):
             quantity.setData(project['quantity'], Qt.ItemDataRole.DisplayRole)
             name.setEditable(False)
             quantity.setEditable(False)
-            self.purchaseProjectsModel.appendRow([name, quantity])
+            reference = QStandardItem(', '.join(project['references']))
+            reference.setEditable(False)
+            self.purchaseProjectsModel.appendRow([name, quantity, reference])
+            logger.debug('Purchase project references: project=%s references=%s quantity=%s',
+                         project_id, reference.text(), project['quantity'])
         logger.debug('Purchase project breakdown refreshed: projects=%s quantity=%s',
                      len(projects), sum(project['quantity'] for project in projects.values()))
 

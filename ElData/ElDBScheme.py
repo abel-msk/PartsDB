@@ -501,10 +501,28 @@ ENVIRONMENT_TABLE_SQL = "CREATE TABLE IF NOT EXISTS " + ENVIRONMENT_TABLE + " ("
                 "value TEXT" \
                 ");"
 
+MARKETS_TABLE_SQL = """CREATE TABLE IF NOT EXISTS markets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL CHECK(length(trim(name)) > 0),
+    url TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    type TEXT NOT NULL DEFAULT 'shop',
+    order_url TEXT NOT NULL DEFAULT ''
+);"""
+
+ORDERS_TABLE_SQL = """CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    market_id INTEGER REFERENCES markets(id) ON DELETE SET NULL,
+    market_name TEXT NOT NULL,
+    order_number TEXT NOT NULL CHECK(length(trim(order_number)) > 0),
+    status TEXT NOT NULL DEFAULT 'in_progress',
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);"""
+
 # Current DB structure version, stored in ENVIRONMENT under ENV_DB_VERSION.
 # On every scheme change: bump DB_VERSION and add a step for the new number to MIGRATIONS
 # (see the end of this class section). Steps run one by one from the DB's version up to DB_VERSION.
-DB_VERSION = 15
+DB_VERSION = 18
 BASE_DB_VERSION = 1  # Version of a DB that has no ENV_DB_VERSION row (made before versioning)
 
 ENV_DB_VERSION = "db_version"
@@ -563,6 +581,8 @@ class DBScheme:
             self.db.exec(HEADER_TABLE_SQL)
             self.db.exec(GET_PARTS_TABLE_SQL())
             self.db.exec(DATASHEETS_TABLE_SQL)
+            self.db.exec(MARKETS_TABLE_SQL)
+            self.db.exec(ORDERS_TABLE_SQL)
             self.db.exec(PLUGINS_TABLE_SQL)
             _createPluginApplications(self.db)
             if self.db.table_definition('SI_UNITS') is None:
@@ -1189,9 +1209,16 @@ class DBScheme:
                 quantity = component['quantity']
                 shortage = quantity
                 if part_id is not None:
-                    stock = self.db.execute('SELECT quantity FROM PARTS WHERE id=?', (part_id,)).fetchone()[0]
-                    available = max(0, float(stock or 0) - totals.get(part_id, 0))
-                    shortage = max(0, quantity - int(available))
+                    stock, present = self.db.execute('SELECT quantity,present FROM PARTS WHERE id=?',
+                                                     (part_id,)).fetchone()
+                    unknown_stock = stock is None or str(stock).strip() == ''
+                    if unknown_stock and present in (1, 'True'):
+                        shortage = 0
+                        logger.debug('Stock quantity unknown but marked present: component=%s part=%s demand=%s',
+                                     component['id'], part_id, quantity)
+                    else:
+                        available = max(0, float(0 if unknown_stock else stock) - totals.get(part_id, 0))
+                        shortage = max(0, quantity - int(available))
                     totals[part_id] = totals.get(part_id, 0) + quantity
                 self.db.execute('INSERT INTO PROJECT_RESERVATIONS '
                     '(project_id,component_id,part_id,quantity,purchase_quantity,value_raw,footprint,properties_json,'
@@ -1354,20 +1381,38 @@ class DBScheme:
         return {row[0]: {'part_id': row[1], 'needs_review': row[2], 'part_num': row[3]} for row in rows}
 
     def setProjectMatch(self, component_id: int, part_id=None):
-        """Confirm a match to an int stock ID, or delete it when part_id is None."""
-        with self.transaction(foreign_keys=True):
-            project = self.db.execute('SELECT project_id,ignored FROM PROJECT_COMPONENTS WHERE id=?', (component_id,)).fetchone()
-            if project:
-                self._ensureProjectUnreserved(project[0])
+        """Confirm or remove a stock link and reconcile an active reservation atomically.
+
+        @param component_id [int] Existing imported component identity.
+        @param part_id [int, None] Catalog identity; None removes the confirmed link.
+        @return [None] Preserve project reservation state and recalculate its shortages.
+        """
+        logger.debug('Saving manual stock match: component=%s part=%s', component_id, part_id)
+        try:
+            with self.transaction(foreign_keys=True):
+                project = self.db.execute('SELECT project_id,ignored FROM PROJECT_COMPONENTS WHERE id=?',
+                                          (component_id,)).fetchone()
+                if project is None:
+                    raise ValueError('Project component no longer exists')
                 if project[1] and part_id is not None:
                     raise ValueError('Ignored components cannot be matched')
-            if part_id is None:
-                self.db.execute('DELETE FROM PROJECT_COMPONENT_MATCHES WHERE component_id=?', (component_id,))
-            else:
-                self.db.execute(
-                    'INSERT INTO PROJECT_COMPONENT_MATCHES(component_id,part_id,needs_review) VALUES (?,?,0) '
-                    'ON CONFLICT(component_id) DO UPDATE SET part_id=excluded.part_id,needs_review=0,'
-                    "matched_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')", (component_id, part_id))
+                reserved = self.projectReserved(project[0])
+                if part_id is None:
+                    self.db.execute('DELETE FROM PROJECT_COMPONENT_MATCHES WHERE component_id=?', (component_id,))
+                else:
+                    self.db.execute(
+                        'INSERT INTO PROJECT_COMPONENT_MATCHES(component_id,part_id,needs_review) VALUES (?,?,0) '
+                        'ON CONFLICT(component_id) DO UPDATE SET part_id=excluded.part_id,needs_review=0,'
+                        "matched_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')", (component_id, part_id))
+                if reserved:
+                    self._storeProjectReservation(project[0], True)
+                else:
+                    logger.debug('Reservation refresh skipped for unreserved project: project=%s', project[0])
+        except Exception:
+            logger.exception('Manual stock match failed: component=%s part=%s', component_id, part_id)
+            raise
+        logger.debug('Manual stock match committed: project=%s component=%s part=%s reserved=%s',
+                     project[0], component_id, part_id, reserved)
 
     def saveAutomaticMatches(self, project_id, results):
         """Atomically confirm unique candidates for unchanged component rows, preserving existing links.
@@ -1430,6 +1475,105 @@ class DBScheme:
                 if self.db.execute('UPDATE PLUGINS SET app_path=?,app_params=? WHERE id=?',
                                    (path, params, plugin_id)).rowcount != 1:
                     raise ValueError('Plugin no longer exists: ' + plugin_id)
+
+    def loadOrders(self):
+        """Read saved orders with hidden shop references and their name snapshots.
+
+        @return [list[dict]] Orders in reverse creation order, including internal IDs.
+        """
+        rows = self.db.select_all('SELECT id,market_id,market_name,order_number,status,created_at '
+                                  'FROM orders ORDER BY created_at DESC,id DESC;')
+        fields = ('id', 'market_id', 'market_name', 'order_number', 'status', 'created_at')
+        logger.debug('Loaded orders: count=%s', len(rows))
+        return [dict(zip(fields, row)) for row in rows]
+
+    def createOrder(self, market_id, order_number, status):
+        """Create an order with a shop name snapshot and database creation timestamp.
+
+        @param market_id [int] Existing shop ID; stale choices are rejected.
+        @param order_number [str] Nonempty shop order number, preserved as text.
+        @param status [str] Initial lifecycle status from ElConstants.
+        @return [int] Created order ID after a successful commit.
+        """
+        logger.debug('Creating order: market=%s number=%s status=%s', market_id, order_number, status)
+        try:
+            with self.db.transaction(require_idle=True, immediate=True, foreign_keys=True):
+                market = self.db.execute('SELECT name FROM markets WHERE id=?', (market_id,)).fetchone()
+                if market is None:
+                    raise ValueError('Select an existing shop')
+                cursor = self.db.execute('INSERT INTO orders(market_id,market_name,order_number,status) '
+                                         'VALUES(?,?,?,?)', (market_id, market[0], order_number, status))
+                order_id = cursor.lastrowid
+        except Exception:
+            logger.exception('Order creation failed: market=%s', market_id)
+            raise
+        logger.debug('Order created: id=%s market=%s', order_id, market_id)
+        return order_id
+
+    def orderPage(self, order_id):
+        """Read a selected order's current shop URL template and external number.
+
+        @param order_id [int] Existing order identity.
+        @return [tuple, None] Order number and shop URL template, or None if the order/shop is missing.
+        """
+        return self.db.execute('SELECT o.order_number,m.order_url FROM orders o '
+                               'JOIN markets m ON m.id=o.market_id WHERE o.id=?', (order_id,)).fetchone()
+
+    def loadMarkets(self):
+        """Read all shops for the editor.
+
+        @return [list[tuple]] Rows of id, name, url, description, type and order_url ordered by name and ID.
+        """
+        rows = self.db.select_all("SELECT id,name,url,description,COALESCE(NULLIF(type,''),'shop'),order_url "
+                                  "FROM markets ORDER BY name COLLATE NOCASE,id;")
+        logger.debug('Loaded markets: count=%s', len(rows))
+        return rows
+
+    def saveMarket(self, market_id, name, url, description, market_type, order_url):
+        """Insert or update one shop atomically.
+
+        @param market_id [int, None] Existing ID; None inserts a new shop.
+        @param name [str] Nonempty shop name.
+        @param url [str] Website URL or empty text.
+        @param description [str] Plain text description.
+        @param market_type [str] Shop or delivery category key.
+        @param order_url [str] Order page URL template.
+        @return [int] Persisted ID; missing update targets raise ValueError.
+        """
+        logger.debug('Saving market: id=%s name=%s', market_id, name)
+        try:
+            with self.db.transaction(require_idle=True, immediate=True):
+                if market_id is None:
+                    cursor = self.db.execute('INSERT INTO markets(name,url,description,type,order_url) VALUES(?,?,?,?,?)',
+                                             (name, url, description, market_type, order_url))
+                    market_id = cursor.lastrowid
+                else:
+                    cursor = self.db.execute('UPDATE markets SET name=?,url=?,description=?,type=?,order_url=? WHERE id=?',
+                                             (name, url, description, market_type, order_url, market_id))
+                    if cursor.rowcount != 1:
+                        raise ValueError('Market no longer exists')
+        except Exception:
+            logger.exception('Market save failed: id=%s', market_id)
+            raise
+        logger.debug('Market saved: id=%s', market_id)
+        return market_id
+
+    def deleteMarket(self, market_id):
+        """Delete one shop atomically without changing catalog links.
+
+        @param market_id [int] Persisted shop ID.
+        @return [None] Missing targets raise ValueError.
+        """
+        logger.debug('Deleting market: id=%s', market_id)
+        try:
+            with self.db.transaction(require_idle=True, immediate=True, foreign_keys=True):
+                cursor = self.db.execute('DELETE FROM markets WHERE id=?', (market_id,))
+                if cursor.rowcount != 1:
+                    raise ValueError('Market no longer exists')
+        except Exception:
+            logger.exception('Market deletion failed: id=%s', market_id)
+            raise
+        logger.debug('Market deleted: id=%s', market_id)
 
     def loadSiUnits(self):
         """Read unit reference rows in persistent ID order.
@@ -2061,6 +2205,62 @@ def _migrate_to_15(scheme):
     logger.debug('Catalog timestamp and Auto SI schema migration complete; user headers preserved')
 
 
+def _migrate_to_16(scheme):
+    """Create the shop directory and record its version in one transaction.
+
+    @param scheme [DBScheme] Connected version 15 database.
+    @return [None] Preserve existing data and commit schema version 16.
+    """
+    logger.debug('Starting markets schema migration')
+    try:
+        with scheme.db.transaction(require_idle=True, immediate=True):
+            scheme.db.execute(MARKETS_TABLE_SQL)
+            scheme.db.execute("UPDATE ENVIRONMENT SET value='16' WHERE name=?", (ENV_DB_VERSION,))
+    except Exception:
+        logger.exception('Markets schema migration failed')
+        raise
+    logger.debug('Markets schema migration complete')
+
+
+def _migrate_to_17(scheme):
+    """Add persistent shop orders with their creation dates atomically.
+
+    @param scheme [DBScheme] Connected version 16 database.
+    @return [None] Commit the orders table and version 17 together.
+    """
+    logger.debug('Starting orders schema migration')
+    try:
+        with scheme.db.transaction(require_idle=True, immediate=True):
+            scheme.db.execute(ORDERS_TABLE_SQL)
+            scheme.db.execute("UPDATE ENVIRONMENT SET value='17' WHERE name=?", (ENV_DB_VERSION,))
+    except Exception:
+        logger.exception('Orders schema migration failed')
+        raise
+    logger.debug('Orders schema migration complete')
+
+
+def _migrate_to_18(scheme):
+    """Add shop types and order page templates without changing saved shop fields.
+
+    @param scheme [DBScheme] Connected version 17 database.
+    @return [None] Commit new columns, default shop categories and schema version together.
+    """
+    logger.debug('Starting market type and order URL migration')
+    try:
+        with scheme.db.transaction(require_idle=True, immediate=True):
+            columns = {row[1] for row in scheme.db.table_info('markets')}
+            if 'type' not in columns:
+                scheme.db.execute("ALTER TABLE markets ADD COLUMN type TEXT NOT NULL DEFAULT 'shop'")
+            if 'order_url' not in columns:
+                scheme.db.execute("ALTER TABLE markets ADD COLUMN order_url TEXT NOT NULL DEFAULT ''")
+            scheme.db.execute("UPDATE markets SET type='shop' WHERE type IS NULL OR trim(type)=''")
+            scheme.db.execute("UPDATE ENVIRONMENT SET value='18' WHERE name=?", (ENV_DB_VERSION,))
+    except Exception:
+        logger.exception('Market type and order URL migration failed')
+        raise
+    logger.debug('Market type and order URL migration complete')
+
+
 MIGRATIONS = {
     2: _migrate_to_2,
     3: _migrate_to_3,
@@ -2076,6 +2276,9 @@ MIGRATIONS = {
     13: _migrate_to_13,
     14: _migrate_to_14,
     15: _migrate_to_15,
+    16: _migrate_to_16,
+    17: _migrate_to_17,
+    18: _migrate_to_18,
 }
 
 

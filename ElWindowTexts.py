@@ -38,6 +38,8 @@ def purchaseWindowTexts(window):
     ui.view.setTabText(ui.view.indexOf(ui.purchases_tab), translate("MainWindow", "Purchases"))
     ui.label_9.setText(translate("MainWindow", "The parts need to be purchased"))
     ui.save_part_cmd.setText(translate("MainWindow", "Save part to catalog"))
+    ui.start_order_cmd.setText(translate("Orders", "New order"))
+    ui.order_open_cmd.setText(translate("Orders", "Open order page"))
 
 
 def projWindowTexts(window):
@@ -450,8 +452,9 @@ def purchaseHeaders():
 
 
 def purchaseProjectHeaders():
-    """Return localized project breakdown titles. @return [list[str]] Project and quantity to buy."""
-    return [translate('Purchases', 'Project'), translate('Purchases', 'Quantity to buy')]
+    """Return project breakdown titles. @return [list[str]] Project, quantity to buy and reference."""
+    return [translate('Purchases', 'Project'), translate('Purchases', 'Quantity to buy'),
+            translate('PluginWorkflow', 'Reference')]
 
 
 def purchasePropertyHeaders():
@@ -475,3 +478,132 @@ def purchaseSaveErrorText(error):
         'Purchase requirements changed; refresh the list': translate('Purchases', 'Purchase requirements changed; refresh the list.'),
     }
     return messages.get(str(error), translate('Purchases', 'Could not save the part: {}').format(str(error)))
+
+
+def marketsDialogTexts(window):
+    """Translate shop editor captions without changing input or selection.
+
+    @param window [MarketsDialog] Initialized shop editor with generated ui widgets.
+    @return [None] Update visible labels for the current language.
+    """
+    window.setWindowTitle(translate('MarketsDialog', 'Shops'))
+    ui = window.ui
+    ui.label.setText(translate('MarketsDialog', 'Name'))
+    ui.label_2.setText(translate('MarketsDialog', 'Website URL'))
+    ui.label_3.setText(translate('MarketsDialog', 'Description'))
+    ui.label_4.setText(translate('MarketsDialog', 'Order page URL'))
+    ui.label_5.setText(translate('MarketsDialog', 'Browser path'))
+    ui.label_6.setText(translate('MarketsDialog', 'Browser parameters'))
+    ui.label_7.setText(translate('MarketsDialog', 'Type'))
+    selected_type = ui.m_type.currentData()
+    blocked = ui.m_type.blockSignals(True)
+    ui.m_type.clear()
+    for key, caption in marketTypeTexts().items():
+        ui.m_type.addItem(caption, key)
+    ui.m_type.setCurrentIndex(max(0, ui.m_type.findData(selected_type)))
+    ui.m_type.blockSignals(blocked)
+    ui.browser_path_cmd.setToolTip(translate('MarketsDialog', 'Select browser'))
+    ui.browser_params.setToolTip(translate('MarketsDialog', 'Use {url} for the order page URL. Quote arguments containing spaces.'))
+    ui.m_order_url.setToolTip(translate('MarketsDialog', 'Use {order_id} for the order number; {order_id:s/ //} removes spaces.'))
+    from PyQt6.QtWidgets import QDialogButtonBox
+    close_button = ui.buttonBox.button(QDialogButtonBox.StandardButton.Close)
+    if close_button is not None:
+        close_button.setText(translate('MarketsDialog', 'Close'))
+    ui.add_cmd.setText(translate('MarketsDialog', 'Add shop'))
+    ui.remove_cmd.setText(translate('MarketsDialog', 'Remove'))
+    ui.save_cmd.setText(translate('MarketsDialog', 'Save'))
+    ui.add_cmd.setToolTip(translate('MarketsDialog', 'Clear fields to enter a new shop'))
+    ui.save_cmd.setToolTip(translate('MarketsDialog', 'Save the new or selected shop'))
+    ui.buttonBox.setToolTip(translate('MarketsDialog', 'Save and Remove apply immediately'))
+    dialogButtonTexts(ui.buttonBox)
+
+
+def marketsDialogErrorText(message):
+    """Translate known shop validation errors and preserve database diagnostics.
+
+    @param message [str] Validation or database exception text.
+    @return [str] Localized error suitable for a message box.
+    """
+    return {
+        'Market name must not be empty': translate('MarketsDialog', 'Market name must not be empty'),
+        'Market no longer exists': translate('MarketsDialog', 'Market no longer exists'),
+        'Unknown shop type': translate('MarketsDialog', 'Unknown shop type'),
+    }.get(message, message)
+
+
+def orderDialogTexts(window):
+    """Translate the form for a shop order.
+
+    @param window [OrderDialog] Initialized two-field order form.
+    @return [None] Update captions without changing input.
+    """
+    window.setWindowTitle(translate('Orders', 'New order'))
+    window.ui.marketLabel.setText(translate('Orders', 'Shop'))
+    window.ui.numberLabel.setText(translate('Orders', 'Order number'))
+    window.ui.hint.setText(translate('Orders', 'Add a shop in Setup → Shops before creating an order.'))
+    dialogButtonTexts(window.ui.buttons)
+
+
+def orderHeaders():
+    """Return the visible current-order table headers.
+
+    @return [tuple[str, str]] Shop and external order number captions.
+    """
+    return translate('Orders', 'Shop'), translate('Orders', 'Order number')
+
+
+def orderDetailLabels():
+    """Return captions for order fields with internal IDs excluded.
+
+    @return [dict[str, str]] Shop, external number, status and creation date labels.
+    """
+    return {'market_name': translate('Orders', 'Shop'),
+            'order_number': translate('Orders', 'Order number'),
+            'status': translate('Orders', 'Status'),
+            'created_at': translate('Orders', 'Created at')}
+
+
+def orderStatusText(status):
+    """Translate persisted order status keys.
+
+    @param status [str] Stored lifecycle status.
+    @return [str] Localized known status or the original unknown status.
+    """
+    from ElConstants import ORDER_STATUS_IN_PROGRESS
+    return translate('Orders', 'In progress') if status == ORDER_STATUS_IN_PROGRESS else status
+
+
+def orderErrorText(message):
+    """Translate order validation failures while preserving database diagnostics.
+
+    @param message [str] Validation or persistence error text.
+    @return [str] Localized message suitable for the form.
+    """
+    return {'Select an existing shop': translate('Orders', 'Select an existing shop'),
+            'Order number must not be empty': translate('Orders', 'Order number must not be empty')}.get(message, message)
+
+
+def marketTypeTexts():
+    """Return localized shop categories with stable persistence keys.
+
+    @return [dict[str, str]] shop and delivery category names.
+    """
+    from ElConstants import MARKET_TYPE_SHOP, MARKET_TYPE_DELIVERY
+    return {MARKET_TYPE_SHOP: translate('MarketsDialog', 'Shop'),
+            MARKET_TYPE_DELIVERY: translate('MarketsDialog', 'Delivery')}
+
+
+def orderOpenErrorText(message):
+    """Translate missing configuration and browser launch diagnostics.
+
+    @param message [str] Configuration, template or launch error.
+    @return [str] Localized known error, or the original parser/regex diagnostic.
+    """
+    return {
+        'Configure the browser in Setup → Shops': translate('Orders', 'Configure the browser in Setup → Shops'),
+        'Configure the order URL in Setup → Shops': translate('Orders', 'Configure the order URL in Setup → Shops'),
+        'The order shop no longer exists': translate('Orders', 'The order shop no longer exists'),
+        'Browser application bundle does not exist': translate('Orders', 'Browser application bundle does not exist'),
+        'Browser application bundle has no executable': translate('Orders', 'Browser application bundle has no executable'),
+        'Could not start the browser': translate('Orders', 'Could not start the browser'),
+    }.get(message, message)

@@ -2,7 +2,6 @@
 import ElCommon
 from PyQt6.QtCore import QObject, Qt, QProcess, QUrl, pyqtSignal, QTimer, QSignalBlocker
 from pathlib import Path
-import shlex
 import sys
 from PyQt6.QtGui import QStandardItem, QStandardItemModel, QColor, QPalette
 from PyQt6.QtWidgets import QAbstractItemView, QMenu, QMessageBox, QHeaderView
@@ -21,6 +20,7 @@ from ElPartsMatching import PartsMatching
 from ElMatchingLog import MatchingLogDialog
 from ElWindowTexts import (projWindowTexts, projectMatchTexts, projectComponentHeaders,
                            projectSelectorTexts, projectIgnoreTexts, projectIgnoreErrorTexts, projectImportDateText, projectReservationStatusText)
+from ElTemplates import templateArguments
 from ElTranslations import translate, defaultHeaderText
 from ElPluginMgr.repository import ProjectRepository
 
@@ -212,7 +212,7 @@ class ProjWindow(QObject):
         self.ui.reserve_cmd.setText(translate('ProjectSelector', 'Release reservations') if reserved
                                    else translate('ProjectSelector', 'Reserve parts'))
         self.ui.d_proj_link_cmd.setEnabled(project is not None and not reserved)
-        self.ui.p_link_cmd.setEnabled(project is not None and not reserved
+        self.ui.p_link_cmd.setEnabled(project is not None
                                       and self.selectedComponentId not in self.ignoredComponentIds)
         self.ui.d_prj_reload_cmd.setEnabled(project is not None and bool(project.source_uri))
 
@@ -256,7 +256,9 @@ class ProjWindow(QObject):
 
         @return [None] No value is returned."""
         if self.project is None or not self.project.source_uri:
+            logger.debug('Project launch skipped: no project source')
             return
+        logger.debug('Opening project application: source=%s', self.project.source_uri)
         try:
             plugin = PluginDataStore(self.projList.factory.scheme).application(self.project.plugin_id)
             if plugin is None or not plugin.app_path.strip():
@@ -268,7 +270,7 @@ class ProjWindow(QObject):
             if not source.scheme():
                 filename = str((Path(self.projList.factory.db_file).parent / filename).resolve())
             # Tokenize first: filenames containing spaces or quotes remain a single argument.
-            arguments = [arg.replace('{file}', filename) for arg in shlex.split(plugin.app_params)]
+            arguments = templateArguments(plugin.app_params, {'file': filename})
             program = str(Path(plugin.app_path).expanduser())
             if sys.platform == 'darwin' and program.lower().endswith('.app'):
                 if not Path(program).is_dir():
@@ -278,7 +280,9 @@ class ProjWindow(QObject):
             started, pid = QProcess.startDetached(program, arguments)
             if not started:
                 raise RuntimeError(translate('PluginsDialog', 'Could not start the application'))
+            logger.debug('Project application started: pid=%s program=%s', pid, program)
         except Exception as exc:
+            logger.exception('Project application launch failed')
             QMessageBox.critical(self.ui, translate('PluginsDialog', 'Application launch error'), str(exc))
 
     def loadComponents(self, project):
@@ -448,7 +452,7 @@ class ProjWindow(QObject):
         self.populateCandidates([])
         self.sectionSelector.select(None, notify=False)
         self.loadSectionParts(None)
-        self.ui.p_link_cmd.setEnabled(self.project is not None and not self.reserved
+        self.ui.p_link_cmd.setEnabled(self.project is not None
                                       and component_id not in self.ignoredComponentIds)
         if component_id is None or self.project is None or component_id in self.ignoredComponentIds:
             return
@@ -555,6 +559,7 @@ class ProjWindow(QObject):
         try:
             logger.debug('Saving stock link: component=%s part=%s', component_id, part.id)
             repository.set_match(component_id, part.id)
+            self.reservationsChanged.emit()
             self.loadComponents(self.project)
             for row in range(self.componentsModel.rowCount()):
                 index = self.componentsModel.index(row, 0)
@@ -737,8 +742,8 @@ class ProjWindow(QObject):
         ignore = menu.addAction(projectIgnoreTexts(ignored)[0])
         stock = (self.ui.partsTable.getSelected()
                  if hasattr(self.ui, 'partsTable') and self.ui.partsTable.tableModel is not None else None)
-        link.setEnabled(stock is not None and not ignored and not self.reserved)
-        clear.setEnabled(not ignored and not self.reserved)
+        link.setEnabled(stock is not None and not ignored)
+        clear.setEnabled(not ignored)
         action = menu.exec(self.ui.prj_parts_all.viewport().mapToGlobal(position))
         if action is ignore:
             self.setComponentIgnored(component_id, not ignored)
@@ -754,6 +759,8 @@ class ProjWindow(QObject):
             return
         try:
             ProjectRepository(self.projList.factory.scheme).set_match(component_id, part_id)
+            self.reservationsChanged.emit()
             self.loadComponents(self.project)
         except Exception as exc:
+            logger.exception('Context stock match failed: component=%s part=%s', component_id, part_id)
             QMessageBox.critical(self.ui, translate('PluginWorkflow', 'Import error'), str(exc))

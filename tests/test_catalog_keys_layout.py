@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import QDialogButtonBox, QTableView, QTreeView, QStyleOptio
 from PyQt6.QtGui import QStandardItemModel
 
 from ElConfig import ElConfig
-from ElConstants import PROJECT_TABLE_FIELDS, SUBTITLE_ROLE
+from ElConstants import PROJECT_TABLE_FIELDS, SUBTITLE_ROLE, PURCHASE_TABLE_COLUMNS
 from ElData.ElDBScheme import DBFactory, ELEMENT_FLD_NAMES, DB_VERSION
 from ElData import ElDBDataParts, ElDBDataProj
 from ElCommonUI import PartValuesDialog, ElTreeEditDlg
@@ -283,6 +283,88 @@ class CatalogKeysTests(unittest.TestCase):
         saved = ElDBDataProj.columnWidths(self.factory, 'project_components')
         self.assertEqual(sum(saved.values()), 1000000)
         self.assertGreater(saved['quantity'], 0)
+
+    def test_layout_event_without_view_during_collection_is_ignored(self):
+        """Keep late Qt callbacks safe after Python clears layout attributes. @return [None]."""
+        view = QTableView()
+        self.addCleanup(view.close)
+        layout = ProjectTableLayout(view, self.factory, 'project_components')
+        del layout.view
+        try:
+            self.assertFalse(layout.eventFilter(view.viewport(), QEvent(QEvent.Type.Resize)))
+        finally:
+            # Restore the reference for any already scheduled geometry callback.
+            layout.view = view
+
+    def test_purchase_project_boundary_drag_shrinks_right_neighbour(self):
+        """Drag the boundary before Reference and retain the smaller width after release. @return [None]."""
+        from PyQt6.QtCore import QPoint
+        from PyQt6.QtTest import QTest
+        fields = PURCHASE_TABLE_COLUMNS['in_proj_tbl']
+        view = QTableView()
+        self.addCleanup(view.close)
+        view.setModel(QStandardItemModel(2, len(fields), view))
+        layout = ProjectTableLayout(view, self.factory, 'in_proj_tbl', fields, stretch_field='project')
+        view.resize(700, 200)
+        view.show()
+        events()
+        header = view.horizontalHeader()
+        before = [header.sectionSize(column) for column in range(3)]
+        point = QPoint(header.sectionViewportPosition(1) + before[1] - 1, 10)
+        QTest.mousePress(header.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        QTest.mouseMove(header.viewport(), point + QPoint(40, 0), delay=10)
+        QTest.mouseRelease(header.viewport(), Qt.MouseButton.LeftButton, pos=point + QPoint(40, 0))
+        events()
+        self.assertEqual(header.sectionSize(0), before[0])
+        self.assertEqual(header.sectionSize(1), before[1] + 40)
+        self.assertEqual(header.sectionSize(2), before[2] - 40)
+        self.assertEqual(ElDBDataProj.columnWidths(self.factory, 'in_proj_tbl'),
+                         {'quantity': before[1] + 40, 'reference': before[2] - 40})
+        layout.setFactory(self.factory)
+        events()
+        self.assertEqual(header.sectionSize(2), before[2] - 40)
+
+    def test_purchase_project_three_columns_save_user_resize_and_restore(self):
+        """Persist all fixed widths after gestures and restore them across model/database reloads. @return [None]."""
+        from PyQt6.QtCore import QPoint
+        from PyQt6.QtTest import QTest
+        fields = PURCHASE_TABLE_COLUMNS['in_proj_tbl']
+        view = QTableView()
+        self.addCleanup(view.close)
+        view.setModel(QStandardItemModel(2, len(fields), view))
+        layout = ProjectTableLayout(view, self.factory, 'in_proj_tbl', fields, stretch_field='project')
+        view.resize(700, 200)
+        view.show()
+        events()
+        header = view.horizontalHeader()
+        for column, target in ((1, 120), (2, 190), (0, 280)):
+            with self.subTest(column=column):
+                point = QPoint(header.sectionViewportPosition(column) + header.sectionSize(column) - 2, 10)
+                QTest.mousePress(header.viewport(), Qt.MouseButton.LeftButton, pos=point)
+                header.resizeSection(column, target)
+                self.assertTrue(layout.dirty)
+                expected = {field: header.sectionSize(index) for index, field in enumerate(fields)
+                            if field != 'project'}
+                QTest.mouseRelease(header.viewport(), Qt.MouseButton.LeftButton, pos=point)
+                events()
+                self.assertEqual(ElDBDataProj.columnWidths(self.factory, 'in_proj_tbl'), expected)
+                self.assertEqual(header.length(), view.viewport().width())
+        view.setModel(QStandardItemModel(0, len(fields), view))
+        events()
+        self.assertEqual({field: header.sectionSize(index) for index, field in enumerate(fields)
+                          if field != 'project'}, expected)
+        view.resize(180, 200)
+        events()
+        self.assertEqual(header.length(), view.viewport().width())
+        self.assertEqual(ElDBDataProj.columnWidths(self.factory, 'in_proj_tbl'), expected)
+        view.resize(700, 200)
+        events()
+        reopened = DBFactory(self.path)
+        self.addCleanup(reopened.disconnect)
+        layout.setFactory(reopened)
+        events()
+        self.assertEqual({field: header.sectionSize(index) for index, field in enumerate(fields)
+                          if field != 'project'}, expected)
 
     def test_widths_resize_proportionally_and_remain_separate(self):
         """Fill the viewport on growth and shrinkage, retaining saved proportions per database."""

@@ -1,5 +1,6 @@
 """Local project exclusions persist and prevent matching, reservations and purchases."""
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -61,14 +62,17 @@ class IgnoredProjectPartsTests(unittest.TestCase):
                                       'project_id=? ORDER BY component_id', (self.project_id,)).fetchall()
 
     def test_ignore_survives_reimport_and_restart_and_skips_matching(self):
-        """Preserve user-local exclusion across imports and prevent direct and automatic matching."""
+        """Preserve exclusions and capture the expected rejection log. @return [None]."""
         ElDBDataProj.setComponentIgnored(self.factory, self.first, True)
         row = self.repo.components(self.project_id)[0]
         self.assertTrue(row['ignored'])
         with mock.patch.object(PartsMatching, '_kindTypes', side_effect=AssertionError('must not search')):
             self.assertEqual(PartsMatching(self.factory).findCandidates(row), [])
-        with self.assertRaisesRegex(ValueError, 'Ignored components'):
-            self.repo.set_match(self.first, self.stock.id)
+        with self.assertLogs('ElData.ElDBScheme', level='ERROR') as rejected:
+            with self.assertRaisesRegex(ValueError, 'Ignored components'):
+                self.repo.set_match(self.first, self.stock.id)
+        self.assertIn('Manual stock match failed', rejected.output[0])
+        self.assertIsNotNone(rejected.records[0].exc_info)
         active = self.repo.components(self.project_id)[1]
         self.assertEqual(self.scheme.saveAutomaticMatches(self.project_id, [(active, (self.stock.id,))]), 1)
         self.assertNotIn(self.first, self.repo.matches(self.project_id))
@@ -111,11 +115,12 @@ class IgnoredProjectPartsTests(unittest.TestCase):
         self.assertEqual(self.purchaseRows(), [(self.second, 1)])
 
     def test_ignore_update_rolls_back_when_reserved_rebuild_fails(self):
-        """Keep the flag, reservation state and purchase snapshots unchanged after a rebuild error."""
+        """Keep the flag, reservation state and purchase snapshots unchanged after a rebuild error. @return [None] Verify expected failure handling."""
         self.scheme.setProjectReserved(self.project_id, True)
         before = list(self.scheme.db.conn.iterdump())
         with mock.patch.object(self.scheme, '_storeProjectReservation', side_effect=RuntimeError('rebuild failed')):
-            with self.assertRaisesRegex(RuntimeError, 'rebuild failed'):
+            with self.assertLogs('ElData.ElDBScheme', level='ERROR'), \
+                    self.assertRaisesRegex(RuntimeError, 'rebuild failed'):
                 self.scheme.setProjectComponentIgnored(self.first, True)
         self.assertEqual(list(self.scheme.db.conn.iterdump()), before)
 
@@ -183,7 +188,7 @@ class IgnoredProjectPartsTests(unittest.TestCase):
         """Add the local flag without changing imported positions or confirmed links."""
         self.repo.set_match(self.first, self.stock.id)
         self.factory.disconnect()
-        with sqlite3.connect(self.path) as conn:
+        with closing(sqlite3.connect(self.path)) as conn, conn:
             conn.execute('ALTER TABLE PROJECT_COMPONENTS DROP COLUMN ignored')
             conn.execute("UPDATE ENVIRONMENT SET value='13' WHERE name='db_version'")
         reopened = DBFactory(self.path)

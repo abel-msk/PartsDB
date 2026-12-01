@@ -233,7 +233,12 @@ the dropdown and caption are hidden while the component table remains visible.
 
 Displaying a candidate does not confirm the link. Clicking **Link** writes the
 link to `PROJECT_COMPONENT_MATCHES`, clears the review flag, updates the component
-table and keeps the component selected. The catalog card and its stock quantity remain unchanged.
+table and keeps the component selected. The catalog stock quantity remains unchanged. For an already reserved project,
+Link atomically reconciles its reservation and purchases: sufficient available
+stock removes the position from purchases, while a shortage remains as purchase
+demand. Catalog and purchase views refresh immediately. For an unreserved project,
+the link is included when **Reserve parts** is subsequently clicked, just like
+a saved automatic match.
 Manual selection can link a card that the automatic algorithm did not find;
 clicking **Link** does not repeat Value, Kind or mounting checks.
 

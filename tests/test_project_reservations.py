@@ -1,6 +1,7 @@
 """Reservation transactions and purchase demand use isolated catalogs only."""
 import json
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -53,7 +54,7 @@ class ProjectReservationTests(unittest.TestCase):
                                       (project_id,)).fetchall()
 
     def test_create_purchase_card_links_every_project_and_normalizes_values(self):
-        """Create one absent card for all source positions while preserving reserved demand."""
+        """Create one absent card for all source positions while preserving reserved demand. @return [None] Verify expected failure handling."""
         projects = [self.project([2], unmatched=True), self.project([3], unmatched=True)]
         for project in projects:
             self.scheme.setProjectReserved(project, True)
@@ -72,24 +73,26 @@ class ProjectReservationTests(unittest.TestCase):
         self.assertEqual(self.scheme.reservedQuantities(), {part_id: 5})
         after = ElDBDataProj.groupedPurchases(self.factory)
         self.assertEqual([(row['part_id'], row['quantity']) for row in after], [(part_id, 5)])
-        with self.assertRaisesRegex(ValueError, 'requirements changed'):
+        with self.assertLogs('ElData.ElDBScheme', level='ERROR'), \
+                self.assertRaisesRegex(ValueError, 'requirements changed'):
             ElDBDataProj.createPurchasePart(self.factory, purchase, self.section.recId, {'part_num': 'duplicate', 'value': 1, 'units': 'kR'})
         self.assertEqual(self.scheme.db.execute('SELECT COUNT(*) FROM PARTS').fetchone()[0], 2)
 
     def test_purchase_card_creation_rolls_back_with_links_on_rebuild_failure(self):
-        """Keep no orphan card or partial links if recalculating a source project fails."""
+        """Keep no orphan card or partial links if recalculating a source project fails. @return [None] Verify expected failure handling."""
         project = self.project([2], unmatched=True)
         self.scheme.setProjectReserved(project, True)
         purchase = ElDBDataProj.groupedPurchases(self.factory)[0]
         before = list(self.scheme.db.conn.iterdump())
         with mock.patch.object(self.scheme, '_storeProjectReservation', side_effect=RuntimeError('purchase rebuild failed')):
-            with self.assertRaisesRegex(RuntimeError, 'purchase rebuild failed'):
+            with self.assertLogs('ElData.ElDBScheme', level='ERROR'), \
+                    self.assertRaisesRegex(RuntimeError, 'purchase rebuild failed'):
                 ElDBDataProj.createPurchasePart(self.factory, purchase, self.section.recId, {'part_num': 'new', 'value': 1, 'units': 'kR'})
         self.assertEqual(list(self.scheme.db.conn.iterdump()), before)
         self.assertFalse(self.repo.matches(project))
 
     def test_purchase_creation_rejects_changed_or_ignored_sources_and_bad_values(self):
-        """Reject stale drafts and numeric errors before creating any stock card."""
+        """Reject stale drafts and numeric errors before creating any stock card. @return [None] Verify expected failure handling."""
         project = self.project([2], unmatched=True)
         self.scheme.setProjectReserved(project, True)
         purchase = ElDBDataProj.groupedPurchases(self.factory)[0]
@@ -104,7 +107,8 @@ class ProjectReservationTests(unittest.TestCase):
             ElDBDataProj.createPurchasePart(self.factory, purchase, self.section.recId,
                                             {'part_num': 'blank units', 'value': 1, 'units': '   '})
         self.scheme.setProjectComponentIgnored(self.repo.components(project)[0]['id'], True)
-        with self.assertRaisesRegex(ValueError, 'requirements changed'):
+        with self.assertLogs('ElData.ElDBScheme', level='ERROR'), \
+                self.assertRaisesRegex(ValueError, 'requirements changed'):
             ElDBDataProj.createPurchasePart(self.factory, purchase, self.section.recId, {'part_num': 'stale', 'value': 1, 'units': 'kR'})
         self.assertEqual(self.scheme.db.execute('SELECT COUNT(*) FROM PARTS').fetchone()[0], 1)
 
@@ -177,7 +181,7 @@ class ProjectReservationTests(unittest.TestCase):
         self.assertEqual(len(ElDBDataProj.groupedPurchases(self.factory)), 1)
 
     def test_legacy_consolidation_failure_restores_both_tables(self):
-        """Roll back copied data and schema together when dropping the legacy purchase table fails."""
+        """Roll back copied data and schema together when dropping the legacy purchase table fails. @return [None] Verify expected failure handling."""
         project = self.project([7])
         self.scheme.setProjectReserved(project, True)
         self.legacy_storage()
@@ -191,7 +195,8 @@ class ProjectReservationTests(unittest.TestCase):
             return execute(sql, params)
 
         with mock.patch.object(self.scheme.db, 'execute', side_effect=fail_drop):
-            with self.assertRaisesRegex(RuntimeError, 'merge failed'):
+            with self.assertLogs('ElData.ElDBScheme', level='ERROR'), \
+                    self.assertRaisesRegex(RuntimeError, 'merge failed'):
                 self.scheme.migrate()
         self.assertEqual(list(self.scheme.db.conn.iterdump()), before)
         self.assertEqual(self.scheme.getDBVersion(), DB_VERSION)
@@ -286,8 +291,39 @@ class ProjectReservationTests(unittest.TestCase):
         self.assertEqual(self.scheme.reservedQuantities(), {self.part.id: 2})
         self.assertEqual([row[1] for row in self.purchases(other)], [2])
 
-    def test_failure_rolls_back_and_reserved_links_require_release(self):
-        """Rollback partial writes; protect snapshots from relinking until released."""
+    def test_present_with_unknown_count_does_not_create_purchase_shortages(self):
+        """Treat unknown stocked quantities as available across projects, retaining full demand. @return [None]."""
+        first = self.project([3])
+        second = self.project([4])
+        for present in (1, 'True'):
+            for stock in (None, '', ' '):
+                with self.subTest(present=present, stock=stock):
+                    self.scheme.setProjectReserved(first, False)
+                    self.scheme.setProjectReserved(second, False)
+                    self.scheme.db.execute('UPDATE PARTS SET present=?,quantity=? WHERE id=?',
+                                           (present, stock, self.part.id))
+                    self.scheme.db.commit()
+                    self.scheme.setProjectReserved(first, True)
+                    self.scheme.setProjectReserved(second, True)
+                    self.assertEqual(self.purchases(first), [])
+                    self.assertEqual(self.purchases(second), [])
+                    self.assertEqual(self.scheme.reservedQuantities(), {self.part.id: 7})
+
+    def test_unknown_absent_and_explicit_numeric_stock_still_create_shortages(self):
+        """Keep unknown availability distinct from explicit zero and numeric stock. @return [None]."""
+        project = self.project([3])
+        for present, stock, expected in ((None, None, 3), (0, '', 3), ('False', ' ', 3),
+                                         (1, 0, 3), (1, 2, 1), (1, 5, 0)):
+            with self.subTest(present=present, stock=stock):
+                self.scheme.setProjectReserved(project, False)
+                self.scheme.db.execute('UPDATE PARTS SET present=?,quantity=? WHERE id=?',
+                                       (present, stock, self.part.id))
+                self.scheme.db.commit()
+                self.scheme.setProjectReserved(project, True)
+                self.assertEqual(sum(row[1] for row in self.purchases(project)), expected)
+
+    def test_failure_rolls_back_and_clearing_reserved_link_rebuilds_demand(self):
+        """Rollback partial writes and restore unmatched purchase demand when clearing a link. @return [None] Verify expected failure handling."""
         project = self.project([3, 4])
         execute = self.scheme.db.execute
 
@@ -298,23 +334,64 @@ class ProjectReservationTests(unittest.TestCase):
             return execute(sql, params)
 
         with mock.patch.object(self.scheme.db, 'execute', side_effect=fail_purchase):
-            with self.assertRaisesRegex(RuntimeError, 'purchase failure'):
+            with self.assertLogs('ElData.ElDBScheme', level='ERROR'), \
+                    self.assertRaisesRegex(RuntimeError, 'purchase failure'):
                 self.scheme.setProjectReserved(project, True)
         self.assertFalse(self.scheme.projectReserved(project))
         self.assertEqual(self.scheme.reservedQuantities(), {})
         self.assertEqual(self.purchases(project), [])
         self.scheme.setProjectReserved(project, True)
         component = self.repo.components(project)[0]['id']
-        with self.assertRaisesRegex(ValueError, 'Release project'):
-            self.repo.set_match(component, None)
-        self.scheme.setProjectReserved(project, False)
         self.repo.set_match(component, None)
         self.assertNotIn(component, self.repo.matches(project))
+        self.assertTrue(self.scheme.projectReserved(project))
+        self.assertEqual(self.scheme.reservedQuantities(), {self.part.id: 4})
+        self.assertIn((None, 3), [row[:2] for row in self.purchases(project)])
+
+    def test_manual_link_rebuilds_reserved_purchases_and_survives_reopening(self):
+        """Reserve manual links like automatic links, retaining only shortages. @return [None]."""
+        project = self.project([3], unmatched=True)
+        component = self.repo.components(project)[0]['id']
+        self.scheme.setProjectReserved(project, True)
+        self.repo.set_match(component, self.part.id)
+        self.assertTrue(self.scheme.projectReserved(project))
+        self.assertEqual(self.scheme.reservedQuantities(), {self.part.id: 3})
+        self.assertEqual(self.purchases(project), [])
+        other = self.factory.createPart(self.section, {'value': 2, 'quantity': 1})
+        self.repo.set_match(component, other.id)
+        self.assertEqual(self.scheme.reservedQuantities(), {other.id: 3})
+        self.assertEqual([row[:2] for row in self.purchases(project)], [(other.id, 2)])
+        reopened = DBFactory(self.path)
+        self.addCleanup(reopened.disconnect)
+        self.assertEqual(reopened.scheme.loadProjectMatches(project)[component]['part_id'], other.id)
+        self.assertEqual(reopened.scheme.reservedQuantities(), {other.id: 3})
+        self.assertEqual(self.factory.loadElementById(self.part.id)['quantity'], 5)
+
+    def test_manual_link_reservation_failure_rolls_back_match_and_demand(self):
+        """Keep the original purchase snapshot if reconciliation fails. @return [None]."""
+        project = self.project([3], unmatched=True)
+        component = self.repo.components(project)[0]['id']
+        self.scheme.setProjectReserved(project, True)
+        before = self.purchases(project)
+        store = self.scheme._storeProjectReservation
+
+        def fail_after_store(project_id, reserved):
+            """Fail after rebuilding demand. @param project_id [int]; reserved [bool]. @raise [RuntimeError]."""
+            store(project_id, reserved)
+            raise RuntimeError('snapshot failure')
+
+        with mock.patch.object(self.scheme, '_storeProjectReservation', side_effect=fail_after_store):
+            with self.assertLogs('ElData.ElDBScheme', level='ERROR'), self.assertRaises(RuntimeError):
+                self.repo.set_match(component, self.part.id)
+        self.assertEqual(self.repo.matches(project), {})
+        self.assertEqual(self.scheme.reservedQuantities(), {})
+        self.assertEqual(self.purchases(project), before)
+        self.assertTrue(self.scheme.projectReserved(project))
 
     def test_migration_preserves_inventory_and_is_idempotent(self):
         """Upgrade a v12 schema without touching stock or project metadata."""
         self.factory.disconnect()
-        with sqlite3.connect(self.path) as conn:
+        with closing(sqlite3.connect(self.path)) as conn, conn:
             conn.execute('DROP TABLE IF EXISTS PROJECT_PURCHASES')
             conn.execute('DROP TABLE PROJECT_RESERVATIONS')
             conn.execute('ALTER TABLE PROJECTS DROP COLUMN reserved')

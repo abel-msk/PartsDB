@@ -252,6 +252,10 @@ p, li { white-space: pre-wrap; }
       <translation>Open App</translation>
     </message>
     <message>
+      <source>Open order page</source>
+      <translation>Open order page</translation>
+    </message>
+    <message>
       <source>Order History</source>
       <translation>Order History</translation>
     </message>
@@ -361,6 +365,121 @@ p, li { white-space: pre-wrap; }
     </message>
   </context>
   <context>
+    <name>MarketsDialog</name>
+    <message>
+      <source>Add shop</source>
+      <translation>Add shop</translation>
+    </message>
+    <message>
+      <source>Browser parameters</source>
+      <translation>Browser parameters</translation>
+    </message>
+    <message>
+      <source>Browser path</source>
+      <translation>Browser path</translation>
+    </message>
+    <message>
+      <source>Cannot delete shop</source>
+      <translation>Cannot delete shop</translation>
+    </message>
+    <message>
+      <source>Cannot save browser settings</source>
+      <translation>Cannot save browser settings</translation>
+    </message>
+    <message>
+      <source>Cannot save shop</source>
+      <translation>Cannot save shop</translation>
+    </message>
+    <message>
+      <source>Clear fields to enter a new shop</source>
+      <translation>Clear fields to enter a new shop</translation>
+    </message>
+    <message>
+      <source>Close</source>
+      <translation>Close</translation>
+    </message>
+    <message>
+      <source>Delete shop</source>
+      <translation>Delete shop</translation>
+    </message>
+    <message>
+      <source>Delete shop "{}"?</source>
+      <translation>Delete shop "{}"?</translation>
+    </message>
+    <message>
+      <source>Delivery</source>
+      <translation>Delivery</translation>
+    </message>
+    <message>
+      <source>Description</source>
+      <translation>Description</translation>
+    </message>
+    <message>
+      <source>Market name must not be empty</source>
+      <translation>Market name must not be empty</translation>
+    </message>
+    <message>
+      <source>Market no longer exists</source>
+      <translation>Market no longer exists</translation>
+    </message>
+    <message>
+      <source>Name</source>
+      <translation>Name</translation>
+    </message>
+    <message>
+      <source>Order page URL</source>
+      <translation>Order page URL</translation>
+    </message>
+    <message>
+      <source>Remove</source>
+      <translation>Remove</translation>
+    </message>
+    <message>
+      <source>Save</source>
+      <translation>Save</translation>
+    </message>
+    <message>
+      <source>Save and Remove apply immediately</source>
+      <translation>Save and Remove apply immediately</translation>
+    </message>
+    <message>
+      <source>Save the new or selected shop</source>
+      <translation>Save the new or selected shop</translation>
+    </message>
+    <message>
+      <source>Select browser</source>
+      <translation>Select browser</translation>
+    </message>
+    <message>
+      <source>Shop</source>
+      <translation>Shop</translation>
+    </message>
+    <message>
+      <source>Shops</source>
+      <translation>Shops</translation>
+    </message>
+    <message>
+      <source>Type</source>
+      <translation>Type</translation>
+    </message>
+    <message>
+      <source>Unknown shop type</source>
+      <translation>Unknown shop type</translation>
+    </message>
+    <message>
+      <source>Use {order_id} for the order number; {order_id:s/ //} removes spaces.</source>
+      <translation>Use {order_id} for the order number; {order_id:s/ //} removes spaces.</translation>
+    </message>
+    <message>
+      <source>Use {url} for the order page URL. Quote arguments containing spaces.</source>
+      <translation>Use {url} for the order page URL. Quote arguments containing spaces.</translation>
+    </message>
+    <message>
+      <source>Website URL</source>
+      <translation>Website URL</translation>
+    </message>
+  </context>
+  <context>
     <name>MatchingLog</name>
     <message>
       <source>Cancelled</source>
@@ -399,6 +518,81 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>No match</source>
       <translation>No match</translation>
+    </message>
+  </context>
+  <context>
+    <name>Orders</name>
+    <message>
+      <source>Add a shop in Setup → Shops before creating an order.</source>
+      <translation>Add a shop in Setup → Shops before creating an order.</translation>
+    </message>
+    <message>
+      <source>Browser application bundle does not exist</source>
+      <translation>Browser application bundle does not exist</translation>
+    </message>
+    <message>
+      <source>Browser application bundle has no executable</source>
+      <translation>Browser application bundle has no executable</translation>
+    </message>
+    <message>
+      <source>Cannot create order</source>
+      <translation>Cannot create order</translation>
+    </message>
+    <message>
+      <source>Cannot open order page</source>
+      <translation>Cannot open order page</translation>
+    </message>
+    <message>
+      <source>Configure the browser in Setup → Shops</source>
+      <translation>Configure the browser in Setup → Shops</translation>
+    </message>
+    <message>
+      <source>Configure the order URL in Setup → Shops</source>
+      <translation>Configure the order URL in Setup → Shops</translation>
+    </message>
+    <message>
+      <source>Could not start the browser</source>
+      <translation>Could not start the browser</translation>
+    </message>
+    <message>
+      <source>Created at</source>
+      <translation>Created at</translation>
+    </message>
+    <message>
+      <source>In progress</source>
+      <translation>In progress</translation>
+    </message>
+    <message>
+      <source>New order</source>
+      <translation>New order</translation>
+    </message>
+    <message>
+      <source>Open order page</source>
+      <translation>Open order page</translation>
+    </message>
+    <message>
+      <source>Order number</source>
+      <translation>Order number</translation>
+    </message>
+    <message>
+      <source>Order number must not be empty</source>
+      <translation>Order number must not be empty</translation>
+    </message>
+    <message>
+      <source>Select an existing shop</source>
+      <translation>Select an existing shop</translation>
+    </message>
+    <message>
+      <source>Shop</source>
+      <translation>Shop</translation>
+    </message>
+    <message>
+      <source>Status</source>
+      <translation>Status</translation>
+    </message>
+    <message>
+      <source>The order shop no longer exists</source>
+      <translation>The order shop no longer exists</translation>
     </message>
   </context>
   <context>
@@ -872,6 +1066,10 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>Shop link</source>
       <translation>Shop link</translation>
+    </message>
+    <message>
+      <source>Shops...</source>
+      <translation>Shops...</translation>
     </message>
     <message>
       <source>Show Column on right if any</source>

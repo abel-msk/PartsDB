@@ -28,6 +28,8 @@ from ElHdrEditDialog import HeaderEditDialog
 from ElProjWindow import ProjWindow
 from ElPurchaseWindow import PurchaseWindow
 from ElUnitsDialog import UnitsDialog
+from ElMarketsDialog import MarketsDialog
+from ElTemplates import templateArguments
 from ElPluginsDialog import PluginsDialog
 from ElPluginMgr.ElProjectImports import ProjectImports
 from ElParts import Ui_MainWindow
@@ -336,6 +338,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.unitsAction.triggered.connect(self.onUnits)
         setup.addAction(self.unitsAction)
 
+        self.marketsAction = QAction(QT_TRANSLATE_NOOP("PartsDB", 'Shops...'), self)
+        self.marketsAction.triggered.connect(self.onMarkets)
+        setup.addAction(self.marketsAction)
+
         self.languageMenu = setup.addMenu("")
         self.languageActions = {}
         group = QActionGroup(self)
@@ -350,6 +356,19 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             group.addAction(action)
             self.languageMenu.addAction(action)
             self.languageActions[language] = action
+
+    def onMarkets(self):
+        """Open the shop directory for the active database.
+
+        @return [None] Release the dialog after closing it.
+        """
+        logger.debug('Opening shop directory from setup menu')
+        dialog = MarketsDialog(self.factory.scheme, self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+        logger.debug('Shop directory closed')
 
     def onUnits(self):
         """Edit active reference data and refresh catalog subtitles and project candidates on Save.
@@ -438,22 +457,20 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
 
     def onDocumentSelect(self, doc: Document):
-        """
-        Open selected document. Get corresponding application from AppList
-        and run it with document as parameter
-        :param doc:
-        :return:
+        """Open a document with the configured application and shared argument templates.
+
+        @param doc [Document] Selected document containing its link and file extension.
+        @return [None] Report malformed templates without starting an application.
         """
         logger.debug("Select Document %s", doc.link)
         app = self.appList.getAppByExt(doc.getLinkExt())
         if app is not None:
-            # args = str(app.args).format(file=doc.link)
-            argsAr = []
-            for token in str(app.args).split(" "):
-                if token == "{file}":
-                    # token = urllib.parse.unquote(doc.link)
-                    token = doc.link
-                argsAr.append(token)
+            try:
+                argsAr = templateArguments(str(app.args), {'file': doc.link})
+            except Exception as exc:
+                logger.exception('Document argument expansion failed: link=%s', doc.link)
+                QMessageBox.critical(self, translate('PluginsDialog', 'Application launch error'), str(exc))
+                return
 
             # process = self.procFactory.createProcess(app.name+" : "+doc.link)
             process = self.procFactory.createProcess(app.name)

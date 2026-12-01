@@ -128,14 +128,25 @@ CATALOG_READONLY_FIELDS = ('id', 'type_id', 'created_at', 'modified_at')
 PURCHASE_TABLE_COLUMNS = {
     'purchase_tbl': ('model', 'value_raw', 'footprint', 'quantity', 'properties'),
     'purch_part_tbl': ('field', 'value'),
-    'in_proj_tbl': ('project', 'quantity'),
-    'cur_order_tbl': None,
+    'in_proj_tbl': ('project', 'quantity', 'reference'),
+    'cur_order_tbl': ('market_name', 'order_number'),
     'hist_order_tbl': None,
-    'order_detail_tbl': None,
+    'order_detail_tbl': ('field', 'value'),
 }
 
 # Columns that fill the remaining viewport width and are never persisted.
-PURCHASE_TABLE_STRETCH_FIELDS = {'in_proj_tbl': 'project', 'purch_part_tbl': 'value'}
+PURCHASE_TABLE_STRETCH_FIELDS = {
+    'in_proj_tbl': 'project',
+    'purch_part_tbl': 'value',
+    'cur_order_tbl': 'order_number',
+    'order_detail_tbl': 'value',
+}
+
+# Keep fixed order-table widths separate from earlier proportional preferences.
+PURCHASE_TABLE_FIXED_LAYOUTS = {
+    'cur_order_tbl': 'cur_order_tbl_fixed',
+    'order_detail_tbl': 'order_detail_tbl_fixed',
+}
 
 # Qt logical pixels (points on macOS); proportional columns stop shrinking here.
 PROJECT_TABLE_MIN_CONTENT_WIDTH = 500
@@ -146,3 +157,16 @@ PROJECT_TABLE_PROPORTION_TOTAL = 1000000
 PURCHASE_TABLE_SCALE_COLUMNS = False
 # Separate settings prevent proportional weights from being interpreted as pixel widths.
 PURCHASE_TABLE_ABSOLUTE_LAYOUT = 'purchase_tbl_absolute'
+
+# Persisted lifecycle key; user-facing captions are supplied by ElWindowTexts.
+ORDER_STATUS_IN_PROGRESS = 'in_progress'
+ORDER_DETAIL_FIELDS = ('market_name', 'order_number', 'status', 'created_at')
+
+# Shop categories and global browser preferences; keys are independent of UI language.
+MARKET_TYPE_SHOP = 'shop'
+MARKET_TYPE_DELIVERY = 'delivery'
+MARKET_TYPES = (MARKET_TYPE_SHOP, MARKET_TYPE_DELIVERY)
+CONFIG_BROWSER_PATH = 'browser_path'
+CONFIG_BROWSER_PARAMS = 'browser_params'
+DEFAULT_BROWSER_PARAMS = '{url}'
+TEMPLATE_VARIABLE_PATTERN = r'[A-Za-z_][A-Za-z_0-9]*'

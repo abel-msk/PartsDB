@@ -31,7 +31,13 @@ MANIFEST = json.loads((ROOT / 'ElPartsPluginSrc/kicad/partsdb-plugin.json').read
 
 
 class RepositoryTests(unittest.TestCase):
+    """Verify atomic project persistence using an isolated SQLite catalog.
+
+    @attr repo [ProjectRepository] Repository backed by the temporary catalog.
+    @attr project [ImportedProject] KiCad fixture used for imports and updates.
+    """
     def setUp(self):
+        """Create temporary storage and fixture records. @return [None]."""
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.factory = DBFactory(str(Path(self.temp.name) / 'database.sqlite'))
@@ -44,9 +50,11 @@ class RepositoryTests(unittest.TestCase):
         self.part_id = self.part.id
 
     def save(self, project_id=None):
+        """Import the fixture. @param project_id [int, None] Existing project to update. @return [int] Saved project ID."""
         return self.repo.save(self.project, MANIFEST['id'], SOURCE.as_uri(), project_id)
 
     def match(self, project_id):
+        """Link a fixture component to stock. @param project_id [int] Saved project ID. @return [int] Component ID."""
         external_id = self.project.components[0].external_id
         component_id = next(row['id'] for row in self.repo.components(project_id)
                             if row['external_id'] == external_id)
@@ -97,6 +105,7 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(self.conn.execute('SELECT count(*) FROM PARTS').fetchone(), (1,))
 
     def test_failed_write_rolls_back_project_and_all_components(self):
+        """Check the expected logged SQLite failure and complete import rollback. @return [None]."""
         project_id = self.save()
         with self.conn:
             self.conn.execute("CREATE TRIGGER fail_import BEFORE INSERT ON PROJECT_COMPONENTS "
@@ -105,14 +114,15 @@ class RepositoryTests(unittest.TestCase):
         self.project.name = 'Must roll back'
         self.project.components[0].value_raw = 'Changed before failure'
         self.project.components.append(ImportedComponent('new', 'ZFAIL'))
-        with self.assertRaises(sqlite3.IntegrityError):
+        with self.assertLogs("ElData.ElDBScheme", level="ERROR"), self.assertRaises(sqlite3.IntegrityError):
             self.save(project_id)
         self.assertEqual(list(self.conn.iterdump()), before)
 
     def test_invalid_result_and_plugin_switch_cannot_change_data(self):
+        """Check rejected plugin changes and invalid imports preserve saved data. @return [None]."""
         project_id = self.save()
         before = list(self.conn.iterdump())
-        with self.assertRaises(PluginError):
+        with self.assertLogs("ElData.ElDBScheme", level="ERROR"), self.assertRaises(PluginError):
             self.repo.save(self.project, 'different.plugin', SOURCE.as_uri(), project_id)
         self.project.components.append(self.project.components[0])
         with self.assertRaises(PluginError):
