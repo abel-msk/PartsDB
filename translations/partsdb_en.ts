@@ -212,6 +212,10 @@ p, li { white-space: pre-wrap; }
       <translation>Catalog</translation>
     </message>
     <message>
+      <source>Complete order</source>
+      <translation>Complete order</translation>
+    </message>
+    <message>
       <source>Currnet Orders</source>
       <translation>Currnet Orders</translation>
     </message>
@@ -252,16 +256,12 @@ p, li { white-space: pre-wrap; }
       <translation>Open App</translation>
     </message>
     <message>
-      <source>Open order page</source>
-      <translation>Open order page</translation>
+      <source>Open order</source>
+      <translation>Open order</translation>
     </message>
     <message>
       <source>Order History</source>
       <translation>Order History</translation>
-    </message>
-    <message>
-      <source>Order complete</source>
-      <translation>Order complete</translation>
     </message>
     <message>
       <source>Order details</source>
@@ -541,6 +541,10 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Cannot open order page</source>
       <translation>Cannot open order page</translation>
+    </message>
+    <message>
+      <source>Complete order</source>
+      <translation>Complete order</translation>
     </message>
     <message>
       <source>Configure the browser in Setup → Shops</source>

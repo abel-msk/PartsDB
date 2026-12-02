@@ -3,7 +3,7 @@ from PyQt6.QtCore import QT_TRANSLATE_NOOP
 from ElTranslations import TranslatedAction as QAction
 from ElTranslations import LanguageManager
 from ElWindowTexts import mainWindowTexts
-from ElConstants import PROJECT_RIGHT_DEFAULT_WIDTH
+from ElConstants import PROJECT_RIGHT_DEFAULT_WIDTH, CONFIG_PURCHASE_RIGHT_WIDTH
 from PyQt6.QtGui import QActionGroup
 import logging
 import os
@@ -98,6 +98,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.setObjectName("Electronic parts workbench")
         self.config: ElConfig = config
         self._project_width_restored = False
+        self._purchase_width_restored = False
         self.factory: DBFactory = dbFactory
 
         self.procFactory: ProcessFactory = ProcessFactory()
@@ -146,6 +147,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         if type(active_tab) is int and 0 <= active_tab < self.view.count():
             self.view.setCurrentIndex(active_tab)
         self.view.currentChanged.connect(self.restoreProjectWidth)
+        self.view.currentChanged.connect(lambda _index: QtCore.QTimer.singleShot(0, self.restorePurchaseWidth))
 
     def changeEvent(self, event):
         super().changeEvent(event)
@@ -592,9 +594,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.statusbar.showMessage(translate("PartsDB", "Looking for parts with '{}'").format(pattern))
 
     def closeEvent(self, event):
-        """Save window geometry and visible splitter widths to configuration.
+        """Collect window geometry and initialized splitter widths once at window exit.
 
         @param event [QCloseEvent] Qt close notification.
+        @return [None] Update configuration in memory; main() writes the file after the event loop exits.
         """
         # self.DB.disconnect()
         if self.config is not None:
@@ -604,6 +607,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             if self._project_width_restored:
                 self.config.set_value("project_list_width", self.project_split.sizes()[0], "window")
                 self.config.set_value("project_right_width", self.project_split.sizes()[2], "window")
+            if self._purchase_width_restored:
+                right = self.purchase_spliter.sizes()[1]
+                self.config.set_value(CONFIG_PURCHASE_RIGHT_WIDTH, right, "window")
+                logger.debug('Purchase splitter width saved: right=%s', right)
             self.config.set_value("active_tab", self.view.currentIndex(), "window")
 
             # (x, y) = self.location_on_the_screen()
@@ -716,6 +723,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.statusbar.showMessage(translate("PartsDB", 'Configure applications for opening documents'))
 
     def resize_contents(self):
+        """Restore catalog and visible tab splitters after window geometry is applied.
+
+        @return [None] Retain saved purchase/project widths until their tab becomes visible.
+        """
         available_width = self.selector_split.width() - self.selector_split.handleWidth()
         tree_width = self.config.get_value("tree_width", "window") if self.config is not None else None
         if type(tree_width) is not int or tree_width < 0:
@@ -725,6 +736,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.selector_split.setStretchFactor(1, 1)
         self.selector_split.setSizes([tree_width, available_width - tree_width])
         self.restoreProjectWidth()
+        self.restorePurchaseWidth()
 
     def showEvent(self, event):
         """Restore matching sidebar geometry after the initial visible layout is ready.
@@ -733,6 +745,34 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         """
         super().showEvent(event)
         QtCore.QTimer.singleShot(0, self.restoreProjectWidth)
+        QtCore.QTimer.singleShot(0, self.restorePurchaseWidth)
+
+    def restorePurchaseWidth(self, index=None):
+        """Restore the saved order-panel width when Purchases first becomes visible.
+
+        @param index [int, None] Optional tab index supplied by Qt; visibility decides whether to restore.
+        @return [None] Preserve hidden-tab preferences and let the left pane absorb later window resizing.
+        """
+        if self._purchase_width_restored or not self.purchases_tab.isVisible():
+            return
+        # A newly selected tab may still have the old page geometry, including its margins.
+        self.purchases_tab.layout().activate()
+        available = max(0, self.purchase_spliter.width() - self.purchase_spliter.handleWidth())
+        if available == 0:
+            return
+        right = self.config.get_value(CONFIG_PURCHASE_RIGHT_WIDTH, "window") if self.config is not None else None
+        if type(right) is not int or right < 0:
+            right = self.purchase_spliter.sizes()[1]
+        right = min(right, available)
+        self.purchase_spliter.setStretchFactor(0, 1)
+        self.purchase_spliter.setStretchFactor(1, 0)
+        self.purchase_spliter.setSizes([available - right, right])
+        # Reflowing the command buttons can lower the pane's minimum width during this resize.
+        self.frame_6.layout().activate()
+        if self.purchase_spliter.sizes()[1] != right:
+            self.purchase_spliter.setSizes([available - right, right])
+        self._purchase_width_restored = True
+        logger.debug('Purchase splitter width restored: sizes=%s', self.purchase_spliter.sizes())
 
     def restoreProjectWidth(self, index=None):
         """Restore project navigation and matching panel widths after the tab becomes visible.

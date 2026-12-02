@@ -5,30 +5,41 @@ from PyQt6.QtWidgets import QHeaderView, QAbstractItemView
 
 import ElCommon
 from ElData import ElDBDataProj
-from ElConstants import PROJECT_TABLE_FIELDS, PROJECT_TABLE_DEFAULT_WIDTH, PROJECT_TABLE_MIN_CONTENT_WIDTH
+from ElConstants import (PROJECT_TABLE_FIELDS, PROJECT_TABLE_DEFAULT_WIDTH, PROJECT_TABLE_MIN_CONTENT_WIDTH,
+                         PURCHASE_TABLE_STRETCH_FIELDS, ORDER_TABLE_STRETCH_FIELDS,
+                         PURCHASE_TABLE_ABSOLUTE_LAYOUT, PURCHASE_TABLE_FIXED_LAYOUTS)
 
 logger = ElCommon.setLogger(__name__)
 
 
-class ProjectTableLayout(QObject):
-    """Persist semantic or positional column widths; retain view, factory, table key and expansion policy."""
+class SimpleTableLayout(QObject):
+    """Persist table widths and derive stretch/persistence policies from the table name.
 
-    def __init__(self, view, factory, table_name, fields=PROJECT_TABLE_FIELDS, stretch_field=None,
-                 scale_columns=True, settings_key=None):
+    @attr view [QTableView] Managed table.
+    @attr factory [DBFactory] Active database factory.
+    @attr table_name [str] Stable table identity used to select layout policies.
+    @attr fields [tuple[str], None] Semantic column keys, or None for positional keys.
+    @attr scaleColumns [bool] Explicitly selected proportional/stretch or absolute mode.
+    @attr stretchField [str, None] Stretch column inferred from table definitions.
+    @attr settingsKey [str] Inferred persistence namespace preserving pixel/share separation.
+    @attr minimums [dict[str, int]] Saved widths or proportional shares.
+    """
+
+    def __init__(self, view, factory, table_name, fields=PROJECT_TABLE_FIELDS, *, scale_columns):
         """Bind persistent widths to stable field names or model column positions.
 
         @param view [QTableView]; factory [DBFactory]; table_name [str] Stable table identifier.
         @param fields [tuple[str], None] Column keys; None uses column positions for future order models.
-        @param stretch_field [str, None] Fill remaining width with this column; persist only other columns.
-        @param scale_columns [bool] False restores absolute widths without viewport scaling.
-        @param settings_key [str, None] Separate persistence namespace; None uses table_name.
+        @param scale_columns [bool] Explicit True enables proportional/stretch sizing; False restores absolute widths.
+        @return [None] Derive the stretch column and persistence namespace from table_name and sizing mode.
         """
         super().__init__(view)
         self.view, self.factory, self.table_name = view, factory, table_name
         self.fields = fields
         self.scaleColumns = scale_columns
-        self.settingsKey = settings_key or table_name
-        self.stretchField = stretch_field
+        self.stretchField = ORDER_TABLE_STRETCH_FIELDS.get(table_name, PURCHASE_TABLE_STRETCH_FIELDS.get(table_name))
+        self.settingsKey = (PURCHASE_TABLE_ABSOLUTE_LAYOUT if table_name == 'purchase_tbl' and not scale_columns
+                            else PURCHASE_TABLE_FIXED_LAYOUTS.get(table_name, table_name))
         self.minimums = {}
         self.appliedWidths = {}
         self.applying = False
@@ -49,7 +60,11 @@ class ProjectTableLayout(QObject):
         self.setFactory(factory)
 
     def setFactory(self, factory):
-        """Read widths for the selected database. @param factory [DBFactory]."""
+        """Read widths for the selected database and schedule their application.
+
+        @param factory [DBFactory] Active database owning the inferred settings key.
+        @return [None] Reset pending gestures without changing the table's layout policy.
+        """
         self.factory = factory
         self.minimums = {field: width for field, width in ElDBDataProj.columnWidths(factory, self.settingsKey).items()
                          if field != self.stretchField}

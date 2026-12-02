@@ -95,13 +95,19 @@ databases restores that database's settings. Order history restores widths when 
 model is populated; its columns are identified by position until its schema is defined.
 
 
-`PURCHASE_TABLE_SCALE_COLUMNS` in `ElConstants.py` controls `purchase_tbl` only.
-The default `False` disables automatic column scaling: manually adjusted widths
-are saved in absolute logical pixels (points on macOS), restored on refresh/restart,
-and horizontal scrolling appears if the columns do not fit. `True` enables the
-proportional mode described above. Absolute widths use `purchase_tbl_absolute`
-in `PROJECT_COLUMN_WIDTHS.table_name`; proportions keep `purchase_tbl`, so toggling
-the constant cannot confuse pixels with proportions.
+`SimpleTableLayout` receives an explicit `scale_columns=True` or
+`scale_columns=False` at each call site. `purchase_tbl` uses `False`: manually
+adjusted widths are saved in logical pixels and restored after refresh/restart;
+horizontal scrolling appears if the columns do not fit. Other current layouts
+use `True`, enabling proportional sizing or a table-specific stretch column.
+
+The layout derives the stretch field and persistence key from `table_name`;
+callers no longer provide these settings. Absolute purchase widths use
+`purchase_tbl_absolute` in `PROJECT_COLUMN_WIDTHS.table_name`; proportional
+purchase widths use `purchase_tbl`, keeping both modes independent. Order tables
+use `cur_order_tbl_fixed` / `order_detail_tbl_fixed` automatically; other tables
+retain their own names as settings keys. Known stretch columns come from the
+purchase/order table definitions in `ElConstants.py`.
 
 In `in_proj_tbl`, Quantity to buy and Reference column widths are saved; the left
 Project column fills the remaining space. Resizing any of the three columns with
@@ -122,9 +128,25 @@ Fixed preferences use separate keys, `cur_order_tbl_fixed` and
 `PurchaseWindow` in `ElPurchaseWindow.py` owns purchase models, editors, card saving,
 translations and table preferences. `ProjWindow` signals reservation changes through
 `reservationsChanged`; `partSaved` refreshes project matches after card creation.
-Shared table sizing lives in `ElTableLayout.py`.
+Shared table sizing lives in `ElTableLayout.py` (`SimpleTableLayout`).
+
+The right order panel in `purchase_spliter` can shrink independently of the
+combined button labels. When its width is insufficient for one row, order
+commands stack vertically; expanding the panel restores the horizontal row.
+
 
 ## Create a card from a purchase
+
+The Value and Unit fields in `purch_part_tbl` retain the original project scale:
+`100nF` becomes value `100` and unit `nF`, rather than `0.0000001 F`. The draft
+uses the original `value_raw` spelling; normalized importer metadata is a fallback
+when that spelling cannot be parsed. For an already grouped purchase with
+multiple project sources in different scales (for example `100nF` and `0.1uF`),
+the first source wins, ordered by project/component ID. This also applies when
+the linked stock card uses a different scale. Pending manual edits take precedence.
+Saving retains that value/unit pair in PARTS and separately calculates
+`reduced_val` / `reduced_val_units` in base SI units. Hiding the Unit column does
+not discard the source unit on Save. Original project snapshots remain unchanged.
 
 Edit the Value column as in the catalog: integers and decimal comma are validated,
 BOOLEAN fields use checkboxes, and Auto SI fields use the selected section's unit
@@ -135,7 +157,7 @@ Save creates one new PARTS row in the selected section, forces `present=false`,
 and links **all source component groups** of the selected purchase to that card,
 across every contributing project. A new draft starts with present unchecked and quantity zero to avoid copying stock
 from an existing card; explicitly edited quantities are retained.
-Visible key fields are required. SI values are normalized and creation time is set
+Visible key fields are required. Reduced SI fields are calculated separately and creation time is set
 through the regular catalog insertion path. Source values and project import dates
 are retained; confirmed matches are updated to the new card.
 
@@ -186,3 +208,15 @@ start active.
 - [Ignored positions](parts-matching.en.md#ignoring-project-positions).
 - Checks: `tests/test_project_reservations.py`, `tests/test_project_ignored.py`,
   `tests/test_project_selector.py`. Full run: `./build.sh -t`.
+
+The horizontal Purchases splitter restores the right order panel width from
+`window.purchase_right_width` in the application configuration. Closing the
+window updates the value after Purchases has been shown. Closing on another
+tab without visiting Purchases preserves the existing preference. Window
+resizing gives extra space to the left pane while retaining the order panel
+width, as on the Projects tab.
+
+Catalog, Projects and Purchases splitter sizes are collected into configuration
+only in `MainWindow.closeEvent()`. Dragging splitters and switching tabs do not
+update these preferences. `main.py` writes the file after the application event
+loop exits.

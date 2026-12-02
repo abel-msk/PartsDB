@@ -129,10 +129,19 @@ PURCHASE_TABLE_COLUMNS = {
     'purchase_tbl': ('model', 'value_raw', 'footprint', 'quantity', 'properties'),
     'purch_part_tbl': ('field', 'value'),
     'in_proj_tbl': ('project', 'quantity', 'reference'),
+}
+
+ORDER_TABLE_COLUMNS = {
     'cur_order_tbl': ('market_name', 'order_number'),
     'hist_order_tbl': None,
     'order_detail_tbl': ('field', 'value'),
 }
+
+ORDER_TABLE_STRETCH_FIELDS = {
+    'cur_order_tbl': 'order_number',
+    'order_detail_tbl': 'value',
+}
+
 
 # Columns that fill the remaining viewport width and are never persisted.
 PURCHASE_TABLE_STRETCH_FIELDS = {
@@ -153,8 +162,6 @@ PROJECT_TABLE_MIN_CONTENT_WIDTH = 500
 # Unitless integer shares; the complete layout sums to this value.
 PROJECT_TABLE_PROPORTION_TOTAL = 1000000
 
-# False keeps purchase_tbl column widths in logical pixels; True scales saved proportions.
-PURCHASE_TABLE_SCALE_COLUMNS = False
 # Separate settings prevent proportional weights from being interpreted as pixel widths.
 PURCHASE_TABLE_ABSOLUTE_LAYOUT = 'purchase_tbl_absolute'
 
@@ -170,3 +177,10 @@ CONFIG_BROWSER_PATH = 'browser_path'
 CONFIG_BROWSER_PARAMS = 'browser_params'
 DEFAULT_BROWSER_PARAMS = '{url}'
 TEMPLATE_VARIABLE_PATTERN = r'[A-Za-z_][A-Za-z_0-9]*'
+
+# Main-window preference for the Purchases splitter; stored in the window section.
+CONFIG_PURCHASE_RIGHT_WIDTH = 'purchase_right_width'
+
+# Original project value parsing for purchase drafts; preserve the selected SI prefix.
+PURCHASE_NOMINAL_PATTERN = r'\s*(' + MATCHING_NUMBER_PATTERN + r')\s*(.*?)\s*'
+PURCHASE_EMBEDDED_NOMINAL_PATTERN = r'([+-]?\d*)([RrKkMmunpµμ])(\d+)'

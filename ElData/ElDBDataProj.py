@@ -189,12 +189,12 @@ def groupedPurchases(factory):
 
 
 def createPurchasePart(factory, purchase, type_id, values):
-    """Validate a draft, normalize SI and atomically create/link one stock card for a purchase.
+    """Validate a draft, calculate reduced SI fields and atomically create/link one stock card.
 
     @param factory [DBFactory] Active catalog.
     @param purchase [dict] Grouped purchase with unchanged source snapshots.
     @param type_id [int] Destination catalog section.
-    @param values [dict[str, object]] Pending catalog fields.
+    @param values [dict[str, object]] Pending fields; original value/unit scale is retained.
     @return [int] Created stock identity. @raise [ValueError] Missing section, keys or invalid values.
     """
     from ElConstants import CATALOG_READONLY_FIELDS
@@ -203,6 +203,8 @@ def createPurchasePart(factory, purchase, type_id, values):
     paths = ElDBDataParts.sectionPaths(factory)
     if type_id not in paths:
         raise ValueError('Select a catalog section')
+    # Hidden nominal columns still retain the source scale; explicit draft edits take precedence.
+    values = {**ElDBDataParts.purchaseNominal(factory, purchase, type_id), **values}
     values = {field: ElDBDataParts.catalogFieldValue(field, value) for field, value in values.items()
               if field in ElDBDataParts.ELEMENT_FLD_NAMES and field not in CATALOG_READONLY_FIELDS}
     for header in ElDBDataParts.visibleHeaders(factory, type_id):

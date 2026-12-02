@@ -152,6 +152,76 @@ class UnitsDataStore:
             return value
         return markers[1] if str(language).replace('_', '-').split('-')[0].lower() == 'ru' else markers[0]
 
+    def projectNominal(self, source, type_id):
+        """Recover a project's original numeric value and SI prefix for a purchase draft.
+
+        @param source [dict] First purchase source with value_raw and optional normalized nominal fields.
+        @param type_id [int] Destination section supplying the SI dimension and recognized spellings.
+        @return [tuple[str, str], None] Original-scale value/unit pair; None when no SI pair is available.
+        """
+        import re
+        from decimal import Decimal, InvalidOperation
+        from ElConstants import (PURCHASE_NOMINAL_PATTERN, PURCHASE_EMBEDDED_NOMINAL_PATTERN,
+                                 MATCHING_SYMBOL_TRANSLATION, SI_PREFIXES)
+        base, units = self.sectionUnits(type_id)
+        if base is None:
+            return None
+        raw = str(source.get('value_raw') or '').strip()
+        nominal_value = source.get('nominal_value')
+        nominal_unit = str(source.get('nominal_unit') or '').strip()
+        fallback = ((str(nominal_value), nominal_unit) if nominal_value not in (None, '') else None)
+        aliases = self.aliases()
+        translation = str.maketrans(MATCHING_SYMBOL_TRANSLATION)
+        # The project's declared dimension takes precedence over a manually changed destination section.
+        all_units = self.units()
+        nominal_marker = nominal_unit.translate(translation)
+        declared = [unit for unit in all_units if nominal_marker and nominal_marker.casefold() in
+                    {str(name).translate(translation).casefold()
+                     for name in (*unit[1:5], *aliases.get(unit[0], ())) if name}]
+        dimensions = {unit[6] or unit[0] for unit in declared}
+        if len(dimensions) == 1:
+            dimension = next(iter(dimensions))
+            units = [unit for unit in all_units if (unit[6] or unit[0]) == dimension]
+        embedded = re.fullmatch(PURCHASE_EMBEDDED_NOMINAL_PATTERN, raw)
+        if embedded:
+            number = (embedded[1] or '0') + '.' + embedded[3]
+            suffix = embedded[2]
+        else:
+            match = re.fullmatch(PURCHASE_NOMINAL_PATTERN, raw)
+            if match is None:
+                return fallback
+            number, suffix = match[1], match[2]
+        if not suffix:
+            return number, nominal_unit
+        marker = suffix.translate(translation)
+        spellings = {}
+        for unit in units:
+            names = {str(name).translate(translation) for name in (*unit[1:5], *aliases.get(unit[0], ())) if name}
+            prefixes = {prefix for _, _, english, russian, factor in SI_PREFIXES
+                        if factor == unit[5] and factor != 1 for prefix in (english, russian)}
+            spellings[unit[0]] = names | prefixes
+        choices = [unit for unit in units if marker in spellings[unit[0]]]
+        if not choices:
+            choices = [unit for unit in units if marker.casefold() in
+                       {name.casefold() for name in spellings[unit[0]]}]
+        if len({unit[5] for unit in choices}) != 1:
+            logger.debug('Original purchase unit unresolved: raw=%r section=%s', raw, type_id)
+            return fallback
+        unit = choices[0]
+        full_names = {str(name).translate(translation) for name in (*unit[1:5], *aliases.get(unit[0], ())) if name}
+        result_unit = suffix if marker in full_names else unit[3]
+        # Retain a supplied original spelling (for example kR) when it represents the same scale.
+        nominal_marker = nominal_unit.translate(translation)
+        if nominal_marker in full_names and nominal_value not in (None, ''):
+            try:
+                if Decimal(str(nominal_value).replace(',', '.')) == Decimal(number.replace(',', '.')):
+                    result_unit = nominal_unit
+            except InvalidOperation:
+                pass
+        logger.debug('Original purchase nominal: raw=%r value=%s unit=%s section=%s',
+                     raw, number, result_unit, type_id)
+        return number, result_unit
+
     def normalizePart(self, values):
         """Calculate reduced nominal fields from a complete stock card's value and unit.
 
@@ -165,14 +235,16 @@ class UnitsDataStore:
             return result
         result['reduced_val_units'] = base[3]
         result['reduced_val'] = None
-        from ElConstants import CATALOG_UNIT_SPELLINGS
+        from ElConstants import CATALOG_UNIT_SPELLINGS, MATCHING_SYMBOL_TRANSLATION
+        translation = str.maketrans(MATCHING_SYMBOL_TRANSLATION)
         marker = str(values.get('units') or '').strip()
-        marker = CATALOG_UNIT_SPELLINGS.get(marker, marker)
+        marker = CATALOG_UNIT_SPELLINGS.get(marker, marker).translate(translation)
         aliases = self.aliases()
-        choices = [unit for unit in units if marker and marker in (*unit[1:5], *aliases.get(unit[0], ()))]
+        choices = [unit for unit in units if marker and marker in
+                   tuple(str(text).translate(translation) for text in (*unit[1:5], *aliases.get(unit[0], ())))]
         if not choices:
             choices = [unit for unit in units if marker and marker.upper() in
-                       [str(text).upper() for text in (*unit[1:5], *aliases.get(unit[0], ()))]]
+                       [str(text).translate(translation).upper() for text in (*unit[1:5], *aliases.get(unit[0], ()))]]
         if len({unit[5] for unit in choices}) != 1 or values.get('value') in (None, ''):
             logger.debug('Reduced nominal cleared: part=%s value=%r units=%r interpretations=%s',
                          values.get('id'), values.get('value'), values.get('units'), len(choices))

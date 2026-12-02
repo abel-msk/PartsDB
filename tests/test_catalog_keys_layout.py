@@ -15,7 +15,7 @@ from ElData import ElDBDataParts, ElDBDataProj
 from ElCommonUI import PartValuesDialog, ElTreeEditDlg
 from ElHdrEditDialog import HeaderEditDialog
 from ElPartsTable import PartsTableModel, TableView
-from ElTableLayout import ProjectTableLayout
+from ElTableLayout import SimpleTableLayout
 from ElCommonUI import TwoLineDelegate
 from ElTypesTree import TypesTree
 from tests.qt_support import application
@@ -240,7 +240,7 @@ class CatalogKeysTests(unittest.TestCase):
             view = QTableView()
             self.addCleanup(view.close)
             view.setModel(QStandardItemModel(2, len(PROJECT_TABLE_FIELDS), view))
-            layout = ProjectTableLayout(view, self.factory, table_name)
+            layout = SimpleTableLayout(view, self.factory, table_name, scale_columns=True)
             header = view.horizontalHeader()
             view.setColumnHidden(PROJECT_TABLE_FIELDS.index('on_board'), True)
             view.resize(400, 250)
@@ -269,7 +269,7 @@ class CatalogKeysTests(unittest.TestCase):
         view = QTableView()
         self.addCleanup(view.close)
         view.setModel(QStandardItemModel(1, len(PROJECT_TABLE_FIELDS), view))
-        layout = ProjectTableLayout(view, self.factory, 'project_components')
+        layout = SimpleTableLayout(view, self.factory, 'project_components', scale_columns=True)
         header = view.horizontalHeader()
         layout.eventFilter(header.viewport(), QEvent(QEvent.Type.MouseButtonPress))
         header.resizeSection(PROJECT_TABLE_FIELDS.index('quantity'), 170)
@@ -288,7 +288,7 @@ class CatalogKeysTests(unittest.TestCase):
         """Keep late Qt callbacks safe after Python clears layout attributes. @return [None]."""
         view = QTableView()
         self.addCleanup(view.close)
-        layout = ProjectTableLayout(view, self.factory, 'project_components')
+        layout = SimpleTableLayout(view, self.factory, 'project_components', scale_columns=True)
         del layout.view
         try:
             self.assertFalse(layout.eventFilter(view.viewport(), QEvent(QEvent.Type.Resize)))
@@ -304,7 +304,7 @@ class CatalogKeysTests(unittest.TestCase):
         view = QTableView()
         self.addCleanup(view.close)
         view.setModel(QStandardItemModel(2, len(fields), view))
-        layout = ProjectTableLayout(view, self.factory, 'in_proj_tbl', fields, stretch_field='project')
+        layout = SimpleTableLayout(view, self.factory, 'in_proj_tbl', fields, scale_columns=True)
         view.resize(700, 200)
         view.show()
         events()
@@ -332,7 +332,7 @@ class CatalogKeysTests(unittest.TestCase):
         view = QTableView()
         self.addCleanup(view.close)
         view.setModel(QStandardItemModel(2, len(fields), view))
-        layout = ProjectTableLayout(view, self.factory, 'in_proj_tbl', fields, stretch_field='project')
+        layout = SimpleTableLayout(view, self.factory, 'in_proj_tbl', fields, scale_columns=True)
         view.resize(700, 200)
         view.show()
         events()
@@ -375,7 +375,7 @@ class CatalogKeysTests(unittest.TestCase):
         self.addCleanup(view.close)
         model = QStandardItemModel(2, len(fields))
         view.setModel(model)
-        layout = ProjectTableLayout(view, self.factory, 'all')
+        layout = SimpleTableLayout(view, self.factory, 'all', scale_columns=True)
         view.resize(1400, 250)
         view.show()
         events()

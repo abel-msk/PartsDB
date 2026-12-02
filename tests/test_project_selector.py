@@ -420,7 +420,7 @@ class ProjectSelectorTests(unittest.TestCase):
         """Resize detail and current-order tables and restore only their fixed column after model replacement."""
         from PyQt6.QtGui import QStandardItemModel
         from PyQt6.QtWidgets import QTableView
-        from ElTableLayout import ProjectTableLayout
+        from ElTableLayout import SimpleTableLayout
         from PyQt6.QtTest import QTest
         from ElData import ElDBDataProj
         for name, fields, stretch in (('in_proj_tbl', ('project', 'quantity'), 'project'),
@@ -431,7 +431,11 @@ class ProjectSelectorTests(unittest.TestCase):
                 view = QTableView()
                 self.addCleanup(view.close)
                 view.setModel(QStandardItemModel(30, 2, view))
-                layout = ProjectTableLayout(view, self.factory, name, fields, stretch_field=stretch)
+                layout = SimpleTableLayout(view, self.factory, name, fields, scale_columns=True)
+                self.assertEqual(layout.stretchField, stretch)
+                expected_key = {'cur_order_tbl': 'cur_order_tbl_fixed',
+                                'order_detail_tbl': 'order_detail_tbl_fixed'}.get(name, name)
+                self.assertEqual(layout.settingsKey, expected_key)
                 view.resize(600, 240)
                 view.show()
                 app.processEvents()
@@ -440,7 +444,7 @@ class ProjectSelectorTests(unittest.TestCase):
                 header.resizeSection(fixed, 170)
                 self.assertTrue(layout.saveUserWidths())
                 app.processEvents()
-                self.assertEqual(ElDBDataProj.columnWidths(self.factory, name), {fields[fixed]: 170})
+                self.assertEqual(ElDBDataProj.columnWidths(self.factory, layout.settingsKey), {fields[fixed]: 170})
                 for width in (800, 450, 650):
                     view.resize(width, 240)
                     app.processEvents()
@@ -455,7 +459,7 @@ class ProjectSelectorTests(unittest.TestCase):
                 self.assertTrue(layout.saveUserWidths())
                 app.processEvents()
                 saved = header.sectionSize(fixed)
-                self.assertEqual(ElDBDataProj.columnWidths(self.factory, name), {fields[fixed]: saved})
+                self.assertEqual(ElDBDataProj.columnWidths(self.factory, layout.settingsKey), {fields[fixed]: saved})
                 view.setModel(QStandardItemModel(0, 2, view))
                 QTest.qWait(30)
                 self.assertEqual(header.sectionSize(fixed), saved)
@@ -466,12 +470,12 @@ class ProjectSelectorTests(unittest.TestCase):
         from PyQt6.QtGui import QStandardItemModel
         from PyQt6.QtWidgets import QTableView
         from PyQt6.QtTest import QTest
-        from ElTableLayout import ProjectTableLayout
-        from ElConstants import PURCHASE_TABLE_COLUMNS
+        from ElTableLayout import SimpleTableLayout
+        from ElConstants import PURCHASE_TABLE_COLUMNS, ORDER_TABLE_COLUMNS
         from ElData import ElDBDataProj
         for name in ('purchase_tbl', 'hist_order_tbl'):
             with self.subTest(table=name):
-                fields = PURCHASE_TABLE_COLUMNS[name]
+                fields = {**PURCHASE_TABLE_COLUMNS, **ORDER_TABLE_COLUMNS}[name]
                 count = len(fields) if fields else 3
                 keys = fields or tuple('column_' + str(i) for i in range(count))
                 weights = {field: 100 * (index + 1) for index, field in enumerate(keys)}
@@ -479,7 +483,7 @@ class ProjectSelectorTests(unittest.TestCase):
                 view = QTableView()
                 self.addCleanup(view.close)
                 view.setModel(QStandardItemModel(40, count, view))
-                layout = ProjectTableLayout(view, self.factory, name, fields)
+                layout = SimpleTableLayout(view, self.factory, name, fields, scale_columns=True)
                 view.show()
                 for hidden in (False, True):
                     view.setColumnHidden(1, hidden)
@@ -506,14 +510,14 @@ class ProjectSelectorTests(unittest.TestCase):
         from PyQt6.QtGui import QStandardItemModel
         from PyQt6.QtWidgets import QTableView
         from PyQt6.QtTest import QTest
-        from ElTableLayout import ProjectTableLayout
+        from ElTableLayout import SimpleTableLayout
         from ElData import ElDBDataProj
         self.assertEqual(ElDBDataProj.columnProportions({'a': 200, 'b': 300}, {}, ('a', 'b')),
                          {'a': 400000, 'b': 600000})
         view = QTableView()
         self.addCleanup(view.close)
         view.setModel(QStandardItemModel(20, 2, view))
-        layout = ProjectTableLayout(view, self.factory, 'ratio-test', ('a', 'b'))
+        layout = SimpleTableLayout(view, self.factory, 'ratio-test', ('a', 'b'), scale_columns=True)
         view.resize(900, 240)
         view.show()
         QTest.qWait(30)
@@ -571,7 +575,7 @@ class ProjectSelectorTests(unittest.TestCase):
             self.assertEqual([header.sectionSize(i) for i in range(header.count())], widths)
             writer.assert_not_called()
 
-    def test_purchase_scaling_constant_keeps_mode_settings_separate(self):
+    def test_purchase_explicit_scaling_keeps_mode_settings_separate(self):
         """Load old proportions when scaling is enabled without overwriting saved absolute widths."""
         from ElConstants import PURCHASE_TABLE_ABSOLUTE_LAYOUT
         from ElData import ElDBDataProj
@@ -581,20 +585,20 @@ class ProjectSelectorTests(unittest.TestCase):
         shares = dict(zip(fields, (100000, 150000, 200000, 250000, 300000)))
         ElDBDataProj.saveColumnWidths(self.factory, PURCHASE_TABLE_ABSOLUTE_LAYOUT, absolute)
         ElDBDataProj.saveColumnWidths(self.factory, 'purchase_tbl', shares)
-        with mock.patch('ElPurchaseWindow.PURCHASE_TABLE_SCALE_COLUMNS', True):
-            other = MainWindow(self.factory, self.config)
-        self.addCleanup(other.languageManager.close)
-        self.addCleanup(other.close)
-        other.view.setCurrentWidget(other.purchases_tab)
-        other.show()
+        from PyQt6.QtGui import QStandardItemModel
+        from PyQt6.QtWidgets import QTableView
+        from ElTableLayout import SimpleTableLayout
+        view = QTableView()
+        self.addCleanup(view.close)
+        view.setModel(QStandardItemModel(0, len(fields), view))
+        layout = SimpleTableLayout(view, self.factory, 'purchase_tbl', fields, scale_columns=True)
+        view.show()
         QTest.qWait(30)
-        layout = other.purchaseWindow.purchaseLayouts['purchase_tbl']
         self.assertTrue(layout.scaleColumns)
         self.assertEqual(layout.minimums, shares)
-        self.assertEqual(other.purchase_tbl.horizontalHeader().length(),
-                         max(500, other.purchase_tbl.viewport().width()))
+        self.assertEqual(view.horizontalHeader().length(), max(500, view.viewport().width()))
         self.assertEqual(ElDBDataProj.columnWidths(self.factory, PURCHASE_TABLE_ABSOLUTE_LAYOUT), absolute)
-        self.purchase.setFactory(self.factory)
+        self.purchase.purchaseLayouts['purchase_tbl'].setFactory(self.factory)
         QTest.qWait(30)
         header = self.window.purchase_tbl.horizontalHeader()
         self.assertEqual([header.sectionSize(i) for i in range(header.count())], list(absolute.values()))
@@ -806,6 +810,60 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertIsNone(self.controller.selectedComponentId)
         self.assertTrue(self.window.candidats_list.isHidden())
         self.assertTrue(self.window.candidat_lbl.isHidden())
+
+    def test_purchase_splitter_width_survives_restart(self):
+        """Persist the order-panel width to disk and restore it in a newly created window.
+
+        @return [None] Retain a narrow order panel without resetting it on tab switches.
+        """
+        self.window.show()
+        self.window.view.setCurrentWidget(self.window.purchases_tab)
+        app.processEvents()
+        app.processEvents()
+        previous = self.config.get_value('purchase_right_width', 'window')
+        with mock.patch.object(self.config, 'save') as writer, \
+                mock.patch.object(self.config, 'set_value', wraps=self.config.set_value) as updates:
+            self.window.purchase_spliter.setSizes([900, 240])
+            app.processEvents()
+            expected = self.window.purchase_spliter.sizes()[1]
+            self.assertEqual(self.config.get_value('purchase_right_width', 'window'), previous)
+            self.window.close()
+            self.assertEqual(sum(call.args[0] == 'purchase_right_width' for call in updates.call_args_list), 1)
+            writer.assert_not_called()
+        self.assertEqual(self.config.get_value('purchase_right_width', 'window'), expected)
+        self.config.save()
+        restored = ElConfig()
+        restored.load(self.config.filename)
+        reopened = MainWindow(self.factory, restored)
+        self.addCleanup(reopened.languageManager.close)
+        self.addCleanup(reopened.close)
+        reopened.resize(self.window.size())
+        reopened.show()
+        app.processEvents()
+        app.processEvents()
+        self.assertAlmostEqual(reopened.purchase_spliter.sizes()[1], expected, delta=1)
+        reopened.view.setCurrentWidget(reopened.catalog_tab)
+        reopened.view.setCurrentWidget(reopened.purchases_tab)
+        app.processEvents()
+        self.assertAlmostEqual(reopened.purchase_spliter.sizes()[1], expected, delta=1)
+
+    def test_unvisited_purchases_keep_saved_splitter_width(self):
+        """Do not replace a saved width with geometry from a hidden Purchases tab.
+
+        @return [None] Keep the preference until the tab has actually been laid out.
+        """
+        self.config.set_value('purchase_right_width', 235, 'window')
+        self.window.view.setCurrentWidget(self.window.catalog_tab)
+        self.window.show()
+        app.processEvents()
+        self.assertFalse(self.window._purchase_width_restored)
+        self.window.close()
+        self.assertEqual(self.config.get_value('purchase_right_width', 'window'), 235)
+        self.window.show()
+        self.window.view.setCurrentWidget(self.window.purchases_tab)
+        app.processEvents()
+        app.processEvents()
+        self.assertAlmostEqual(self.window.purchase_spliter.sizes()[1], 235, delta=1)
 
     def test_right_width_is_saved_and_restored(self):
         """Persist the actual right panel width and use it when the project tab first appears."""

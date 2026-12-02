@@ -157,6 +157,22 @@ def purchaseKeyValues(purchase, headers):
     return values
 
 
+def purchaseNominal(factory, purchase, type_id):
+    """Read the original nominal from the first source of an aggregated purchase.
+
+    @param factory [DBFactory] Active catalog used for SI reference lookup.
+    @param purchase [dict] Grouped purchase; source order is stable by project/component identity.
+    @param type_id [int, None] Destination section, or None until the user selects one.
+    @return [dict[str, str]] Original-scale value and units, or an empty mapping if unavailable.
+    """
+    from .ElDBDataUnits import UnitsDataStore
+    if type_id is None:
+        return {}
+    sources = purchase.get('sources') or [purchase]
+    pair = UnitsDataStore(factory.scheme).projectNominal(sources[0], type_id)
+    return dict(zip(('value', 'units'), pair)) if pair is not None else {}
+
+
 def catalogFieldValue(field, value):
     """Convert a pending value with the catalog's integer, decimal and checkbox rules.
 

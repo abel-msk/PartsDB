@@ -205,6 +205,10 @@ p, li { white-space: pre-wrap; }
       <translation>Каталог</translation>
     </message>
     <message>
+      <source>Complete order</source>
+      <translation>Завершить заказ</translation>
+    </message>
+    <message>
       <source>Currnet Orders</source>
       <translation>Текущие заказы</translation>
     </message>
@@ -245,16 +249,12 @@ p, li { white-space: pre-wrap; }
       <translation>Открыть приложение</translation>
     </message>
     <message>
-      <source>Open order page</source>
-      <translation>Открыть страницу заказа</translation>
+      <source>Open order</source>
+      <translation>Открыть заказ</translation>
     </message>
     <message>
       <source>Order History</source>
       <translation>История заказов</translation>
-    </message>
-    <message>
-      <source>Order complete</source>
-      <translation>Заказ выполнен</translation>
     </message>
     <message>
       <source>Order details</source>
@@ -534,6 +534,10 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Cannot open order page</source>
       <translation>Не удалось открыть страницу заказа</translation>
+    </message>
+    <message>
+      <source>Complete order</source>
+      <translation>Завершить заказ</translation>
     </message>
     <message>
       <source>Configure the browser in Setup → Shops</source>

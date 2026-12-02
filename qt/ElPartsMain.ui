@@ -7,7 +7,7 @@
     <x>0</x>
     <y>0</y>
     <width>1148</width>
-    <height>823</height>
+    <height>821</height>
    </rect>
   </property>
   <property name="windowTitle">
@@ -1489,7 +1489,7 @@
          <number>20</number>
         </property>
         <item>
-         <widget class="QSplitter" name="splitter">
+         <widget class="QSplitter" name="purchase_spliter">
           <property name="orientation">
            <enum>Qt::Horizontal</enum>
           </property>
@@ -1757,16 +1757,16 @@
                </spacer>
               </item>
               <item>
-               <widget class="QPushButton" name="track_order_cmd">
+               <widget class="QPushButton" name="order_open_cmd">
                 <property name="text">
-                 <string>Track</string>
+                 <string>Open order</string>
                 </property>
                </widget>
               </item>
               <item>
-               <widget class="QPushButton" name="finish_order_cmd">
+               <widget class="QPushButton" name="track_order_cmd">
                 <property name="text">
-                 <string>Order complete</string>
+                 <string>Track</string>
                 </property>
                </widget>
               </item>
@@ -1783,7 +1783,7 @@
                  <x>0</x>
                  <y>0</y>
                  <width>477</width>
-                 <height>220</height>
+                 <height>219</height>
                 </rect>
                </property>
                <attribute name="label">
@@ -1888,9 +1888,9 @@
                 </spacer>
                </item>
                <item>
-                <widget class="QPushButton" name="order_open_cmd">
+                <widget class="QPushButton" name="order_complete_cmd">
                  <property name="text">
-                  <string>Open order page</string>
+                  <string>Complete order</string>
                  </property>
                 </widget>
                </item>

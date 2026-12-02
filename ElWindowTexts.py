@@ -40,6 +40,7 @@ def purchaseWindowTexts(window):
     ui.save_part_cmd.setText(translate("MainWindow", "Save part to catalog"))
     ui.start_order_cmd.setText(translate("Orders", "New order"))
     ui.order_open_cmd.setText(translate("Orders", "Open order page"))
+    ui.order_complete_cmd.setText(translate("Orders", "Complete order"))
 
 
 def projWindowTexts(window):

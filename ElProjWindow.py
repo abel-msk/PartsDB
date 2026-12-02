@@ -11,7 +11,7 @@ from ElCommonUI import SectionSelector, PropertyValueDelegate
 from ElDefaultIcons import DefaultPartIcons
 from ElData.ElDBDataPlagins import PluginDataStore
 from ElProjList import ProjList
-from ElTableLayout import ProjectTableLayout
+from ElTableLayout import SimpleTableLayout
 from ElConstants import (PROJECT_TABLE_ALL, MATCHING_CANDIDATES_ROLE,
                          PROJECT_MATCH_STATUS_COLUMN, MATCHING_STATUS_ROLE, MATCHING_LABEL_ROLE, MATCHING_CONFIRMED_ROLE,
                          PROJECT_MATCHED_COLOR, PROJECT_UNMATCHED_COLOR, PROJECT_CANDIDATE_COLOR,
@@ -60,7 +60,7 @@ class ProjWindow(QObject):
     @attr reserved [bool] Cached reservation state for translated project controls.
     @attr ignoreRevision [int] Exclusion edits invalidating a pending matching refresh.
     @attr matchingCandidates [dict[int, list[CatalogMatch]]] Automatic candidates keyed by hidden component ID.
-    @attr tableLayouts [list[ProjectTableLayout]] Saved component table sizing preferences.
+    @attr tableLayouts [list[SimpleTableLayout]] Saved component table sizing preferences.
     @attr sectionSelector [SectionSelector] Shared catalog section combo controller.
     @attr catalogModel [QStandardItemModel] Key labels and hidden stock cards.
     @attr propertyModel [QStandardItemModel] Two-column table of visible field names and values.
@@ -92,7 +92,7 @@ class ProjWindow(QObject):
         # window.prj_parts_all.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         window.prj_parts_all.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         window.prj_parts_all.customContextMenuRequested.connect(self.matchMenu)
-        self.tableLayouts = [ProjectTableLayout(window.prj_parts_all, factory, PROJECT_TABLE_ALL)]
+        self.tableLayouts = [SimpleTableLayout(window.prj_parts_all, factory, PROJECT_TABLE_ALL, scale_columns=True)]
         window.d_proj_link_cmd.clicked.connect(self.runMatching)
         self.selectedComponentId = None
         self.ignoredComponentIds = set()
