@@ -272,7 +272,10 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertFalse(hasattr(self.controller, 'purchaseModel'))
         self.assertFalse(hasattr(self.purchase, 'projList'))
         self.assertEqual(len(self.controller.tableLayouts), 1)
-        self.assertEqual(len(self.purchase.purchaseLayouts), 6)
+        self.assertEqual(len(self.purchase.purchaseLayouts), 3)
+        self.assertEqual(len(self.purchase.ordersUi.layouts), 3)
+        self.assertIs(self.window.cur_order_tbl.model(), self.purchase.ordersUi.ordersModel)
+        self.assertIs(self.window.order_detail_tbl.model(), self.purchase.ordersUi.orderDetailsModel)
         changed = QSignalSpy(self.controller.reservationsChanged)
         self.window.reserve_cmd.click()
         self.assertEqual(len(changed), 1)
@@ -350,9 +353,10 @@ class ProjectSelectorTests(unittest.TestCase):
         from ElData import ElDBDataProj
         self.window.reserve_cmd.click()
         self.window.purchase_tbl.setCurrentIndex(self.purchase.purchaseModel.index(0, 0))
+        layouts = {**self.purchase.purchaseLayouts, **self.purchase.ordersUi.layouts}
         expected = {}
         saved_layouts = {}
-        for number, (name, layout) in enumerate(self.purchase.purchaseLayouts.items()):
+        for number, (name, layout) in enumerate(layouts.items()):
             view = getattr(self.window, name)
             if view.model() is None:
                 view.setModel(QStandardItemModel(1, 3, view))
@@ -379,7 +383,7 @@ class ProjectSelectorTests(unittest.TestCase):
         app.processEvents()
         for name, widths in expected.items():
             header = getattr(self.window, name).horizontalHeader()
-            layout = self.purchase.purchaseLayouts[name]
+            layout = layouts[name]
             if layout.scaleColumns and layout.stretchField is None:
                 self.assertEqual(header.length(), max(500, header.parent().viewport().width()))
                 self.assertEqual(ElDBDataProj.columnWidths(self.factory, layout.settingsKey),
@@ -395,6 +399,7 @@ class ProjectSelectorTests(unittest.TestCase):
         other = MainWindow(self.factory, self.config)
         self.addCleanup(other.languageManager.close)
         self.addCleanup(other.close)
+        other_layouts = {**other.purchaseWindow.purchaseLayouts, **other.purchaseWindow.ordersUi.layouts}
         for name, widths in expected.items():
             view = getattr(other, name)
             if view.model() is None:
@@ -402,7 +407,7 @@ class ProjectSelectorTests(unittest.TestCase):
         app.processEvents()
         for name, widths in expected.items():
             header = getattr(other, name).horizontalHeader()
-            layout = self.purchase.purchaseLayouts[name]
+            layout = other_layouts[name]
             if layout.scaleColumns and layout.stretchField is None:
                 self.assertEqual(header.length(), max(500, header.parent().viewport().width()))
                 self.assertEqual(ElDBDataProj.columnWidths(self.factory, layout.settingsKey),

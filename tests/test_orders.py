@@ -48,9 +48,9 @@ class OrdersTests(unittest.TestCase):
         self.store = OrdersDataStore(self.factory.scheme)
 
     def controller(self):
-        """Build the purchase controller on the generated main form.
+        """Build the order controller through the generated purchase page.
 
-        @return [PurchaseWindow] Controller with its window registered for cleanup.
+        @return [OrderProcessing] Order controller with its owning purchase window registered for cleanup.
         """
         window = QMainWindow()
         ui = Ui_MainWindow()
@@ -58,7 +58,8 @@ class OrdersTests(unittest.TestCase):
         for name, widget in vars(ui).items():
             setattr(window, name, widget)
         self.addCleanup(window.close)
-        return PurchaseWindow(self.factory, window)
+        window.purchaseWindow = PurchaseWindow(self.factory, window)
+        return window.purchaseWindow.ordersUi
 
     def test_creation_defaults_and_reopen(self):
         """Persist external numbers as text with status and UTC creation dates.
@@ -168,6 +169,30 @@ class OrdersTests(unittest.TestCase):
         self.assertEqual(controller.ordersModel.rowCount(), 0)
         self.assertEqual(controller.orderDetailsModel.rowCount(), 0)
 
+    def test_purchase_database_switch_clears_order_selection_with_reused_ids(self):
+        """Switch through the purchase owner when both databases reuse an order ID.
+
+        @return [None] Verify new persistence/layout owners and discard the old order details.
+        """
+        order_id = self.store.create(self.market_id, 'OLD')
+        controller = self.controller()
+        controller.refreshOrders(order_id)
+        self.assertEqual(controller.orderDetailsModel.item(1, 1).text(), 'OLD')
+        other = DBFactory(str(self.root / 'other-selected.sqlite'))
+        self.addCleanup(other.disconnect)
+        market_id = MarketsDataStore(other.scheme).save(None, 'Other shop', '', '')
+        other_id = OrdersDataStore(other.scheme).create(market_id, 'NEW')
+        self.assertEqual(order_id, other_id)
+        controller.ui.purchaseWindow.setFactory(other)
+        self.assertIs(controller.factory, other)
+        self.assertEqual(controller.ordersModel.item(0, 1).text(), 'NEW')
+        self.assertFalse(controller.ui.cur_order_tbl.currentIndex().isValid())
+        self.assertEqual(controller.orderDetailsModel.rowCount(), 0)
+        self.assertFalse(controller.ui.order_open_cmd.isEnabled())
+        controller.ui.cur_order_tbl.setCurrentIndex(controller.ordersModel.index(0, 0))
+        self.assertEqual(controller.orderDetailsModel.item(0, 1).text(), 'Other shop')
+        self.assertEqual(controller.orderDetailsModel.item(1, 1).text(), 'NEW')
+
     def test_migration_preserves_shops_and_existing_orders(self):
         """Upgrade version 16, then safely retry without dropping saved orders.
 
@@ -225,13 +250,13 @@ class OrdersTests(unittest.TestCase):
         controller.ui.config = config
         controller.refreshOrders(order_id)
         expected_url = 'https://example.com/order/0012"A";$test'
-        with patch('ElPurchaseWindow.QProcess.startDetached', return_value=(True, 123)) as launch:
+        with patch('ElOrderProcessing.QProcess.startDetached', return_value=(True, 123)) as launch:
             controller.ui.order_open_cmd.click()
         launch.assert_called_once_with('/tmp/Browser executable', ['--new-window', expected_url, '--label', 'two words'])
         # Read the current shop template on each click instead of stale list data.
         self.markets.save(self.market_id, 'Components shop', '', '', order_url='https://new.example/{order_id:s/ //}')
         config.set_value('browser_params', '--new-window')
-        with patch('ElPurchaseWindow.QProcess.startDetached', return_value=(True, 124)) as launch:
+        with patch('ElOrderProcessing.QProcess.startDetached', return_value=(True, 124)) as launch:
             controller.openOrder()
         launch.assert_called_once_with('/tmp/Browser executable', ['--new-window', expected_url.replace('https://example.com/order/', 'https://new.example/')])
         bundle = self.root / 'Browser.app'
@@ -242,8 +267,8 @@ class OrdersTests(unittest.TestCase):
         with (contents / 'Info.plist').open('wb') as source:
             plistlib.dump({'CFBundleExecutable': executable.name}, source)
         config.set_value('browser_path', str(bundle))
-        with patch('ElPurchaseWindow.sys.platform', 'darwin'), \
-                patch('ElPurchaseWindow.QProcess.startDetached', return_value=(True, 125)) as launch:
+        with patch('ElOrderProcessing.sys.platform', 'darwin'), \
+                patch('ElOrderProcessing.QProcess.startDetached', return_value=(True, 125)) as launch:
             controller.openOrder()
         self.assertEqual(launch.call_args.args[0], str(executable))
         self.assertEqual(launch.call_args.args[1], ['--new-window', expected_url.replace('https://example.com/order/', 'https://new.example/')])
@@ -267,18 +292,18 @@ class OrdersTests(unittest.TestCase):
         controller = self.controller()
         controller.ui.config = config
         controller.refreshOrders(order_id)
-        with patch('ElPurchaseWindow.sys.platform', 'darwin'), \
-                patch('ElPurchaseWindow.QProcess.startDetached', return_value=(True, 123)) as launch, \
-                self.assertLogs('ElPurchaseWindow', level='INFO') as logs:
+        with patch('ElOrderProcessing.sys.platform', 'darwin'), \
+                patch('ElOrderProcessing.QProcess.startDetached', return_value=(True, 123)) as launch, \
+                self.assertLogs('ElOrderProcessing', level='INFO') as logs:
             controller.openOrder()
         launch.assert_called_once_with(str(executable), ['https://example.com/00123'])
         self.assertIn(str(executable), logs.output[0])
         self.assertIn('https://example.com/00123', logs.output[0])
         executable.unlink()
-        with patch('ElPurchaseWindow.sys.platform', 'darwin'), \
-                patch('ElPurchaseWindow.QProcess.startDetached') as launch, \
+        with patch('ElOrderProcessing.sys.platform', 'darwin'), \
+                patch('ElOrderProcessing.QProcess.startDetached') as launch, \
                 patch.object(QMessageBox, 'critical') as error, \
-                self.assertLogs('ElPurchaseWindow', level='ERROR'):
+                self.assertLogs('ElOrderProcessing', level='ERROR'):
             controller.openOrder()
         launch.assert_not_called()
         error.assert_called_once()
@@ -299,16 +324,16 @@ class OrdersTests(unittest.TestCase):
                 if name != 'missing browser':
                     config.set_value('browser_path', '/tmp/Browser')
                 self.markets.save(self.market_id, 'Shop', '', '', order_url=template)
-                with patch('ElPurchaseWindow.QProcess.startDetached') as launch, \
+                with patch('ElOrderProcessing.QProcess.startDetached') as launch, \
                         patch.object(QMessageBox, 'critical') as error, \
-                        self.assertLogs('ElPurchaseWindow', level='ERROR'):
+                        self.assertLogs('ElOrderProcessing', level='ERROR'):
                     controller.openOrder()
                 launch.assert_not_called()
                 error.assert_called_once()
         self.markets.delete(self.market_id)
-        with patch('ElPurchaseWindow.QProcess.startDetached') as launch, \
+        with patch('ElOrderProcessing.QProcess.startDetached') as launch, \
                 patch.object(QMessageBox, 'critical') as error, \
-                self.assertLogs('ElPurchaseWindow', level='ERROR'):
+                self.assertLogs('ElOrderProcessing', level='ERROR'):
             controller.openOrder()
         launch.assert_not_called()
         error.assert_called_once()
@@ -336,9 +361,9 @@ class OrdersTests(unittest.TestCase):
             with self.subTest(platform=platform):
                 config.set_value('browser_path', path)
                 config.set_value('browser_params', params)
-                with patch('ElPurchaseWindow.sys.platform', platform), \
-                        patch('ElPurchaseWindow.QProcess.startDetached', return_value=(True, 123)) as launch, \
-                        self.assertLogs('ElPurchaseWindow', level='INFO') as logs:
+                with patch('ElOrderProcessing.sys.platform', platform), \
+                        patch('ElOrderProcessing.QProcess.startDetached', return_value=(True, 123)) as launch, \
+                        self.assertLogs('ElOrderProcessing', level='INFO') as logs:
                     controller.openOrder()
                 launch.assert_called_once_with(path, arguments)
                 self.assertIn('platform=' + platform, logs.output[0])

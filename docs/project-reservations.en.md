@@ -126,7 +126,10 @@ Fixed preferences use separate keys, `cur_order_tbl_fixed` and
 `order_detail_tbl_fixed`, so earlier proportions are never interpreted as pixels.
 
 `PurchaseWindow` in `ElPurchaseWindow.py` owns purchase models, editors, card saving,
-translations and table preferences. `ProjWindow` signals reservation changes through
+translations and purchase table preferences. `OrderProcessing` in
+`ElOrderProcessing.py` owns order models, commands and table preferences. Switching
+databases updates both controllers and clears their previous selections.
+`ProjWindow` signals reservation changes through
 `reservationsChanged`; `partSaved` refreshes project matches after card creation.
 Shared table sizing lives in `ElTableLayout.py` (`SimpleTableLayout`).
 

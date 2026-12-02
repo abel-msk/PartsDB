@@ -1,21 +1,20 @@
+"""Order models, lifecycle controls, browser launch and table layout management."""
 import sys
 
-from ElData.ElDBDataOrders import OrdersDataStore
-from PyQt6.QtGui import QStandardItem, QStandardItemModel, QRegularExpressionValidator
-from PyQt6.QtWidgets import QAbstractItemView, QMessageBox, QStyledItemDelegate, QComboBox, QLineEdit, QDialog, QBoxLayout, QSizePolicy
-from PyQt6.QtCore import QObject, Qt, pyqtSignal, QRegularExpression, QProcess, QEvent
+from PyQt6.QtGui import QStandardItem, QStandardItemModel
+from PyQt6.QtWidgets import QAbstractItemView, QMessageBox, QDialog, QBoxLayout, QSizePolicy
+from PyQt6.QtCore import QObject, Qt, QProcess, QEvent
 
-from ElWindowTexts import (purchaseWindowTexts, purchaseHeaders, purchaseProjectHeaders,
-                           purchasePropertyHeaders, purchaseSectionText, purchaseSaveErrorText,
-                           orderHeaders, orderDetailLabels, orderStatusText, projectImportDateText, orderOpenErrorText)
 import ElCommon
+from ElData.ElDBDataOrders import OrdersDataStore
 from ElOrderDialog import OrderDialog
-from ElConstants import (CATALOG_READONLY_FIELDS, MATCHING_NUMBER_PATTERN,
-                         PURCHASE_TABLE_COLUMNS, ORDER_DETAIL_FIELDS)
-from ElConstants import CONFIG_BROWSER_PATH, CONFIG_BROWSER_PARAMS, DEFAULT_BROWSER_PARAMS, ORDER_TABLE_COLUMNS
+from ElConstants import (ORDER_DETAIL_FIELDS, ORDER_TABLE_COLUMNS, CONFIG_BROWSER_PATH,
+                         CONFIG_BROWSER_PARAMS, DEFAULT_BROWSER_PARAMS)
 from ElBrowserLaunch import browserCommand, browserCommandText
-from ElTranslations import translate, defaultHeaderText
+from ElTranslations import translate
 from ElTableLayout import SimpleTableLayout
+from ElWindowTexts import (purchasePropertyHeaders, orderHeaders, orderDetailLabels,
+                           orderStatusText, projectImportDateText, orderOpenErrorText)
 
 logger = ElCommon.setLogger(__name__)
 
@@ -54,6 +53,8 @@ class OrderProcessing(QObject):
             view.verticalHeader().hide()
         window.cur_order_tbl.setSortingEnabled(True)
         window.cur_order_tbl.selectionModel().currentChanged.connect(self.selectOrder)
+        window.start_order_cmd.clicked.connect(self.startOrder)
+        window.order_open_cmd.clicked.connect(self.openOrder)
 
         self.layouts = {
             name: SimpleTableLayout(getattr(window, name), factory, name, fields, scale_columns=True)
@@ -99,6 +100,24 @@ class OrderProcessing(QObject):
             self.updateOrderButtonsLayout()
         return super().eventFilter(watched, event)
 
+    def setFactory(self, factory):
+        """Switch order data and table preferences without carrying selection across databases.
+
+        @param factory [DBFactory] New active catalog factory.
+        @return [None] Load the new database's orders and clear details from the previous database.
+        """
+        logger.debug('Switching order database')
+        self.factory = factory
+        self.ordersStore = OrdersDataStore(factory.scheme)
+        self.ui.cur_order_tbl.clearSelection()
+        self.ui.cur_order_tbl.setCurrentIndex(self.ordersModel.index(-1, -1))
+        self.ordersModel.clear()
+        self.ordersModel.setHorizontalHeaderLabels(orderHeaders())
+        for layout in self.layouts.values():
+            layout.setFactory(factory)
+        self.refreshOrders()
+        logger.debug('Order database switched: rows=%s', self.ordersModel.rowCount())
+
     def retranslate(self):
         """Translate headers and selected order details without changing persisted data.
 
@@ -107,36 +126,6 @@ class OrderProcessing(QObject):
         self.ordersModel.setHorizontalHeaderLabels(orderHeaders())
         self.orderDetailsModel.setHorizontalHeaderLabels(purchasePropertyHeaders())
         self.selectOrder(self.ui.cur_order_tbl.currentIndex())
-
-    def refreshOrders(self, selected_id=None):
-        """Populate current orders while restoring the selected internal identity.
-
-        @param selected_id [int, None] Newly created order; None preserves the current selection.
-        @return [None] Update visible shop names and order numbers only.
-        """
-        view = self.ui.cur_order_tbl
-        selected = view.currentIndex().siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
-        if selected_id is None and selected:
-            selected_id = selected['id']
-        rows = self.ordersStore.orders()
-        view.setSortingEnabled(False)
-        self.ordersModel.clear()
-        self.ordersModel.setHorizontalHeaderLabels(orderHeaders())
-        for order in rows:
-            items = [QStandardItem(order[field]) for field in ('market_name', 'order_number')]
-            for item in items:
-                item.setEditable(False)
-            items[0].setData(order, Qt.ItemDataRole.UserRole)
-            self.ordersModel.appendRow(items)
-        view.setSortingEnabled(True)
-        for row in range(self.ordersModel.rowCount()):
-            index = self.ordersModel.index(row, 0)
-            if index.data(Qt.ItemDataRole.UserRole)['id'] == selected_id:
-                view.setCurrentIndex(index)
-                break
-        self.selectOrder(view.currentIndex())
-        self.purchaseLayouts['cur_order_tbl'].schedule()
-        logger.debug('Current orders refreshed: count=%s selected=%s', len(rows), selected_id)
 
     def startOrder(self):
         """Open order creation and select the new persisted order after acceptance.
@@ -237,7 +226,6 @@ class OrderProcessing(QObject):
             for item in items:
                 item.setEditable(False)
             self.orderDetailsModel.appendRow(items)
-        if hasattr(self, 'purchaseLayouts'):
-            self.purchaseLayouts['order_detail_tbl'].schedule()
+        self.layouts['order_detail_tbl'].schedule()
         self.ui.order_open_cmd.setEnabled(order is not None)
         logger.debug('Order details selected: id=%s', order['id'] if order else None)
