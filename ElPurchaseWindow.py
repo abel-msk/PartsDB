@@ -205,7 +205,6 @@ class PurchaseWindow(QObject):
         """Refresh purchases when their tab opens. @param index [int] Current tab index."""
         if self.ui.view.widget(index) is self.ui.purchases_tab:
             self.refreshPurchases()
-            self.ordersUi.refreshOrders()
 
     def refreshPurchases(self):
         """Populate the cross-project purchase totals. @return [None] Retain source IDs in UserRole."""

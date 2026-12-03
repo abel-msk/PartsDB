@@ -3,7 +3,7 @@ from PyQt6.QtCore import QT_TRANSLATE_NOOP
 from ElTranslations import TranslatedAction as QAction
 from ElTranslations import LanguageManager
 from ElWindowTexts import mainWindowTexts
-from ElConstants import PROJECT_RIGHT_DEFAULT_WIDTH, CONFIG_PURCHASE_RIGHT_WIDTH
+from ElConstants import PROJECT_RIGHT_DEFAULT_WIDTH, CONFIG_PURCHASE_RIGHT_WIDTH, CONFIG_ORDER_RIGHT_WIDTH
 from PyQt6.QtGui import QActionGroup
 import logging
 import os
@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import QApplication, QWidget, QMainWindow, QInputDialog, QM
 
 import urllib.parse
 import ElConfig
-from ElData import ElDBScheme
+from ElData import ElDBScheme, ElDBDataParts
 import ElCommon
 import ElTypesTree
 import constants
@@ -99,6 +99,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.config: ElConfig = config
         self._project_width_restored = False
         self._purchase_width_restored = False
+        self._order_width_restored = False
         self.factory: DBFactory = dbFactory
 
         self.procFactory: ProcessFactory = ProcessFactory()
@@ -137,6 +138,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.purchaseWindow = PurchaseWindow(self.factory, self)
         self.projWindow.reservationsChanged.connect(self.purchaseWindow.refreshReservationTotals)
         self.purchaseWindow.partSaved.connect(self.projWindow.refreshMatching)
+        self.purchaseWindow.ordersUi.partReceived.connect(self.projWindow.rematchReceivedPart)
+        self.purchaseWindow.ordersUi.catalogSelectionRequested.connect(self.selectReceivedCatalogPart)
         self.projectImports = ProjectImports(self)
 
         self._defineMenu_()
@@ -148,6 +151,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self.view.setCurrentIndex(active_tab)
         self.view.currentChanged.connect(self.restoreProjectWidth)
         self.view.currentChanged.connect(lambda _index: QtCore.QTimer.singleShot(0, self.restorePurchaseWidth))
+        self.view.currentChanged.connect(lambda _index: QtCore.QTimer.singleShot(0, self.restoreOrderWidth))
 
     def changeEvent(self, event):
         super().changeEvent(event)
@@ -394,11 +398,38 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self.projectImports.refresh_plugins()
             self.projWindow.refresh()
 
-    def onTreeSelect(self, theType: Type, thePart:Part=None):
+    def selectReceivedCatalogPart(self, part_id):
+        """Select the received card's section and row after the delivery transaction commits.
+
+        @param part_id [int] Existing received catalog identity.
+        @return [None] Reload the selected section, clear search and select the exact card.
         """
-        Process event when Type selected.  Redrew parts table with this types parts
-        :param theType:
-        :return:
+        card = ElDBDataParts.matchingPart(self.factory, part_id)
+        if card is None:
+            logger.debug('Received catalog selection skipped: missing part=%s', part_id)
+            return
+        if self.typesTree.rootNode is None:
+            self.typesTree.load()
+        item = self.typesTree.getItemByID(card['type_id'])
+        if item is None:
+            self.typesTree.load()
+            item = self.typesTree.getItemByID(card['type_id'])
+        if item is None:
+            logger.debug('Received catalog selection skipped: missing section=%s part=%s', card['type_id'], part_id)
+            return
+        part = self.factory.loadElementById(part_id)
+        index = self.types_tree_view.model().indexFromItem(item)
+        with QtCore.QSignalBlocker(self.types_tree_view.selectionModel()):
+            self.types_tree_view.setCurrentIndex(index)
+        self.typesTree.selectItem(item, part)
+        logger.debug('Received catalog section and card selected: section=%s part=%s', card['type_id'], part_id)
+
+    def onTreeSelect(self, theType: Type, thePart:Part=None):
+        """Load a selected catalog section and optionally select its received/requested card.
+
+        @param theType [Type] Selected catalog section.
+        @param thePart [Part, None] Optional card to select after loading the section.
+        @return [None] Clear search and focus the section's part table.
         """
         self.savedTreeSelection = self.typesTree.getSelectedIndex()
         self.typesTree.getSelectedIndex()
@@ -413,15 +444,20 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.partsTable.setFocus()
 
     def onPartSelect(self, thePart: Part):
-        """
-        Process event when part selected
-        :param thePart:
-        :return:
+        """Show selection feedback in the status bar.
+
+        @param thePart [Part] Selected stock card.
+        @return [None] Display the localized selection message.
         """
         # logger.debug("Got Event onClick. Type %s", thePart["part_num"])
         self.statusbar.showMessage(translate("PartsDB", 'Part selected.'), 2000)
 
     def onLoadPartsType(self, thePart:Part):
+        """Navigate from a requested stock card to its catalog section and row.
+
+        @param thePart [Part] Card whose current section should be selected.
+        @return [None] Select the section and card when its tree item exists.
+        """
         self.statusbar.showMessage(translate("PartsDB", 'Part selected.'), 2000)
         theType:Type = self.factory.getTypeByID(thePart["type_id"])
         logger.debug("Matched Types path = %s, name= %s", theType.path, theType.name)
@@ -611,6 +647,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                 right = self.purchase_spliter.sizes()[1]
                 self.config.set_value(CONFIG_PURCHASE_RIGHT_WIDTH, right, "window")
                 logger.debug('Purchase splitter width saved: right=%s', right)
+            if self._order_width_restored:
+                right = self.order_splitter.sizes()[1]
+                self.config.set_value(CONFIG_ORDER_RIGHT_WIDTH, right, "window")
+                logger.debug('Order splitter width saved: right=%s', right)
             self.config.set_value("active_tab", self.view.currentIndex(), "window")
 
             # (x, y) = self.location_on_the_screen()
@@ -746,9 +786,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         super().showEvent(event)
         QtCore.QTimer.singleShot(0, self.restoreProjectWidth)
         QtCore.QTimer.singleShot(0, self.restorePurchaseWidth)
+        QtCore.QTimer.singleShot(0, self.restoreOrderWidth)
 
     def restorePurchaseWidth(self, index=None):
-        """Restore the saved order-panel width when Purchases first becomes visible.
+        """Restore the saved purchase-detail width when Purchases first becomes visible.
 
         @param index [int, None] Optional tab index supplied by Qt; visibility decides whether to restore.
         @return [None] Preserve hidden-tab preferences and let the left pane absorb later window resizing.
@@ -767,12 +808,33 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.purchase_spliter.setStretchFactor(0, 1)
         self.purchase_spliter.setStretchFactor(1, 0)
         self.purchase_spliter.setSizes([available - right, right])
-        # Reflowing the command buttons can lower the pane's minimum width during this resize.
         self.frame_6.layout().activate()
         if self.purchase_spliter.sizes()[1] != right:
             self.purchase_spliter.setSizes([available - right, right])
         self._purchase_width_restored = True
         logger.debug('Purchase splitter width restored: sizes=%s', self.purchase_spliter.sizes())
+
+    def restoreOrderWidth(self, index=None):
+        """Restore the independent order-detail width after the Orders tab becomes visible.
+
+        @param index [int, None] Optional Qt tab index; visibility controls initialization.
+        @return [None] Preserve preferences for unvisited tabs and save only on exit.
+        """
+        if self._order_width_restored or not self.orders_tab.isVisible():
+            return
+        self.orders_tab.layout().activate()
+        available = max(0, self.order_splitter.width() - self.order_splitter.handleWidth())
+        if available == 0:
+            return
+        right = self.config.get_value(CONFIG_ORDER_RIGHT_WIDTH, "window") if self.config is not None else None
+        if type(right) is not int or right < 0:
+            right = self.order_splitter.sizes()[1]
+        right = min(right, available)
+        self.order_splitter.setStretchFactor(0, 1)
+        self.order_splitter.setStretchFactor(1, 0)
+        self.order_splitter.setSizes([available - right, right])
+        self._order_width_restored = True
+        logger.debug('Order splitter width restored: sizes=%s', self.order_splitter.sizes())
 
     def restoreProjectWidth(self, index=None):
         """Restore project navigation and matching panel widths after the tab becomes visible.

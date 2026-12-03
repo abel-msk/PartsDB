@@ -336,7 +336,7 @@ python tools/translations.py --update
 python tools/translations.py --check --compile
 ```
 
-Compilation requires Qt Linguist's `lrelease` (or `pyside6-lrelease`) on PATH or in Qt's binary folder.
+Compilation requires Qt Linguist's `lrelease` (or `pyside6-lrelease`) beside the selected Python executable, on PATH, or in Qt's binary folder. The bundled virtual environment does not need to be activated when running `build.sh`.
 `build.sh -b` checks and compiles the catalogs and bundles them together with Qt's Russian standard-dialog
 translations. The extractor supports Python 3.14, where pylupdate6 6.10.0 still relies on removed AST APIs.
 

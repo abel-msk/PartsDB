@@ -209,7 +209,7 @@ p, li { white-space: pre-wrap; }
       <translation>Завершить заказ</translation>
     </message>
     <message>
-      <source>Currnet Orders</source>
+      <source>Current orders</source>
       <translation>Текущие заказы</translation>
     </message>
     <message>
@@ -227,6 +227,14 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Electronic parts workbench</source>
       <translation>Склад электронных компонентов</translation>
+    </message>
+    <message>
+      <source>Enter part number</source>
+      <translation>Введите обозначение детали</translation>
+    </message>
+    <message>
+      <source>Found in Projects</source>
+      <translation>В проектах</translation>
     </message>
     <message>
       <source>Imported by</source>
@@ -249,24 +257,28 @@ p, li { white-space: pre-wrap; }
       <translation>Открыть приложение</translation>
     </message>
     <message>
-      <source>Open order</source>
-      <translation>Открыть заказ</translation>
+      <source>Open project</source>
+      <translation>Открыть проект</translation>
     </message>
     <message>
       <source>Order History</source>
       <translation>История заказов</translation>
     </message>
     <message>
-      <source>Order details</source>
-      <translation>Данные заказа</translation>
+      <source>Order by part</source>
+      <translation>Заказы по детали</translation>
     </message>
     <message>
       <source>Order selected part</source>
       <translation>Заказать выбранную деталь</translation>
     </message>
     <message>
-      <source>Part used in projects</source>
-      <translation>Деталь используется в проектах</translation>
+      <source>Ordered part</source>
+      <translation>Заказанная деталь</translation>
+    </message>
+    <message>
+      <source>Orders</source>
+      <translation>Заказы</translation>
     </message>
     <message>
       <source>Parts</source>
@@ -299,6 +311,10 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Property</source>
       <translation>Свойства</translation>
+    </message>
+    <message>
+      <source>Purchase by part</source>
+      <translation>Закупки по детали</translation>
     </message>
     <message>
       <source>Purchases</source>
@@ -349,8 +365,12 @@ p, li { white-space: pre-wrap; }
       <translation>Детали к закупке</translation>
     </message>
     <message>
-      <source>Track</source>
-      <translation>Отслеживать</translation>
+      <source>Track delivery</source>
+      <translation>Отследить доставку</translation>
+    </message>
+    <message>
+      <source>View order</source>
+      <translation>Просмотр заказа</translation>
     </message>
     <message>
       <source>_</source>
@@ -520,12 +540,20 @@ p, li { white-space: pre-wrap; }
       <translation>Перед созданием заказа добавьте магазин через Настройки → Магазины.</translation>
     </message>
     <message>
+      <source>Back</source>
+      <translation>Назад</translation>
+    </message>
+    <message>
       <source>Browser application bundle does not exist</source>
       <translation>Приложение браузера не существует</translation>
     </message>
     <message>
       <source>Browser application bundle has no executable</source>
       <translation>В приложении браузера не найден исполняемый файл</translation>
+    </message>
+    <message>
+      <source>Cancel</source>
+      <translation>Cancel</translation>
     </message>
     <message>
       <source>Cannot create order</source>
@@ -536,8 +564,20 @@ p, li { white-space: pre-wrap; }
       <translation>Не удалось открыть страницу заказа</translation>
     </message>
     <message>
+      <source>Cannot save part</source>
+      <translation>Не удалось сохранить деталь</translation>
+    </message>
+    <message>
+      <source>Cannot save part icon</source>
+      <translation>Не удалось сохранить иконку детали</translation>
+    </message>
+    <message>
       <source>Complete order</source>
       <translation>Завершить заказ</translation>
+    </message>
+    <message>
+      <source>Completed</source>
+      <translation>Завершён</translation>
     </message>
     <message>
       <source>Configure the browser in Setup → Shops</source>
@@ -556,6 +596,10 @@ p, li { white-space: pre-wrap; }
       <translation>Дата создания</translation>
     </message>
     <message>
+      <source>Delivered</source>
+      <translation>Доставлен</translation>
+    </message>
+    <message>
       <source>In progress</source>
       <translation>В работе</translation>
     </message>
@@ -564,8 +608,16 @@ p, li { white-space: pre-wrap; }
       <translation>Новый заказ</translation>
     </message>
     <message>
-      <source>Open order page</source>
-      <translation>Открыть страницу заказа</translation>
+      <source>Order changed; refresh the list</source>
+      <translation>Заказ изменился; обновите список</translation>
+    </message>
+    <message>
+      <source>Order is already closed</source>
+      <translation>Заказ уже закрыт</translation>
+    </message>
+    <message>
+      <source>Order no longer exists</source>
+      <translation>Заказ больше не существует</translation>
     </message>
     <message>
       <source>Order number</source>
@@ -574,6 +626,18 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Order number must not be empty</source>
       <translation>Номер заказа не должен быть пустым</translation>
+    </message>
+    <message>
+      <source>Order quantity</source>
+      <translation>Количество в заказе</translation>
+    </message>
+    <message>
+      <source>Order quantity must be a positive integer</source>
+      <translation>Количество в заказе должно быть положительным целым числом</translation>
+    </message>
+    <message>
+      <source>Revoked / deleted</source>
+      <translation>Отозван / удалён</translation>
     </message>
     <message>
       <source>Select an existing shop</source>
@@ -590,6 +654,10 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>The order shop no longer exists</source>
       <translation>Магазин этого заказа больше не существует</translation>
+    </message>
+    <message>
+      <source>Was the order delivered or revoked/deleted?</source>
+      <translation>Заказ доставлен или отозван/удалён?</translation>
     </message>
   </context>
   <context>

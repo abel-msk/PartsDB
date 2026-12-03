@@ -1,6 +1,10 @@
 """Catalog data access for basic component types and matching keys."""
 from dataclasses import dataclass
 
+import ElCommon
+
+logger = ElCommon.setLogger(__name__)
+
 from .ElDBScheme import ELEMENT_FLD_NAMES
 
 
@@ -193,3 +197,39 @@ def catalogFieldValue(field, value):
             raise ValueError('A finite number is required')
         return result
     return '' if value is None else str(value)
+
+
+def orderPartSnapshot(factory, purchase, type_id, pending):
+    """Capture the selected purchase without creating or modifying its stock card.
+
+    @param factory [DBFactory] Catalog; purchase [dict, None] Selected grouped requirement.
+    @param type_id [int, None] Draft section; pending [dict] Editable draft values.
+    @return [tuple[int, dict]] Optional catalog identity and a complete durable property snapshot.
+    """
+    if purchase is None:
+        return None, {}
+    part_id = purchase['part_id']
+    if part_id is not None:
+        part = factory.loadElementById(part_id)
+        data = {field: part[field] for field in ELEMENT_FLD_NAMES if field != 'id'}
+    else:
+        data = dict(part_num=purchase.get('model') or purchase.get('value_raw', ''),
+                    package=purchase.get('footprint', ''), type_id=type_id, icon='',
+                    description=purchase.get('description', ''))
+        headers = visibleHeaders(factory, type_id)
+        data.update({field: value for field, value in purchaseKeyValues(purchase, headers).items()
+                     if value not in ('', None)})
+        properties = purchase.get('properties', {})
+        for header in headers:
+            field = header['field_name']
+            value = properties.get(field, properties.get(header['display']))
+            if value not in ('', None):
+                data[field] = catalogFieldValue(field, value)
+        data.update(purchaseNominal(factory, purchase, type_id))
+        data.update({field: value for field, value in pending.items() if value not in ('', None) or field not in data})
+        from .ElDBDataUnits import UnitsDataStore
+        data = UnitsDataStore(factory.scheme).normalizePart(data)
+    data['_purchase_sources'] = [dict(source) for source in purchase.get('sources', [])]
+    logger.debug('Captured ordered purchase: part=%s type=%s fields=%s projects=%s',
+                 part_id, type_id, len(data), len(data['_purchase_sources']))
+    return part_id, data

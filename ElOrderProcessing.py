@@ -1,34 +1,123 @@
 """Order models, lifecycle controls, browser launch and table layout management."""
 import sys
+from pathlib import Path
 
-from PyQt6.QtGui import QStandardItem, QStandardItemModel
-from PyQt6.QtWidgets import QAbstractItemView, QMessageBox, QDialog, QBoxLayout, QSizePolicy
-from PyQt6.QtCore import QObject, Qt, QProcess, QEvent
+from PyQt6.QtGui import QStandardItem, QStandardItemModel, QColor
+from PyQt6.QtWidgets import QAbstractItemView, QMessageBox, QDialog, QHeaderView, QComboBox, QSpinBox, QLineEdit
+from PyQt6.QtCore import QObject, Qt, QProcess, QSignalBlocker, pyqtSignal
 
 import ElCommon
 from ElData.ElDBDataOrders import OrdersDataStore
+from ElData import ElDBDataParts, ElDBDataProj
+from ElCommonUI import PropertyValueDelegate
+from ElDefaultIcons import DefaultPartIcons
 from ElOrderDialog import OrderDialog
-from ElConstants import (ORDER_DETAIL_FIELDS, ORDER_TABLE_COLUMNS, CONFIG_BROWSER_PATH,
-                         CONFIG_BROWSER_PARAMS, DEFAULT_BROWSER_PARAMS)
+from ElConstants import (ORDER_TABLE_COLUMNS, ORDER_PROJECT_PART_FIELDS, CONFIG_BROWSER_PATH,
+                         CONFIG_BROWSER_PARAMS, DEFAULT_BROWSER_PARAMS, ORDER_QUANTITY_MAX,
+                         ORDER_STATUS_IN_PROGRESS, ORDER_STATUS_COLORS, ORDER_SORT_ROLE)
 from ElBrowserLaunch import browserCommand, browserCommandText
-from ElTranslations import translate
+from ElTranslations import translate, defaultHeaderText
 from ElTableLayout import SimpleTableLayout
-from ElWindowTexts import (purchasePropertyHeaders, orderHeaders, orderDetailLabels,
-                           orderStatusText, projectImportDateText, orderOpenErrorText)
+from ElWindowTexts import (orderHeaders,
+                           orderStatusText, projectImportDateText, orderOpenErrorText, orderWindowTexts,
+                           purchasePropertyHeaders, purchaseSectionText, iconDropErrorText,
+                           orderedProjectPartHeaders, orderQuantityText, orderErrorText, orderCompletionTexts)
 
 logger = ElCommon.setLogger(__name__)
 
 
+class OrderPartModel(QStandardItemModel):
+    """Persist edits to order-specific property values while keeping field captions protected.
+
+    @attr controller [OrderProcessing] Owner validating and saving edits to the selected order.
+    """
+
+    def __init__(self, controller):
+        """Bind persistence. @param controller [OrderProcessing] Owning order panel."""
+        super().__init__(0, 2, controller)
+        self.controller = controller
+
+    def setData(self, index, value, role=Qt.ItemDataRole.EditRole):
+        """Save edited values; delegate display and metadata changes to Qt.
+
+        @param index [QModelIndex] Target cell; value [object] Editor value; role [int] Qt role.
+        @return [bool] False for captions or rejected edits; True after a committed edit.
+        """
+        if role in (Qt.ItemDataRole.EditRole, Qt.ItemDataRole.CheckStateRole):
+            if self.controller.historySelected:
+                return False
+            if role == Qt.ItemDataRole.CheckStateRole:
+                value = value in (Qt.CheckState.Checked, Qt.CheckState.Checked.value)
+            return index.isValid() and index.column() == 1 and self.controller.savePartField(index, value)
+        return super().setData(index, value, role)
+
+
+class OrderPartDelegate(PropertyValueDelegate):
+    """Render order icons and edit section IDs and total quantities with constrained widgets.
+
+    @attr controller [OrderProcessing] Owner providing current sections and order details.
+    """
+
+    def createEditor(self, parent, option, index):
+        """Create section/quantity editors, otherwise use standard property editors.
+
+        @param parent [QWidget]; option [QStyleOptionViewItem]; index [QModelIndex] Value cell.
+        @return [QWidget] Editor appropriate for the selected field.
+        """
+        header, field = index.siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
+        if self.controller.historySelected:
+            return QLineEdit(parent)
+        if field == 'type_id':
+            editor = QComboBox(parent)
+            for type_id, path in ElDBDataParts.sectionPaths(self.controller.factory).items():
+                editor.addItem(path, type_id)
+            return editor
+        if field == 'order_quantity':
+            editor = QSpinBox(parent)
+            editor.setRange(1, ORDER_QUANTITY_MAX)
+            return editor
+        return super().createEditor(parent, option, index)
+
+    def setEditorData(self, editor, index):
+        """Restore internal section IDs or public values. @param editor [QWidget]; index [QModelIndex]."""
+        if isinstance(editor, QComboBox):
+            editor.setCurrentIndex(editor.findData(self.controller.selectedPartData.get('type_id')))
+        else:
+            super().setEditorData(editor, index)
+
+    def setModelData(self, editor, model, index):
+        """Commit typed values. @param editor [QWidget]; model [OrderPartModel]; index [QModelIndex]."""
+        if isinstance(editor, QComboBox):
+            model.setData(index, editor.currentData())
+        else:
+            super().setModelData(editor, model, index)
+
+    def acceptsDrop(self, index):
+        """Reject history icon changes. @param index [QModelIndex]. @return [bool] Active-order icon target."""
+        return not self.controller.historySelected and super().acceptsDrop(index)
+
+
 class OrderProcessing(QObject):
-    """Manage order models, selection, browser actions and table layouts for the purchase page.
+    """Manage order models, selection, browser actions and table layouts for the Orders tab.
 
     @attr factory [DBFactory] Active catalog connection.
     @attr ui [MainWindow] Owner supplying order widgets.
     @attr ordersStore [OrdersDataStore] Order persistence facade.
     @attr ordersModel [QStandardItemModel] Current order rows with hidden identities.
-    @attr orderDetailsModel [QStandardItemModel] Selected order's visible properties.
+    @attr historyModel [QStandardItemModel] Closed orders, initially sorted by raw creation timestamp.
+    @attr selectedOrder [dict, None] Selected current or historical order.
+    @attr historySelected [bool] Whether detail editors permit copying only.
+    @attr orderedPartModel [QStandardItemModel] Selected order's part fields and icon metadata.
+    @attr selectedPartData [dict] Saved part snapshot used by section editors.
+    @attr partDelegate [PropertyValueDelegate] Icon rendering and deferred image drops.
+    @attr projectSources [list[dict]] Immutable requirements of the selected order.
+    @attr projectPartsModel [QStandardItemModel] Selected project's keys, quantities and references.
     @attr layouts [dict[str, SimpleTableLayout]] Table sizing and saved width settings.
+    @attr partReceived [pyqtBoundSignal] Recompute matching after committed catalog receipt.
+    @attr catalogSelectionRequested [pyqtBoundSignal] Select the received catalog section and card.
     """
+    partReceived = pyqtSignal(int)
+    catalogSelectionRequested = pyqtSignal(int)
 
     def __init__(self, factory, window):
         """Attach order models and infer their layout policies from table names.
@@ -42,90 +131,126 @@ class OrderProcessing(QObject):
         self.factory = factory
         self.ui = window
         self.ordersStore = OrdersDataStore(factory.scheme)
-        self.ordersModel = QStandardItemModel(0, 2, self)
-        self.orderDetailsModel = QStandardItemModel(0, 2, self)
-        for view, model in ((window.cur_order_tbl, self.ordersModel),
-                            (window.order_detail_tbl, self.orderDetailsModel)):
-            view.setModel(model)
-            view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-            view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-            view.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-            view.verticalHeader().hide()
+        self.selectedOrder = None
+        self.historySelected = False
+        self.ordersModel = QStandardItemModel(0, len(ORDER_TABLE_COLUMNS['cur_order_tbl']), self)
+        self.ordersModel.setSortRole(ORDER_SORT_ROLE)
+        view = window.cur_order_tbl
+        view.setModel(self.ordersModel)
+        view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        view.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        view.verticalHeader().hide()
         window.cur_order_tbl.setSortingEnabled(True)
         window.cur_order_tbl.selectionModel().currentChanged.connect(self.selectOrder)
+        self.historyModel = QStandardItemModel(0, len(ORDER_TABLE_COLUMNS['hist_order_tbl']), self)
+        self.historyModel.setSortRole(ORDER_SORT_ROLE)
+        history = window.hist_order_tbl
+        history.setModel(self.historyModel)
+        history.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        history.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        history.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        history.verticalHeader().hide()
+        history.setSortingEnabled(True)
+        history.selectionModel().currentChanged.connect(self.selectHistoryOrder)
+        window.order_complete_cmd.clicked.connect(self.completeOrder)
+        window.order_complete_cmd.setEnabled(False)
         window.start_order_cmd.clicked.connect(self.startOrder)
-        window.order_open_cmd.clicked.connect(self.openOrder)
-
+        window.view_order_cmd.clicked.connect(self.openOrder)
+        self.selectedPartData = {}
+        self.orderedPartModel = OrderPartModel(self)
+        details = window.ordered_detail_tbl
+        details.setModel(self.orderedPartModel)
+        details.setSortingEnabled(False)
+        details.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed)
+        details.verticalHeader().hide()
+        details.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.partDelegate = OrderPartDelegate(details, iconsDir=factory.getIconsDir(),
+            defaultIcons=DefaultPartIcons(factory), dropColumn=1, onDrop=self.setDroppedPartIcon)
+        self.partDelegate.controller = self
+        details.setItemDelegateForColumn(1, self.partDelegate)
+        self.partDelegate.dropFailed.connect(self.partIconError)
+        self.projectSources = []
+        self.projectPartsModel = QStandardItemModel(0, 2, self)
+        window.parts_by_project.setModel(self.projectPartsModel)
+        window.parts_by_project.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        window.parts_by_project.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        window.parts_by_project.verticalHeader().hide()
+        window.proj_selector.currentIndexChanged.connect(self.selectProject)
+        window.ord_proj_open_cmd.clicked.connect(self.openSelectedProject)
+        window.ord_proj_open_cmd.setEnabled(False)
         self.layouts = {
             name: SimpleTableLayout(getattr(window, name), factory, name, fields, scale_columns=True)
             for name, fields in ORDER_TABLE_COLUMNS.items()
         }
-        window.horizontalLayout_7.itemAt(0).spacerItem().changeSize(
-            0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        window.frame_6.installEventFilter(self)
-        self.updateOrderButtonsLayout()
+        window.view.currentChanged.connect(self.onOrderTabSelected)
         logger.debug('Order table layouts initialized: tables=%s', list(self.layouts))
 
-    def updateOrderButtonsLayout(self):
-        """Stack order commands when a horizontal row would prevent panel shrinking.
+    def onOrderTabSelected(self, index):
+        """Refresh order rows when the Orders tab opens.
 
-        @return [None] Keep buttons accessible and restore the row when enough width is available.
+        @param index [int] Current main-tab index emitted by Qt.
+        @return [None] Preserve current order selection while loading persisted updates.
         """
-        layout = self.ui.horizontalLayout_7
-        margins = layout.contentsMargins()
-        outer = self.ui.verticalLayout_4.contentsMargins()
-        buttons = [layout.itemAt(index).widget() for index in range(layout.count())
-                   if layout.itemAt(index).widget() is not None]
-        required = (sum(button.minimumSizeHint().width() for button in buttons)
-                    + max(0, layout.spacing()) * (layout.count() - 1)
-                    + margins.left() + margins.right() + outer.left() + outer.right()
-                    + self.ui.frame_6.frameWidth() * 2)
-        narrow = self.ui.frame_6.width() < required
-        direction = QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight
-        if layout.direction() != direction:
-            layout.setDirection(direction)
-            logger.debug('Order commands rearranged: panel_width=%s row_width=%s stacked=%s',
-                         self.ui.frame_6.width(), required, narrow)
-
-    def eventFilter(self, watched, event):
-        """Reflow order buttons after panel geometry or translated label sizes change.
-
-        @param watched [QObject] Event source; only the order panel is handled.
-        @param event [QEvent] Resize, Show or LayoutRequest triggers geometry adjustment.
-        @return [bool] Preserve Qt's normal event handling.
-        """
-        window = getattr(self, 'ui', None)
-        if (window is not None and watched is getattr(window, 'frame_6', None)
-                and event.type() in (QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.LayoutRequest)):
-            self.updateOrderButtonsLayout()
-        return super().eventFilter(watched, event)
+        if self.ui.view.widget(index) is self.ui.orders_tab:
+            self.refreshOrders()
 
     def setFactory(self, factory):
         """Switch order data and table preferences without carrying selection across databases.
 
         @param factory [DBFactory] New active catalog factory.
-        @return [None] Load the new database's orders and clear details from the previous database.
+        @return [None] Load the new database's orders and discard the previous selection.
         """
         logger.debug('Switching order database')
         self.factory = factory
         self.ordersStore = OrdersDataStore(factory.scheme)
+        self.selectedOrder = None
+        self.historySelected = False
+        self.ui.hist_order_tbl.clearSelection()
+        self.ui.hist_order_tbl.setCurrentIndex(self.historyModel.index(-1, -1))
+        self.historyModel.clear()
+        self.historyModel.setHorizontalHeaderLabels(orderHeaders())
+        self.partDelegate.iconsDir = factory.getIconsDir()
+        self.partDelegate.defaultIcons = DefaultPartIcons(factory)
+        self.partDelegate.clearCache()
         self.ui.cur_order_tbl.clearSelection()
         self.ui.cur_order_tbl.setCurrentIndex(self.ordersModel.index(-1, -1))
         self.ordersModel.clear()
         self.ordersModel.setHorizontalHeaderLabels(orderHeaders())
+        self.showOrderProjects(None)
         for layout in self.layouts.values():
             layout.setFactory(factory)
         self.refreshOrders()
         logger.debug('Order database switched: rows=%s', self.ordersModel.rowCount())
 
     def retranslate(self):
-        """Translate headers and selected order details without changing persisted data.
+        """Translate all visible order fields without changing persisted data.
 
         @return [None] Refresh the current-language table labels.
         """
-        self.ordersModel.setHorizontalHeaderLabels(orderHeaders())
-        self.orderDetailsModel.setHorizontalHeaderLabels(purchasePropertyHeaders())
-        self.selectOrder(self.ui.cur_order_tbl.currentIndex())
+        orderWindowTexts(self.ui)
+        for name, model in (('cur_order_tbl', self.ordersModel), ('hist_order_tbl', self.historyModel)):
+            view = getattr(self.ui, name)
+            sorting = view.isSortingEnabled()
+            view.setSortingEnabled(False)
+            model.setHorizontalHeaderLabels(orderHeaders())
+            for row in range(model.rowCount()):
+                order = model.item(row, 0).data(Qt.ItemDataRole.UserRole)
+                for column, value in enumerate(self.orderDisplayValues(order)):
+                    item = model.item(row, column)
+                    item.setText(value)
+                    if ORDER_TABLE_COLUMNS[name][column] == 'quantity':
+                        item.setData(order['quantity'], Qt.ItemDataRole.DisplayRole)
+            view.setSortingEnabled(sorting)
+            self.layouts[name].schedule()
+        self.retranslatePartProperties()
+        self.projectPartsModel.setHorizontalHeaderLabels(purchasePropertyHeaders())
+        labels = dict(zip(ORDER_PROJECT_PART_FIELDS, orderedProjectPartHeaders()))
+        for row in range(self.projectPartsModel.rowCount()):
+            item = self.projectPartsModel.item(row, 0)
+            item.setText(labels[item.data(Qt.ItemDataRole.UserRole)])
+        self.layouts['parts_by_project'].schedule()
+        logger.debug('Order captions and values translated: rows=%s', self.ordersModel.rowCount())
 
     def startOrder(self):
         """Open order creation and select the new persisted order after acceptance.
@@ -133,11 +258,17 @@ class OrderProcessing(QObject):
         @return [None] Leave current orders unchanged when creation is cancelled.
         """
         logger.debug('Starting order creation')
-        dialog = OrderDialog(self.factory.scheme, self.ui)
+        purchase = getattr(self.ui, 'purchaseWindow', None)
+        part_id, data = ElDBDataParts.orderPartSnapshot(self.factory,
+            purchase.purchaseDraftSource if purchase is not None else None,
+            purchase.purchaseDraftType if purchase is not None else None,
+            purchase.purchaseDraftValues() if purchase is not None else {})
+        dialog = OrderDialog(self.factory.scheme, self.ui, part_id=part_id, part_data=data)
         try:
             if dialog.exec() == QDialog.DialogCode.Accepted:
                 self.refreshOrders(dialog.orderId)
-                self.ui.toolBox_2.setCurrentWidget(self.ui.cur_order_tab_2)
+                self.ui.view.setCurrentWidget(self.ui.orders_tab)
+                self.ui.toolBox_3.setCurrentWidget(self.ui.cur_order_tab)
             else:
                 logger.debug('Order creation cancelled from purchases')
         finally:
@@ -148,7 +279,7 @@ class OrderProcessing(QObject):
 
         @return [None] Report missing configuration or launch errors without changing orders.
         """
-        selected = self.ui.cur_order_tbl.currentIndex().siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
+        selected = self.selectedOrder
         if not selected:
             logger.debug('Order page opening skipped: no order selected')
             return
@@ -174,58 +305,298 @@ class OrderProcessing(QObject):
             logger.exception('Could not open order page: order=%s', selected['id'])
             QMessageBox.critical(self.ui, translate('Orders', 'Cannot open order page'), orderOpenErrorText(str(exc)))
 
-    def refreshOrders(self, selected_id=None):
-        """Populate current orders while restoring the selected internal identity.
+    def orderDisplayValues(self, order):
+        """Format public order values using the current interface language and date locale.
 
-        @param selected_id [int, None] Newly created order; None preserves the current selection.
-        @return [None] Update visible shop names and order numbers only.
+        @param order [dict] Persisted order fields, including internal identity metadata.
+        @return [tuple[str]] Values in the current-order table's stable column order.
         """
-        view = self.ui.cur_order_tbl
-        selected = view.currentIndex().siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
-        if selected_id is None and selected:
-            selected_id = selected['id']
+        manager = getattr(self.ui, 'languageManager', None)
+        values = dict(order)
+        values['status'] = orderStatusText(order['status'])
+        values['created_at'] = projectImportDateText(order['created_at'], manager.locale() if manager else None)
+        return tuple(str(values[field]) for field in ORDER_TABLE_COLUMNS['cur_order_tbl'])
+
+    def refreshOrders(self, selected_id=None):
+        """Populate active/history tables and restore selection by internal identity.
+
+        @param selected_id [int, None] Explicit order; None retains the selected order.
+        @return [None] Sort history by raw creation date descending and keep identities hidden.
+        """
+        if selected_id is None and self.selectedOrder:
+            selected_id = self.selectedOrder['id']
         rows = self.ordersStore.orders()
-        view.setSortingEnabled(False)
-        self.ordersModel.clear()
-        self.ordersModel.setHorizontalHeaderLabels(orderHeaders())
-        for order in rows:
-            items = [QStandardItem(order[field]) for field in ('market_name', 'order_number')]
-            for item in items:
-                item.setEditable(False)
-            items[0].setData(order, Qt.ItemDataRole.UserRole)
-            self.ordersModel.appendRow(items)
-        view.setSortingEnabled(True)
-        for row in range(self.ordersModel.rowCount()):
-            index = self.ordersModel.index(row, 0)
-            if index.data(Qt.ItemDataRole.UserRole)['id'] == selected_id:
-                view.setCurrentIndex(index)
-                break
-        self.selectOrder(view.currentIndex())
-        self.layouts['cur_order_tbl'].schedule()
-        logger.debug('Current orders refreshed: count=%s selected=%s', len(rows), selected_id)
+        pairs = ((self.ui.cur_order_tbl, self.ordersModel, False),
+                 (self.ui.hist_order_tbl, self.historyModel, True))
+        blockers = [QSignalBlocker(view.selectionModel()) for view, model, history in pairs]
+        chosen = None
+        for view, model, history in pairs:
+            view.setSortingEnabled(False)
+            model.clear()
+            model.setHorizontalHeaderLabels(orderHeaders())
+            for order in rows:
+                if (order['status'] in ORDER_STATUS_COLORS) != history:
+                    continue
+                items = []
+                for field, value in zip(ORDER_TABLE_COLUMNS['cur_order_tbl'], self.orderDisplayValues(order)):
+                    item = QStandardItem(value)
+                    if field == 'quantity':
+                        item.setData(order['quantity'], Qt.ItemDataRole.DisplayRole)
+                    item.setData(order[field], ORDER_SORT_ROLE)
+                    if field == 'status' and order['status'] in ORDER_STATUS_COLORS:
+                        item.setForeground(QColor(ORDER_STATUS_COLORS[order['status']]))
+                    item.setEditable(False)
+                    items.append(item)
+                items[0].setData(order, Qt.ItemDataRole.UserRole)
+                model.appendRow(items)
+            view.setSortingEnabled(True)
+            if history:
+                view.sortByColumn(ORDER_TABLE_COLUMNS['hist_order_tbl'].index('created_at'), Qt.SortOrder.DescendingOrder)
+            for row in range(model.rowCount()):
+                index = model.index(row, 0)
+                if index.data(Qt.ItemDataRole.UserRole)['id'] == selected_id:
+                    view.setCurrentIndex(index)
+                    chosen = index, history
+                    break
+        del blockers
+        if chosen:
+            self.displayOrder(*chosen)
+        else:
+            self.displayOrder(self.ordersModel.index(-1, -1), False)
+        for name in ('cur_order_tbl', 'hist_order_tbl'):
+            self.layouts[name].schedule()
+        logger.debug('Orders refreshed: active=%s history=%s selected=%s',
+                     self.ordersModel.rowCount(), self.historyModel.rowCount(), selected_id)
 
     def selectOrder(self, current, previous=None):
-        """Display selected order fields with shop names replacing internal references.
+        """Select an active order. @param current [QModelIndex]; previous [QModelIndex, None]."""
+        self.displayOrder(current, False)
 
-        @param current [QModelIndex] Any cell in the selected order row, or invalid.
-        @param previous [QModelIndex, None] Previous Qt selection; unused.
-        @return [None] Clear stale details and expose no internal IDs.
+    def selectHistoryOrder(self, current, previous=None):
+        """Select a historical order. @param current [QModelIndex]; previous [QModelIndex, None]."""
+        self.displayOrder(current, True)
+
+    def displayOrder(self, current, history):
+        """Show one order while clearing the other table's selection without triggering callbacks.
+
+        @param current [QModelIndex] Selected row, or invalid; history [bool] History table source.
+        @return [None] Historical values permit copy editors but never persist edits.
         """
-        self.orderDetailsModel.removeRows(0, self.orderDetailsModel.rowCount())
-        self.orderDetailsModel.setHorizontalHeaderLabels(purchasePropertyHeaders())
         order = current.siblingAtColumn(0).data(Qt.ItemDataRole.UserRole) if current.isValid() else None
-        labels = orderDetailLabels()
-        for field in ORDER_DETAIL_FIELDS if order else ():
-            value = order[field]
-            if field == 'status':
-                value = orderStatusText(value)
-            elif field == 'created_at':
-                manager = getattr(self.ui, 'languageManager', None)
-                value = projectImportDateText(value, manager.locale() if manager else None)
-            items = [QStandardItem(labels[field]), QStandardItem(str(value))]
-            for item in items:
+        self.selectedOrder = order
+        self.historySelected = bool(order and history)
+        other = self.ui.cur_order_tbl if history else self.ui.hist_order_tbl
+        with QSignalBlocker(other.selectionModel()):
+            other.clearSelection()
+            other.setCurrentIndex(other.model().index(-1, -1))
+        self.ui.view_order_cmd.setEnabled(order is not None)
+        self.ui.order_complete_cmd.setEnabled(bool(order and order['status'] == ORDER_STATUS_IN_PROGRESS))
+        self.showOrderedPart(order)
+        self.showOrderProjects(order)
+        logger.debug('Order selected: id=%s history=%s', order['id'] if order else None, self.historySelected)
+
+    def completeOrder(self):
+        """Ask whether the active order was delivered or revoked, then commit the chosen outcome.
+
+        @return [None] Dismissing the prompt does nothing; delivery refreshes catalog views.
+        """
+        order = self.selectedOrder
+        if not order or self.historySelected or order['status'] != ORDER_STATUS_IN_PROGRESS:
+            logger.debug('Order completion skipped: no active order selected')
+            return
+        title, question, delivered_text, revoked_text, dismiss_text = orderCompletionTexts()
+        prompt = QMessageBox(self.ui)
+        prompt.setWindowTitle(title)
+        prompt.setText(question)
+        delivered = prompt.addButton(delivered_text, QMessageBox.ButtonRole.AcceptRole)
+        revoked = prompt.addButton(revoked_text, QMessageBox.ButtonRole.DestructiveRole)
+        dismiss = prompt.addButton(dismiss_text, QMessageBox.ButtonRole.RejectRole)
+        prompt.setEscapeButton(dismiss)
+        prompt.exec()
+        choice = prompt.clickedButton()
+        if choice not in (delivered, revoked):
+            logger.debug('Order completion dismissed: id=%s', order['id'])
+            return
+        try:
+            part_id = self.ordersStore.complete(order['id'], choice is delivered)
+        except Exception as exc:
+            logger.exception('Order completion failed: id=%s', order['id'])
+            QMessageBox.critical(self.ui, title, orderErrorText(str(exc)))
+            return
+        self.refreshOrders(order['id'])
+        self.ui.toolBox_3.setCurrentWidget(self.ui.old_hist_tab)
+        if part_id is not None:
+            self.partReceived.emit(part_id)
+            self.catalogSelectionRequested.emit(part_id)
+            purchase = getattr(self.ui, 'purchaseWindow', None)
+            if purchase is not None:
+                purchase.refreshReservationTotals()
+        logger.debug('Order completion handled: id=%s delivered=%s part=%s', order['id'], choice is delivered, part_id)
+
+    def showOrderProjects(self, order):
+        """Populate projects served by the selected order, retaining a matching project selection.
+
+        @param order [dict, None] Selected persisted order; None clears both widgets.
+        @return [None] Use saved project IDs internally and show only project names.
+        """
+        selector = self.ui.proj_selector
+        selected_id = selector.currentData()
+        self.projectSources = self.ordersStore.projectSources(order)
+        projects = {source['project_id']: source['project_name'] for source in self.projectSources}
+        blocked = selector.blockSignals(True)
+        try:
+            selector.clear()
+            for project_id, name in sorted(projects.items(), key=lambda item: (item[1].casefold(), item[0])):
+                selector.addItem(name, project_id)
+            index = selector.findData(selected_id)
+            selector.setCurrentIndex(index if index >= 0 else (0 if projects else -1))
+            selector.setEnabled(bool(projects))
+        finally:
+            selector.blockSignals(blocked)
+        self.selectProject(selector.currentIndex())
+        logger.debug('Ordered projects displayed: order=%s projects=%s',
+                     order['id'] if order else None, len(projects))
+
+    def selectProject(self, index):
+        """Show purchased positions for the project selected in the order panel.
+
+        @param index [int] Combo index; -1 clears the positions.
+        @return [None] Display source keys, purchased quantity and project designators without IDs.
+        """
+        project_id = self.ui.proj_selector.itemData(index) if index >= 0 else None
+        self.projectPartsModel.removeRows(0, self.projectPartsModel.rowCount())
+        self.projectPartsModel.setHorizontalHeaderLabels(purchasePropertyHeaders())
+        for source in self.projectSources:
+            if source['project_id'] != project_id:
+                continue
+            for field, label in zip(ORDER_PROJECT_PART_FIELDS, orderedProjectPartHeaders()):
+                name, item = QStandardItem(label), QStandardItem()
+                value = source.get(field)
+                item.setData(value if field == 'quantity' else str(value or ''), Qt.ItemDataRole.DisplayRole)
+                name.setData(field, Qt.ItemDataRole.UserRole)
+                name.setEditable(False)
                 item.setEditable(False)
-            self.orderDetailsModel.appendRow(items)
-        self.layouts['order_detail_tbl'].schedule()
-        self.ui.order_open_cmd.setEnabled(order is not None)
-        logger.debug('Order details selected: id=%s', order['id'] if order else None)
+                self.projectPartsModel.appendRow([name, item])
+        project = ElDBDataProj.projectById(self.factory, project_id)
+        self.ui.ord_proj_open_cmd.setEnabled(project is not None and bool(project.source_uri))
+        self.layouts['parts_by_project'].schedule()
+        logger.debug('Ordered project positions displayed: project=%s rows=%s',
+                     project_id, self.projectPartsModel.rowCount())
+
+    def openSelectedProject(self):
+        """Launch the order panel's selected project using its plugin application settings.
+
+        @return [None] Keep the Projects tab's selection intact; skip removed or empty projects.
+        """
+        project_id = self.ui.proj_selector.currentData()
+        project = ElDBDataProj.projectById(self.factory, project_id)
+        if project is None or not project.source_uri:
+            logger.debug('Ordered project launch skipped: project=%s missing source or deleted', project_id)
+            self.ui.ord_proj_open_cmd.setEnabled(False)
+            return
+        logger.debug('Opening ordered project through plugin: project=%s plugin=%s', project.id, project.plugin_id)
+        self.ui.projWindow.openProject(project)
+
+    def showOrderedPart(self, order):
+        """Display the saved section, order quantity and visible catalog fields with editable values.
+
+        @param order [dict, None] Selected order; None clears details.
+        @return [None] Use order-specific values; hide catalog fields marked hidden and emphasize keys.
+        """
+        self.orderedPartModel.removeRows(0, self.orderedPartModel.rowCount())
+        self.orderedPartModel.setHorizontalHeaderLabels(purchasePropertyHeaders())
+        self.selectedPartData = self.ordersStore.partData(self.factory, order) if order else {}
+        if order:
+            data = self.selectedPartData
+            type_id = data.get('type_id')
+            section = ElDBDataParts.sectionPaths(self.factory).get(type_id, '')
+            fields = [(None, 'type_id', purchaseSectionText(), section),
+                      (None, 'order_quantity', orderQuantityText(), order['quantity'])]
+            if type_id is not None:
+                fields.extend((header, header['field_name'], defaultHeaderText(header, header['field_name']),
+                               data.get(header['field_name']))
+                              for header in ElDBDataParts.visibleHeaders(self.factory, type_id)
+                              if header['field_name'] != 'quantity')
+            self.partDelegate.defaultIcons.reload()
+            for header, field, label, value in fields:
+                name = QStandardItem(label)
+                name.setData((header, field), Qt.ItemDataRole.UserRole)
+                name.setEditable(self.historySelected)
+                font = name.font()
+                font.setBold(bool(header and header['is_key']))
+                name.setFont(font)
+                item = QStandardItem()
+                item.setData(value if field == 'order_quantity' else ('' if value is None else str(value)),
+                             Qt.ItemDataRole.DisplayRole)
+                item.setEditable(True)
+                if field == 'icon':
+                    item.setData(dict(data, _order_id=order['id']), Qt.ItemDataRole.UserRole)
+                self.orderedPartModel.appendRow([name, item])
+        self.layouts['ordered_detail_tbl'].schedule()
+        logger.debug('Ordered part snapshot displayed: order=%s fields=%s',
+                     order['id'] if order else None, self.orderedPartModel.rowCount())
+
+    def savePartField(self, index, value):
+        """Validate and persist a value edited in the selected order's detail panel.
+
+        @param index [QModelIndex] Editable value cell; value [object] New editor value.
+        @return [bool] True after commit and refresh; False leaves the previous snapshot intact.
+        """
+        metadata = index.siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
+        order = self.selectedOrder
+        if self.historySelected or not order or not metadata:
+            logger.debug('Order part edit skipped: no selected order or field')
+            return False
+        header, field = metadata
+        try:
+            self.ordersStore.updatePartField(order['id'], field, value)
+        except (ValueError, TypeError, OverflowError) as exc:
+            logger.debug('Rejected order part edit: order=%s field=%s value=%r', order['id'], field, value, exc_info=True)
+            return False
+        except Exception as exc:
+            logger.exception('Could not save ordered part field: order=%s field=%s', order['id'], field)
+            QMessageBox.critical(self.ui, translate('Orders', 'Cannot save part'), orderErrorText(str(exc)))
+            return False
+        self.refreshOrders(order['id'])
+        return True
+
+    def retranslatePartProperties(self):
+        """Translate cached property captions without reopening the database.
+
+        @return [None] Preserve the selected part, icon and any pending drag identity.
+        """
+        self.orderedPartModel.setHorizontalHeaderLabels(purchasePropertyHeaders())
+        for row in range(self.orderedPartModel.rowCount()):
+            item = self.orderedPartModel.item(row, 0)
+            header, field = item.data(Qt.ItemDataRole.UserRole)
+            item.setText(purchaseSectionText() if field == 'type_id' else
+                         orderQuantityText() if field == 'order_quantity' else defaultHeaderText(header, field))
+
+    def setDroppedPartIcon(self, index, image):
+        """Save an external image for the original order/part represented by the icon cell.
+
+        @param index [QModelIndex] Persistent icon value cell; image [QImage] Owned decoded image.
+        @return [bool] Ignore text cells and removed selections; roll back new files if persistence fails.
+        """
+        data = index.data(Qt.ItemDataRole.UserRole) if index.isValid() else None
+        if self.historySelected or not data or index.column() != 1 or index.model() is not self.orderedPartModel:
+            logger.debug('Ordered part icon drop skipped: invalid target')
+            return False
+        filename = ElCommon.saveIcon(image, self.factory.getIconsDir(), str(data.get('part_num') or 'order'))
+        try:
+            self.ordersStore.setPartIcon(data['_order_id'], filename)
+        except Exception:
+            Path(self.factory.getIconsDir(), filename).unlink(missing_ok=True)
+            logger.exception('Could not persist ordered part icon: order=%s', data['_order_id'])
+            raise
+        self.refreshOrders(data['_order_id'])
+        logger.debug('Ordered part icon saved: order=%s path=%s', data['_order_id'], filename)
+        return True
+
+    def partIconError(self, message):
+        """Report image decoding or saving failures through the translated icon error text.
+
+        @param message [str] Diagnostic from the shared image-drop delegate.
+        @return [None] Preserve the previous persisted icon.
+        """
+        QMessageBox.critical(self.ui, translate('Orders', 'Cannot save part icon'), iconDropErrorText(message))

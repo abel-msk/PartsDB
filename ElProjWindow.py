@@ -249,24 +249,32 @@ class ProjWindow(QObject):
             self.reloadProjectRequested.emit(self.project)
 
     def onOpenProject(self):
-        """Launch the selected project application independently of PartsDB.
+        """Launch the project selected in the Projects tab.
+
+        @return [None] Delegate to the shared plugin application launcher.
+        """
+        self.openProject(self.project)
+
+    def openProject(self, project):
+        """Launch a specified project application independently of PartsDB.
 
         Read launch settings from the project plugin. Decode file URIs and replace {file}
         in parsed arguments; report configuration or launch failures in a message box.
 
+        @param project [Project, None] Current project card from any application tab.
         @return [None] No value is returned."""
-        if self.project is None or not self.project.source_uri:
+        if project is None or not project.source_uri:
             logger.debug('Project launch skipped: no project source')
             return
-        logger.debug('Opening project application: source=%s', self.project.source_uri)
+        logger.debug('Opening project application: source=%s', project.source_uri)
         try:
-            plugin = PluginDataStore(self.projList.factory.scheme).application(self.project.plugin_id)
+            plugin = PluginDataStore(self.projList.factory.scheme).application(project.plugin_id)
             if plugin is None or not plugin.app_path.strip():
                 QMessageBox.information(self.ui, translate('PluginsDialog', 'Select application'),
                                         translate('PluginsDialog', 'Configure the application path in Settings → Plugins.'))
                 return
-            source = QUrl(self.project.source_uri)
-            filename = source.toLocalFile() if source.isLocalFile() else self.project.source_uri
+            source = QUrl(project.source_uri)
+            filename = source.toLocalFile() if source.isLocalFile() else project.source_uri
             if not source.scheme():
                 filename = str((Path(self.projList.factory.db_file).parent / filename).resolve())
             # Tokenize first: filenames containing spaces or quotes remain a single argument.
@@ -724,6 +732,36 @@ class ProjWindow(QObject):
         self.matchingCandidates.clear()
         self.onProjectSelected(self.project)
         logger.debug('Project matching refreshed after catalog link change')
+
+    def rematchReceivedPart(self, part_id):
+        """Recompute the open project's candidates after receipt and preview the received card.
+
+        @param part_id [int] Catalog identity emitted after the delivery transaction commits.
+        @return [None] Preserve component selection and confirmed links; update matching selectors.
+        """
+        factory = self.projList.factory
+        logger.debug('Refreshing matching after receipt: project=%s part=%s component=%s',
+                     self.project.id if self.project else None, part_id, self.selectedComponentId)
+        component_id = self.selectedComponentId
+        if self.project is not None:
+            matcher = PartsMatching(factory)
+            rows = ProjectRepository(factory.scheme).components(self.project.id)
+            for row in rows:
+                key = (self.project.id, row['id'])
+                self.matchingResults.pop(key, None)
+                if not row['ignored']:
+                    candidates = matcher.findCandidates(row)
+                    self.matchingResults[key] = (dict(row), candidates)
+            self.loadComponents(self.project)
+            if component_id is not None:
+                for row in range(self.componentsModel.rowCount()):
+                    index = self.componentsModel.index(row, 0)
+                    if index.data(Qt.ItemDataRole.UserRole) == component_id:
+                        self.ui.prj_parts_all.setCurrentIndex(index)
+                        break
+                self.selectComponentById(component_id)
+        self.showCatalogPart(part_id)
+        logger.debug('Matching refreshed after receipt: part=%s component=%s', part_id, self.selectedComponentId)
 
     def matchMenu(self, position):
         """Offer stock matching actions for the component under the pointer.

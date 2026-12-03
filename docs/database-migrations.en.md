@@ -2,14 +2,14 @@
 
 [Русская версия](database-migrations.md)
 
-Updated: December 1, 2026. Current schema version: **18**.
+Updated: December 3, 2026. Current schema version: **20**.
 This document covers every upgrade step. Fields, constraints, reference data and
 storage examples are in the [table reference](database-schema.en.md).
 
 ## Upgrade mechanism
 
 The implementation is `DBScheme.migrate()`, `_migrate_to_2` through
-`_migrate_to_18` and `MIGRATIONS` in `ElData/ElDBScheme.py`. The connection,
+`_migrate_to_20` and `MIGRATIONS` in `ElData/ElDBScheme.py`. The connection,
 transactions and metadata driver is `ElData/ElDBConnect.py`; see its
 [detailed API](sqlite-driver.md) (Russian).
 
@@ -20,7 +20,7 @@ step; after a failure, the next open resumes from the last completed version.
 A newer database is not downgraded: the application logs a warning and skips migrations.
 
 Steps check whether columns exist or a type already has its expected definition.
-Reopening an upgraded database does not reset user edits. Steps 4–12 and 14–18 commit
+Reopening an upgraded database does not reset user edits. Steps 4–12 and 14–20 commit
 their changes and version together. Steps 2 and 3 use individually committed
 operations rather than a single transaction and are designed for safe retry.
 Step 13 atomically creates reservation structures; the common migration runner
@@ -241,3 +241,22 @@ Add `markets.type` (TEXT NOT NULL DEFAULT 'shop') and `markets.order_url`
 other shop and order data. Commit DDL, defaults and version 18 together.
 Browser executable and argument preferences remain in configuration, outside
 the database. See [variable templates](string-templates.en.md).
+
+## 18 → 19: ordered part
+
+`orders` gains `part_id` (an optional `PARTS` reference with `ON DELETE SET NULL`)
+and `part_data` (a JSON property snapshot, default `{}`). Order creation captures
+the selected purchase; unmatched parts retain a draft without creating a stock
+card. Icon changes update the snapshot and, when linked, only `PARTS.icon` in one
+transaction. Existing orders remain intact without associated parts. Columns and
+version commit atomically; retries are safe and a version-write failure rolls
+back the DDL.
+
+## 19 → 20: order quantity and independent part snapshots
+
+Add `orders.quantity`, INTEGER NOT NULL DEFAULT 1, requiring a positive integer.
+Existing snapshots are preserved; linked legacy orders with an empty snapshot
+copy their catalog properties once. DDL, backfill and version 20 commit together;
+failures roll back and repeated execution is safe. Order property and icon edits
+now update only the order snapshot. The editable detail panel uses its saved
+section's catalog headers, hides hidden fields and emphasizes key captions.

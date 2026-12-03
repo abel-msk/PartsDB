@@ -210,11 +210,11 @@ class TypesTree(QtCore.QObject):
         # self.treeModel.sort(self.modelColumn(), Qt.DescendingOrder)
 
     def selectItem(self, item, part:Part=None):
-        """
-        Select Type item in tree view and select part in table (if parts param are sent)
-        :param item:
-        :param part:
-        :return:
+        """Expand and select a section, forwarding an optional card to the catalog table.
+
+        @param item [QStandardItem] Existing section item in this tree model.
+        @param part [Part, None] Optional stock card to select after loading the section.
+        @return [None] Emit the selected section and optional card through typeSelect.
         """
         newIndex = self.treeWidget.model().indexFromItem(item)
         self._expandInDeep(item)

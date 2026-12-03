@@ -66,6 +66,124 @@ class ProjectSelectorTests(unittest.TestCase):
                 return
         self.fail('Catalog card missing')
 
+    def test_order_project_button_uses_selected_projects_plugin_without_switching_tabs(self):
+        """Open the ordered project using its own plugin and preserve project-tab selection.
+
+        @return [None] Verify detached arguments and safe handling after the project is deleted.
+        """
+        from ElData.ElDBDataMarkets import MarketsDataStore
+        from ElData.ElDBDataOrders import OrdersDataStore
+        from ElData.ElDBDataPlagins import PluginDataStore
+        plugin = dict(id='order-plugin', plugin_type='project_import', name='Order plugin', version='1',
+                      api_version=1, system_id='test', system_name='Test', description='',
+                      author='', enabled=1, manifest_json='{}')
+        with self.factory.scheme.db.conn:
+            self.factory.scheme.storePluginMetadata(plugin)
+        PluginDataStore(self.factory.scheme).saveApplications(
+            {'order-plugin': ('/tmp/Project application', '--project "{file}"')})
+        project_id = self.repo.save(ImportedProject('Ordered project', components=[]),
+                                    'order-plugin', 'file:///tmp/ordered%20board.kicad_pro')
+        market_id = MarketsDataStore(self.factory.scheme).save(None, 'Shop', '', '')
+        order_id = OrdersDataStore(self.factory.scheme).create(market_id, 'PROJECT', part_data={
+            '_purchase_sources': [dict(project_id=project_id, project_name='Ordered project',
+                                       model='Part', quantity=2, reference='R1, R2')]})
+        orders = self.purchase.ordersUi
+        original = self.controller.project
+        orders.refreshOrders(order_id)
+        self.assertTrue(self.window.ord_proj_open_cmd.isEnabled())
+        self.window.languageManager.setLanguage('ru')
+        self.assertEqual(orders.projectPartsModel.headerData(0, Qt.Orientation.Horizontal), 'Поле')
+        self.assertEqual(self.window.ord_proj_open_cmd.text(), 'Открыть проект')
+        self.assertEqual(orders.projectPartsModel.index(3, 1).data(), 2)
+        with mock.patch('ElProjWindow.QProcess.startDetached', return_value=(True, 123)) as launch:
+            self.window.ord_proj_open_cmd.click()
+        launch.assert_called_once_with('/tmp/Project application', ['--project', '/tmp/ordered board.kicad_pro'])
+        self.assertIs(self.controller.project, original)
+        self.factory.scheme.deleteImportedProject(project_id)
+        with mock.patch('ElProjWindow.QProcess.startDetached') as launch:
+            self.window.ord_proj_open_cmd.click()
+        launch.assert_not_called()
+        self.assertFalse(self.window.ord_proj_open_cmd.isEnabled())
+
+    def test_delivery_signals_rematch_and_select_received_catalog_card(self):
+        """Receive an unmatched part and update project matching and both catalog selectors.
+
+        @return [None] Verify committed signals, preserved component/confirmed link and exact catalog selection.
+        """
+        from PyQt6.QtCore import QTimer
+        from PyQt6.QtWidgets import QApplication
+        from PyQt6.QtTest import QSignalSpy
+        from ElData.ElDBDataMarkets import MarketsDataStore
+        from ElData.ElDBDataOrders import OrdersDataStore
+        self.repo.set_match(self.component_id, self.first.id)
+        self.controller.refreshMatching()
+        self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 0))
+        market_id = MarketsDataStore(self.factory.scheme).save(None, 'Delivery shop', '', '')
+        store = OrdersDataStore(self.factory.scheme)
+        order_id = store.create(market_id, 'RECEIVED-SIGNALS', quantity=4, part_data={
+            'type_id': self.child.recId, 'part_num': 'missing', 'value': 3, 'units': 'kR', 'package': '0603'})
+        orders = self.purchase.ordersUi
+        matching_signal = QSignalSpy(orders.partReceived)
+        catalog_signal = QSignalSpy(orders.catalogSelectionRequested)
+        committed = []
+        orders.partReceived.connect(lambda part_id: committed.append(
+            (store.orders()[0]['status'], self.factory.loadElementById(part_id)['quantity'])))
+        self.window.searchStr.setText('First')
+        self.window.onSearch()
+        self.assertTrue(self.window.partsTable.searchMode)
+        self.window.view.setCurrentWidget(self.window.orders_tab)
+        orders.refreshOrders(order_id)
+
+        def deliver():
+            """Accept the real delivery prompt. @return [None] Choose Delivered by button role."""
+            prompt = QApplication.activeModalWidget()
+            next(button for button in prompt.buttons()
+                 if prompt.buttonRole(button) == QMessageBox.ButtonRole.AcceptRole).click()
+
+        QTimer.singleShot(0, deliver)
+        with mock.patch.object(orders.ordersStore, 'complete', side_effect=ValueError('Delivery failed')), \
+                mock.patch('ElOrderProcessing.QMessageBox.critical') as error, \
+                self.assertLogs('ElOrderProcessing', level='ERROR'):
+            self.window.order_complete_cmd.click()
+        error.assert_called_once()
+        self.assertEqual(len(matching_signal), 0)
+        self.assertEqual(len(catalog_signal), 0)
+        self.assertTrue(self.window.partsTable.searchMode)
+        QTimer.singleShot(0, deliver)
+        with mock.patch('ElOrderProcessing.QMessageBox.critical') as error:
+            self.window.order_complete_cmd.click()
+        error.assert_not_called()
+        part_id = store.orders()[0]['part_id']
+        self.assertEqual(list(matching_signal), [[part_id]])
+        self.assertEqual(list(catalog_signal), [[part_id]])
+        self.assertEqual(committed, [('completed', 4)])
+        self.assertEqual(self.controller.selectedComponentId, self.component_id)
+        self.assertEqual(self.window.prj_parts_all.currentIndex().siblingAtColumn(0).data(Qt.ItemDataRole.UserRole),
+                         self.component_id)
+        self.assertIn(part_id, [candidate.part_id for candidate in self.controller.matchingCandidates[self.component_id]])
+        self.assertEqual(self.repo.matches(self.project_id)[self.component_id]['part_id'], self.first.id)
+        self.assertEqual(self.controller.sectionSelector.currentTypeId, self.child.recId)
+        self.assertEqual(self.window.parts_list.currentIndex().data(Qt.ItemDataRole.UserRole).id, part_id)
+        self.assertEqual(self.window.types_tree_view.currentIndex().data(Qt.ItemDataRole.UserRole).recId,
+                         self.child.recId)
+        self.assertFalse(self.window.partsTable.searchMode)
+        self.assertEqual(self.window.searchStr.text(), '')
+        self.assertEqual(self.window.partsTable.getSelected().id, part_id)
+        self.assertIs(self.window.view.currentWidget(), self.window.orders_tab)
+        repeat_id = store.create(market_id, 'RECEIVED-AGAIN', part_id=part_id, quantity=2)
+        store.updatePartField(repeat_id, 'part_num', 'Changed received model')
+        orders.refreshOrders(repeat_id)
+        QTimer.singleShot(0, deliver)
+        with mock.patch('ElOrderProcessing.QMessageBox.critical') as error:
+            self.window.order_complete_cmd.click()
+        error.assert_not_called()
+        self.assertEqual(list(matching_signal), [[part_id], [part_id]])
+        self.assertEqual(list(catalog_signal), [[part_id], [part_id]])
+        self.assertEqual(self.controller.matchingCandidates[self.component_id], [])
+        self.assertEqual(self.window.partsTable.getSelected().id, part_id)
+        self.assertEqual(self.window.partsTable.getSelected()['quantity'], 6)
+        self.assertEqual(self.window.partsTable.getSelected()['part_num'], 'Changed received model')
+
     def test_manual_link_refreshes_reserved_catalog_and_purchase_views(self):
         """Link a reserved row and refresh purchases immediately without a release. @return [None]."""
         self.first['quantity'] = 5
@@ -262,7 +380,10 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertIsNone(purchase.purchaseDraftSource)
 
     def test_purchase_controller_owns_models_and_refreshes_after_project_changes(self):
-        """Keep purchase state in its own controller and connect reservation and saved-card signals."""
+        """Keep purchase state in its own controller and connect reservation and saved-card signals.
+
+        @return [None] Verify purchase/order model ownership and reservation refreshes.
+        """
         from ElPurchaseWindow import PurchaseWindow
         from PyQt6.QtTest import QSignalSpy
         self.assertIsInstance(self.purchase, PurchaseWindow)
@@ -273,9 +394,10 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertFalse(hasattr(self.purchase, 'projList'))
         self.assertEqual(len(self.controller.tableLayouts), 1)
         self.assertEqual(len(self.purchase.purchaseLayouts), 3)
-        self.assertEqual(len(self.purchase.ordersUi.layouts), 3)
+        self.assertEqual(len(self.purchase.ordersUi.layouts), 4)
+        self.assertIs(self.window.parts_by_project.model(), self.purchase.ordersUi.projectPartsModel)
         self.assertIs(self.window.cur_order_tbl.model(), self.purchase.ordersUi.ordersModel)
-        self.assertIs(self.window.order_detail_tbl.model(), self.purchase.ordersUi.orderDetailsModel)
+        self.assertNotIn('order_detail_tbl', self.purchase.ordersUi.layouts)
         changed = QSignalSpy(self.controller.reservationsChanged)
         self.window.reserve_cmd.click()
         self.assertEqual(len(changed), 1)
@@ -429,17 +551,14 @@ class ProjectSelectorTests(unittest.TestCase):
         from PyQt6.QtTest import QTest
         from ElData import ElDBDataProj
         for name, fields, stretch in (('in_proj_tbl', ('project', 'quantity'), 'project'),
-                                      ('purch_part_tbl', ('field', 'value'), 'value'),
-                                      ('cur_order_tbl', ('market_name', 'order_number'), 'order_number'),
-                                      ('order_detail_tbl', ('field', 'value'), 'value')):
+                                      ('purch_part_tbl', ('field', 'value'), 'value')):
             with self.subTest(table=name):
                 view = QTableView()
                 self.addCleanup(view.close)
                 view.setModel(QStandardItemModel(30, 2, view))
                 layout = SimpleTableLayout(view, self.factory, name, fields, scale_columns=True)
                 self.assertEqual(layout.stretchField, stretch)
-                expected_key = {'cur_order_tbl': 'cur_order_tbl_fixed',
-                                'order_detail_tbl': 'order_detail_tbl_fixed'}.get(name, name)
+                expected_key = name
                 self.assertEqual(layout.settingsKey, expected_key)
                 view.resize(600, 240)
                 view.show()
@@ -851,6 +970,72 @@ class ProjectSelectorTests(unittest.TestCase):
         reopened.view.setCurrentWidget(reopened.purchases_tab)
         app.processEvents()
         self.assertAlmostEqual(reopened.purchase_spliter.sizes()[1], expected, delta=1)
+
+    def test_all_order_columns_translate_without_reloading_the_database(self):
+        """Localize status and creation date in the order row while retaining selection.
+
+        @return [None] Translation uses cached order metadata and never touches the unused table.
+        """
+        from ElData.ElDBDataMarkets import MarketsDataStore
+        from ElData.ElDBDataOrders import OrdersDataStore
+        self.window.languageManager.setLanguage('en')
+        market_id = MarketsDataStore(self.factory.scheme).save(None, 'Shop', '', '')
+        order_id = OrdersDataStore(self.factory.scheme).create(market_id, '00123')
+        orders = self.purchase.ordersUi
+        orders.refreshOrders(order_id)
+        model = orders.ordersModel
+        self.assertEqual(model.columnCount(), 5)
+        self.assertEqual(model.item(0, 3).text(), 'In progress')
+        english_date = model.item(0, 4).text()
+        self.window.cur_order_tbl.setCurrentIndex(model.index(0, 4))
+        with mock.patch.object(orders.ordersStore, 'orders', side_effect=AssertionError('Unexpected reload')):
+            self.window.languageManager.setLanguage('ru')
+        self.assertEqual(model.headerData(3, Qt.Orientation.Horizontal), 'Статус')
+        self.assertNotEqual(model.item(0, 3).text(), 'In progress')
+        self.assertNotEqual(model.item(0, 4).text(), english_date)
+        selected = self.window.cur_order_tbl.currentIndex().siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
+        self.assertEqual(selected['id'], order_id)
+        self.assertNotIn('order_detail_tbl', self.purchase.ordersUi.layouts)
+
+    def test_order_splitter_and_translations_are_independent_of_purchases(self):
+        """Restore each page independently, translate moved controls and save order width on exit.
+
+        @return [None] Persist only initialized splitters, without writing during dragging.
+        """
+        self.config.set_value('order_right_width', 245, 'window')
+        self.config.set_value('purchase_right_width', 235, 'window')
+        self.window.view.setCurrentWidget(self.window.catalog_tab)
+        self.window.show()
+        app.processEvents()
+        self.assertFalse(self.window._order_width_restored)
+        self.window.close()
+        self.assertEqual(self.config.get_value('order_right_width', 'window'), 245)
+        self.window.show()
+        self.window.view.setCurrentWidget(self.window.orders_tab)
+        app.processEvents()
+        app.processEvents()
+        self.assertAlmostEqual(self.window.order_splitter.sizes()[1], 245, delta=1)
+        self.window.languageManager.setLanguage('ru')
+        self.assertEqual(self.window.view.tabText(self.window.view.indexOf(self.window.orders_tab)), 'Заказы')
+        self.assertEqual(self.window.view_order_cmd.text(), 'Просмотр заказа')
+        self.assertEqual(self.window.order_complete_cmd.text(), 'Завершить заказ')
+        with mock.patch.object(self.config, 'set_value', wraps=self.config.set_value) as updates:
+            self.window.order_splitter.setSizes([700, 280])
+            app.processEvents()
+            expected = self.window.order_splitter.sizes()[1]
+            self.assertEqual(self.config.get_value('order_right_width', 'window'), 245)
+            self.window.close()
+            self.assertEqual(sum(call.args[0] == 'order_right_width' for call in updates.call_args_list), 1)
+        self.assertEqual(self.config.get_value('purchase_right_width', 'window'), 235)
+        reopened = MainWindow(self.factory, self.config)
+        self.addCleanup(reopened.languageManager.close)
+        self.addCleanup(reopened.close)
+        reopened.resize(self.window.size())
+        reopened.show()
+        reopened.view.setCurrentWidget(reopened.orders_tab)
+        app.processEvents()
+        app.processEvents()
+        self.assertAlmostEqual(reopened.order_splitter.sizes()[1], expected, delta=1)
 
     def test_unvisited_purchases_keep_saved_splitter_width(self):
         """Do not replace a saved width with geometry from a hidden Purchases tab.

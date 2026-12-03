@@ -216,8 +216,8 @@ p, li { white-space: pre-wrap; }
       <translation>Complete order</translation>
     </message>
     <message>
-      <source>Currnet Orders</source>
-      <translation>Currnet Orders</translation>
+      <source>Current orders</source>
+      <translation>Current orders</translation>
     </message>
     <message>
       <source>Delete</source>
@@ -234,6 +234,14 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Electronic parts workbench</source>
       <translation>Electronic parts workbench</translation>
+    </message>
+    <message>
+      <source>Enter part number</source>
+      <translation>Enter part number</translation>
+    </message>
+    <message>
+      <source>Found in Projects</source>
+      <translation>Found in Projects</translation>
     </message>
     <message>
       <source>Imported by</source>
@@ -256,24 +264,28 @@ p, li { white-space: pre-wrap; }
       <translation>Open App</translation>
     </message>
     <message>
-      <source>Open order</source>
-      <translation>Open order</translation>
+      <source>Open project</source>
+      <translation>Open project</translation>
     </message>
     <message>
       <source>Order History</source>
       <translation>Order History</translation>
     </message>
     <message>
-      <source>Order details</source>
-      <translation>Order details</translation>
+      <source>Order by part</source>
+      <translation>Order by part</translation>
     </message>
     <message>
       <source>Order selected part</source>
       <translation>Order selected part</translation>
     </message>
     <message>
-      <source>Part used in projects</source>
-      <translation>Part used in projects</translation>
+      <source>Ordered part</source>
+      <translation>Ordered part</translation>
+    </message>
+    <message>
+      <source>Orders</source>
+      <translation>Orders</translation>
     </message>
     <message>
       <source>Parts</source>
@@ -306,6 +318,10 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Property</source>
       <translation>Property</translation>
+    </message>
+    <message>
+      <source>Purchase by part</source>
+      <translation>Purchase by part</translation>
     </message>
     <message>
       <source>Purchases</source>
@@ -356,8 +372,12 @@ p, li { white-space: pre-wrap; }
       <translation>The parts need to be purchased</translation>
     </message>
     <message>
-      <source>Track</source>
-      <translation>Track</translation>
+      <source>Track delivery</source>
+      <translation>Track delivery</translation>
+    </message>
+    <message>
+      <source>View order</source>
+      <translation>View order</translation>
     </message>
     <message>
       <source>_</source>
@@ -527,12 +547,20 @@ p, li { white-space: pre-wrap; }
       <translation>Add a shop in Setup → Shops before creating an order.</translation>
     </message>
     <message>
+      <source>Back</source>
+      <translation>Back</translation>
+    </message>
+    <message>
       <source>Browser application bundle does not exist</source>
       <translation>Browser application bundle does not exist</translation>
     </message>
     <message>
       <source>Browser application bundle has no executable</source>
       <translation>Browser application bundle has no executable</translation>
+    </message>
+    <message>
+      <source>Cancel</source>
+      <translation>Cancel</translation>
     </message>
     <message>
       <source>Cannot create order</source>
@@ -543,8 +571,20 @@ p, li { white-space: pre-wrap; }
       <translation>Cannot open order page</translation>
     </message>
     <message>
+      <source>Cannot save part</source>
+      <translation>Cannot save part</translation>
+    </message>
+    <message>
+      <source>Cannot save part icon</source>
+      <translation>Cannot save part icon</translation>
+    </message>
+    <message>
       <source>Complete order</source>
       <translation>Complete order</translation>
+    </message>
+    <message>
+      <source>Completed</source>
+      <translation>Completed</translation>
     </message>
     <message>
       <source>Configure the browser in Setup → Shops</source>
@@ -563,6 +603,10 @@ p, li { white-space: pre-wrap; }
       <translation>Created at</translation>
     </message>
     <message>
+      <source>Delivered</source>
+      <translation>Delivered</translation>
+    </message>
+    <message>
       <source>In progress</source>
       <translation>In progress</translation>
     </message>
@@ -571,8 +615,16 @@ p, li { white-space: pre-wrap; }
       <translation>New order</translation>
     </message>
     <message>
-      <source>Open order page</source>
-      <translation>Open order page</translation>
+      <source>Order changed; refresh the list</source>
+      <translation>Order changed; refresh the list</translation>
+    </message>
+    <message>
+      <source>Order is already closed</source>
+      <translation>Order is already closed</translation>
+    </message>
+    <message>
+      <source>Order no longer exists</source>
+      <translation>Order no longer exists</translation>
     </message>
     <message>
       <source>Order number</source>
@@ -581,6 +633,18 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Order number must not be empty</source>
       <translation>Order number must not be empty</translation>
+    </message>
+    <message>
+      <source>Order quantity</source>
+      <translation>Order quantity</translation>
+    </message>
+    <message>
+      <source>Order quantity must be a positive integer</source>
+      <translation>Order quantity must be a positive integer</translation>
+    </message>
+    <message>
+      <source>Revoked / deleted</source>
+      <translation>Revoked / deleted</translation>
     </message>
     <message>
       <source>Select an existing shop</source>
@@ -597,6 +661,10 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>The order shop no longer exists</source>
       <translation>The order shop no longer exists</translation>
+    </message>
+    <message>
+      <source>Was the order delivered or revoked/deleted?</source>
+      <translation>Was the order delivered or revoked/deleted?</translation>
     </message>
   </context>
   <context>

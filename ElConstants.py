@@ -132,14 +132,18 @@ PURCHASE_TABLE_COLUMNS = {
 }
 
 ORDER_TABLE_COLUMNS = {
-    'cur_order_tbl': ('market_name', 'order_number'),
-    'hist_order_tbl': None,
-    'order_detail_tbl': ('field', 'value'),
+    'cur_order_tbl': ('market_name', 'order_number', 'quantity', 'status', 'created_at'),
+    'hist_order_tbl': ('market_name', 'order_number', 'quantity', 'status', 'created_at'),
+    'ordered_detail_tbl': ('field', 'value'),
+    'parts_by_project': ('field', 'value'),
 }
 
+ORDER_PROJECT_PART_FIELDS = ('model', 'value_raw', 'footprint', 'quantity', 'reference')
+
 ORDER_TABLE_STRETCH_FIELDS = {
+    'parts_by_project': 'value',
+    'ordered_detail_tbl': 'value',
     'cur_order_tbl': 'order_number',
-    'order_detail_tbl': 'value',
 }
 
 
@@ -148,13 +152,11 @@ PURCHASE_TABLE_STRETCH_FIELDS = {
     'in_proj_tbl': 'project',
     'purch_part_tbl': 'value',
     'cur_order_tbl': 'order_number',
-    'order_detail_tbl': 'value',
 }
 
 # Keep fixed order-table widths separate from earlier proportional preferences.
 PURCHASE_TABLE_FIXED_LAYOUTS = {
     'cur_order_tbl': 'cur_order_tbl_fixed',
-    'order_detail_tbl': 'order_detail_tbl_fixed',
 }
 
 # Qt logical pixels (points on macOS); proportional columns stop shrinking here.
@@ -167,7 +169,11 @@ PURCHASE_TABLE_ABSOLUTE_LAYOUT = 'purchase_tbl_absolute'
 
 # Persisted lifecycle key; user-facing captions are supplied by ElWindowTexts.
 ORDER_STATUS_IN_PROGRESS = 'in_progress'
-ORDER_DETAIL_FIELDS = ('market_name', 'order_number', 'status', 'created_at')
+ORDER_STATUS_CANCEL = 'Cancel'
+ORDER_STATUS_COMPLETED = 'completed'
+ORDER_STATUS_COLORS = {ORDER_STATUS_CANCEL: 'red', ORDER_STATUS_COMPLETED: 'green'}
+ORDER_SORT_ROLE = Qt.ItemDataRole.UserRole + 9
+ORDER_QUANTITY_MAX = 2147483647
 
 # Shop categories and global browser preferences; keys are independent of UI language.
 MARKET_TYPE_SHOP = 'shop'
@@ -180,6 +186,7 @@ TEMPLATE_VARIABLE_PATTERN = r'[A-Za-z_][A-Za-z_0-9]*'
 
 # Main-window preference for the Purchases splitter; stored in the window section.
 CONFIG_PURCHASE_RIGHT_WIDTH = 'purchase_right_width'
+CONFIG_ORDER_RIGHT_WIDTH = 'order_right_width'
 
 # Original project value parsing for purchase drafts; preserve the selected SI prefix.
 PURCHASE_NOMINAL_PATTERN = r'\s*(' + MATCHING_NUMBER_PATTERN + r')\s*(.*?)\s*'

@@ -395,6 +395,27 @@ class TestLiveTranslations(unittest.TestCase):
 
 class TestTranslationCatalogs(unittest.TestCase):
     """Verify translation source coverage and matching compiled catalogs; stores no database state."""
+    def test_compiler_finds_pyside_beside_python_without_activated_environment(self):
+        """Find the environment's compiler even when it is absent from PATH.
+
+        @return [None] Verify both catalogs use the compiler beside the selected Python.
+        """
+        from tools import translations
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            compiler = root / ('pyside6-lrelease.exe' if os.name == 'nt' else 'pyside6-lrelease')
+            compiler.touch()
+            (root / 'qtbase_ru.qm').touch()
+            with mock.patch.object(translations.sys, 'executable', str(root / 'python')), \
+                    mock.patch('PyQt6.QtCore.QLibraryInfo.path', return_value=str(root)), \
+                    mock.patch.object(translations.shutil, 'which', return_value=None), \
+                    mock.patch.object(translations.subprocess, 'run') as compile_call, \
+                    mock.patch.object(translations.shutil, 'copyfile'):
+                translations.compileCatalogs()
+            self.assertEqual(compile_call.call_count, 2)
+            for call in compile_call.call_args_list:
+                self.assertEqual(call.args[0][0], str(compiler))
+
     def test_sources_are_covered_and_placeholders_preserved(self):
         """Verify sources are covered and placeholders preserved.
 

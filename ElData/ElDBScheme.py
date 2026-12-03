@@ -516,13 +516,16 @@ ORDERS_TABLE_SQL = """CREATE TABLE IF NOT EXISTS orders (
     market_name TEXT NOT NULL,
     order_number TEXT NOT NULL CHECK(length(trim(order_number)) > 0),
     status TEXT NOT NULL DEFAULT 'in_progress',
-    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    part_id INTEGER REFERENCES PARTS(id) ON DELETE SET NULL,
+    part_data TEXT NOT NULL DEFAULT '{}',
+    quantity INTEGER NOT NULL DEFAULT 1 CHECK(typeof(quantity)='integer' AND quantity>0)
 );"""
 
 # Current DB structure version, stored in ENVIRONMENT under ENV_DB_VERSION.
 # On every scheme change: bump DB_VERSION and add a step for the new number to MIGRATIONS
 # (see the end of this class section). Steps run one by one from the DB's version up to DB_VERSION.
-DB_VERSION = 18
+DB_VERSION = 20
 BASE_DB_VERSION = 1  # Version of a DB that has no ENV_DB_VERSION row (made before versioning)
 
 ENV_DB_VERSION = "db_version"
@@ -1481,18 +1484,20 @@ class DBScheme:
 
         @return [list[dict]] Orders in reverse creation order, including internal IDs.
         """
-        rows = self.db.select_all('SELECT id,market_id,market_name,order_number,status,created_at '
+        rows = self.db.select_all('SELECT id,market_id,market_name,order_number,status,created_at,part_id,part_data,quantity '
                                   'FROM orders ORDER BY created_at DESC,id DESC;')
-        fields = ('id', 'market_id', 'market_name', 'order_number', 'status', 'created_at')
+        fields = ('id', 'market_id', 'market_name', 'order_number', 'status', 'created_at', 'part_id', 'part_data', 'quantity')
         logger.debug('Loaded orders: count=%s', len(rows))
         return [dict(zip(fields, row)) for row in rows]
 
-    def createOrder(self, market_id, order_number, status):
+    def createOrder(self, market_id, order_number, status, part_id=None, part_data=None, quantity=1):
         """Create an order with a shop name snapshot and database creation timestamp.
 
         @param market_id [int] Existing shop ID; stale choices are rejected.
         @param order_number [str] Nonempty shop order number, preserved as text.
         @param status [str] Initial lifecycle status from ElConstants.
+        @param part_id [int, None] Linked stock card; part_data [dict, None] Persistent purchase snapshot.
+        @param quantity [int] Positive number of parts ordered; defaults to 1.
         @return [int] Created order ID after a successful commit.
         """
         logger.debug('Creating order: market=%s number=%s status=%s', market_id, order_number, status)
@@ -1501,14 +1506,121 @@ class DBScheme:
                 market = self.db.execute('SELECT name FROM markets WHERE id=?', (market_id,)).fetchone()
                 if market is None:
                     raise ValueError('Select an existing shop')
-                cursor = self.db.execute('INSERT INTO orders(market_id,market_name,order_number,status) '
-                                         'VALUES(?,?,?,?)', (market_id, market[0], order_number, status))
+                data = dict(part_data or {})
+                if part_id is not None and not data:
+                    row = self.db.execute('SELECT ' + ','.join(ELEMENT_FLD_NAMES) + ' FROM PARTS WHERE id=?',
+                                          (part_id,)).fetchone()
+                    if row is None:
+                        raise ValueError('Part no longer exists')
+                    data = dict(zip(ELEMENT_FLD_NAMES, row))
+                    data.pop('id', None)
+                cursor = self.db.execute('INSERT INTO orders(market_id,market_name,order_number,status,part_id,part_data,quantity) '
+                                         'VALUES(?,?,?,?,?,?,?)', (market_id, market[0], order_number, status,
+                                         part_id, json.dumps(data, ensure_ascii=False), quantity))
                 order_id = cursor.lastrowid
         except Exception:
             logger.exception('Order creation failed: market=%s', market_id)
             raise
         logger.debug('Order created: id=%s market=%s', order_id, market_id)
         return order_id
+
+    def setOrderPartIcon(self, order_id, icon):
+        """Update the order snapshot's icon independently of the catalog card.
+
+        @param order_id [int] Existing order with a part snapshot; icon [str] Saved relative PNG path.
+        @return [None] Reject deleted orders and leave unrelated stock fields untouched.
+        """
+        logger.debug('Updating ordered part icon: order=%s icon=%s', order_id, icon)
+        with self.db.transaction(require_idle=True, immediate=True, foreign_keys=True):
+            row = self.db.execute('SELECT part_id,part_data,status FROM orders WHERE id=?', (order_id,)).fetchone()
+            if row is None or not json.loads(row[1]):
+                raise ValueError('Order has no associated part')
+            from ElConstants import ORDER_STATUS_IN_PROGRESS
+            if row[2] != ORDER_STATUS_IN_PROGRESS:
+                raise ValueError('Order is already closed')
+            data = json.loads(row[1])
+            data['icon'] = icon
+            self.db.execute('UPDATE orders SET part_data=? WHERE id=?',
+                            (json.dumps(data, ensure_ascii=False), order_id))
+        logger.debug('Ordered part icon updated: order=%s part=%s', order_id, row[0])
+
+    def updateOrderPart(self, order_id, field, value):
+        """Persist one order-specific property without changing the catalog or project provenance.
+
+        @param order_id [int] Existing order; field [str] Catalog field or order_quantity.
+        @param value [object] Validated value; order quantity must be a positive integer.
+        @return [None] Commit the edited field atomically, rejecting removed orders.
+        """
+        if field not in ELEMENT_FLD_NAMES[1:] and field != 'order_quantity':
+            raise ValueError('Unknown order part field')
+        logger.debug('Updating order part: order=%s field=%s value=%r', order_id, field, value)
+        try:
+            with self.db.transaction(require_idle=True, immediate=True, foreign_keys=True):
+                row = self.db.execute('SELECT part_data,status FROM orders WHERE id=?', (order_id,)).fetchone()
+                if row is None:
+                    raise ValueError('Order no longer exists')
+                from ElConstants import ORDER_STATUS_IN_PROGRESS
+                if row[1] != ORDER_STATUS_IN_PROGRESS:
+                    raise ValueError('Order is already closed')
+                if field == 'order_quantity':
+                    self.db.execute('UPDATE orders SET quantity=? WHERE id=?', (value, order_id))
+                else:
+                    if field == 'type_id' and not self.db.execute('SELECT 1 FROM TYPES WHERE id=?', (value,)).fetchone():
+                        raise ValueError('Select a catalog section')
+                    data = json.loads(row[0])
+                    data[field] = value
+                    self.db.execute('UPDATE orders SET part_data=? WHERE id=?',
+                                    (json.dumps(data, ensure_ascii=False), order_id))
+        except Exception:
+            logger.exception('Could not update order part: order=%s field=%s', order_id, field)
+            raise
+        logger.debug('Order part updated: order=%s field=%s', order_id, field)
+
+    def finishOrder(self, expected, delivered, values):
+        """Atomically close an active order and optionally credit its part to catalog stock once.
+
+        @param expected [dict] Validated persisted order snapshot; delivered [bool] Receipt or cancellation.
+        @param values [dict] Normalized catalog properties, excluding stock quantity and timestamps.
+        @return [int, None] Received catalog identity, or None for cancellation.
+        """
+        from ElConstants import ORDER_STATUS_IN_PROGRESS, ORDER_STATUS_CANCEL, ORDER_STATUS_COMPLETED
+        order_id = expected['id']
+        logger.debug('Finishing order: id=%s delivered=%s', order_id, delivered)
+        part_id = None
+        try:
+            with self.db.transaction(require_idle=True, immediate=True, foreign_keys=True):
+                row = self.db.execute('SELECT status,part_id,part_data,quantity FROM orders WHERE id=?',
+                                      (order_id,)).fetchone()
+                if row is None:
+                    raise ValueError('Order no longer exists')
+                if row[0] != ORDER_STATUS_IN_PROGRESS:
+                    raise ValueError('Order is already closed')
+                if delivered:
+                    if (row[1], row[2], row[3]) != (expected['part_id'], expected['part_data'], expected['quantity']):
+                        raise ValueError('Order changed; refresh the list')
+                    type_id = values.get('type_id')
+                    if not self.db.execute('SELECT 1 FROM TYPES WHERE id=?', (type_id,)).fetchone():
+                        raise ValueError('Select a catalog section')
+                    stock = self.db.execute('SELECT quantity FROM PARTS WHERE id=?', (row[1],)).fetchone()
+                    updated = dict(values, present=True)
+                    updated['quantity'] = (int(stock[0]) if stock and stock[0] not in (None, '') else 0) + row[3]
+                    if stock is not None:
+                        part_id = row[1]
+                        updated['modified_at'] = datetime.now(timezone.utc).isoformat(timespec='microseconds')
+                        fields = [field for field in updated if field in PART_TBL_COLUMN_TYPES and field not in ('id', 'created_at')]
+                        self.db.execute('UPDATE PARTS SET ' + ','.join(field + '=?' for field in fields) + ' WHERE id=?',
+                                        tuple(updated[field] for field in fields) + (part_id,))
+                    else:
+                        part_id = self.addPart(type_id, updated, commit=False)
+                    self.db.execute('UPDATE orders SET status=?,part_id=? WHERE id=?',
+                                    (ORDER_STATUS_COMPLETED, part_id, order_id))
+                else:
+                    self.db.execute('UPDATE orders SET status=? WHERE id=?', (ORDER_STATUS_CANCEL, order_id))
+        except Exception:
+            logger.exception('Could not finish order: id=%s delivered=%s', order_id, delivered)
+            raise
+        logger.debug('Order finished: id=%s delivered=%s part=%s', order_id, delivered, part_id)
+        return part_id
 
     def orderPage(self, order_id):
         """Read a selected order's current shop URL template and external number.
@@ -2261,6 +2373,53 @@ def _migrate_to_18(scheme):
     logger.debug('Market type and order URL migration complete')
 
 
+def _migrate_to_19(scheme):
+    """Preserve existing orders while adding optional stock links and purchase snapshots.
+
+    @param scheme [DBScheme] Connected version 18 database.
+    @return [None] Commit both columns and version together; repeated calls are safe.
+    """
+    logger.debug('Starting ordered part migration')
+    try:
+        with scheme.db.transaction(require_idle=True, immediate=True):
+            columns = {row[1] for row in scheme.db.table_info('orders')}
+            if 'part_id' not in columns:
+                scheme.db.execute('ALTER TABLE orders ADD COLUMN part_id INTEGER REFERENCES PARTS(id) ON DELETE SET NULL')
+            if 'part_data' not in columns:
+                scheme.db.execute("ALTER TABLE orders ADD COLUMN part_data TEXT NOT NULL DEFAULT '{}'")
+            scheme.db.execute("UPDATE ENVIRONMENT SET value='19' WHERE name=?", (ENV_DB_VERSION,))
+    except Exception:
+        logger.exception('Ordered part migration failed')
+        raise
+    logger.debug('Ordered part migration complete')
+
+
+def _migrate_to_20(scheme):
+    """Add positive order quantities and fill missing legacy part snapshots atomically.
+
+    @param scheme [DBScheme] Connected version 19 database.
+    @return [None] Preserve existing snapshots and orders; repeated calls are safe.
+    """
+    logger.debug('Starting order quantity migration')
+    try:
+        with scheme.db.transaction(require_idle=True, immediate=True):
+            if 'quantity' not in {row[1] for row in scheme.db.table_info('orders')}:
+                scheme.db.execute("ALTER TABLE orders ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1 "
+                                  "CHECK(typeof(quantity)='integer' AND quantity>0)")
+            for order_id, part_id, snapshot in scheme.db.execute('SELECT id,part_id,part_data FROM orders').fetchall():
+                if part_id is not None and not json.loads(snapshot):
+                    row = scheme.db.execute('SELECT ' + ','.join(ELEMENT_FLD_NAMES[1:]) + ' FROM PARTS WHERE id=?',
+                                            (part_id,)).fetchone()
+                    if row is not None:
+                        scheme.db.execute('UPDATE orders SET part_data=? WHERE id=?',
+                                          (json.dumps(dict(zip(ELEMENT_FLD_NAMES[1:], row)), ensure_ascii=False), order_id))
+            scheme.db.execute("UPDATE ENVIRONMENT SET value='20' WHERE name=?", (ENV_DB_VERSION,))
+    except Exception:
+        logger.exception('Order quantity migration failed')
+        raise
+    logger.debug('Order quantity migration complete')
+
+
 MIGRATIONS = {
     2: _migrate_to_2,
     3: _migrate_to_3,
@@ -2279,6 +2438,8 @@ MIGRATIONS = {
     16: _migrate_to_16,
     17: _migrate_to_17,
     18: _migrate_to_18,
+    19: _migrate_to_19,
+    20: _migrate_to_20,
 }
 
 

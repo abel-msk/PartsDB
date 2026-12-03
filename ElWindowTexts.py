@@ -39,8 +39,26 @@ def purchaseWindowTexts(window):
     ui.label_9.setText(translate("MainWindow", "The parts need to be purchased"))
     ui.save_part_cmd.setText(translate("MainWindow", "Save part to catalog"))
     ui.start_order_cmd.setText(translate("Orders", "New order"))
-    ui.order_open_cmd.setText(translate("Orders", "Open order page"))
+    ui.label_16.setText(translate("MainWindow", "Found in Projects"))
+    ui.label_14.setText(translate("MainWindow", "New part detail"))
+
+
+def orderWindowTexts(window):
+    """Translate the separate Orders tab and its action buttons.
+
+    @param window [MainWindow] Form containing the order widgets.
+    @return [None] Update captions without changing order data or selection.
+    """
+    ui = window
+    ui.view.setTabText(ui.view.indexOf(ui.orders_tab), translate("MainWindow", "Orders"))
+    ui.view_order_cmd.setText(translate("MainWindow", "View order"))
+    ui.ord_proj_open_cmd.setText(translate('MainWindow', 'Open project'))
+    ui.track_order_cmd.setText(translate("MainWindow", "Track delivery"))
     ui.order_complete_cmd.setText(translate("Orders", "Complete order"))
+    ui.label_11.setText(translate("MainWindow", "Order by part"))
+    ui.label_10.setText(translate("MainWindow", "Ordered part"))
+    ui.toolBox_3.setItemText(ui.toolBox_3.indexOf(ui.cur_order_tab), translate("MainWindow", "Current orders"))
+    ui.toolBox_3.setItemText(ui.toolBox_3.indexOf(ui.old_hist_tab), translate("MainWindow", "Order History"))
 
 
 def projWindowTexts(window):
@@ -458,6 +476,13 @@ def purchaseProjectHeaders():
             translate('PluginWorkflow', 'Reference')]
 
 
+def orderedProjectPartHeaders():
+    """Translate ordered project positions. @return [list[str]] Keys, quantity and designators."""
+    return [translate('Purchases', 'Part / Model'), translate('Purchases', 'Value'),
+            translate('Purchases', 'Footprint'), translate('PluginWorkflow', 'Quantity'),
+            translate('PluginWorkflow', 'Reference')]
+
+
 def purchasePropertyHeaders():
     """Return the purchase property table titles. @return [list[str]] Field name and value."""
     return [translate('PartsDB', 'Field'), translate('Purchases', 'Value')]
@@ -535,33 +560,30 @@ def marketsDialogErrorText(message):
 def orderDialogTexts(window):
     """Translate the form for a shop order.
 
-    @param window [OrderDialog] Initialized two-field order form.
+    @param window [OrderDialog] Initialized shop, number and quantity form.
     @return [None] Update captions without changing input.
     """
     window.setWindowTitle(translate('Orders', 'New order'))
     window.ui.marketLabel.setText(translate('Orders', 'Shop'))
     window.ui.numberLabel.setText(translate('Orders', 'Order number'))
+    window.ui.quantityLabel.setText(orderQuantityText())
     window.ui.hint.setText(translate('Orders', 'Add a shop in Setup → Shops before creating an order.'))
     dialogButtonTexts(window.ui.buttons)
 
 
 def orderHeaders():
-    """Return the visible current-order table headers.
+    """Return every public order column, omitting internal record and shop IDs.
 
-    @return [tuple[str, str]] Shop and external order number captions.
+    @return [tuple[str]] Shop, external number, quantity, status and creation date captions.
     """
-    return translate('Orders', 'Shop'), translate('Orders', 'Order number')
+    return (translate('Orders', 'Shop'), translate('Orders', 'Order number'),
+            orderQuantityText(),
+            translate('Orders', 'Status'), translate('Orders', 'Created at'))
 
 
-def orderDetailLabels():
-    """Return captions for order fields with internal IDs excluded.
-
-    @return [dict[str, str]] Shop, external number, status and creation date labels.
-    """
-    return {'market_name': translate('Orders', 'Shop'),
-            'order_number': translate('Orders', 'Order number'),
-            'status': translate('Orders', 'Status'),
-            'created_at': translate('Orders', 'Created at')}
+def orderQuantityText():
+    """Name the total order quantity. @return [str] Localized quantity caption."""
+    return translate('Orders', 'Order quantity')
 
 
 def orderStatusText(status):
@@ -570,8 +592,18 @@ def orderStatusText(status):
     @param status [str] Stored lifecycle status.
     @return [str] Localized known status or the original unknown status.
     """
-    from ElConstants import ORDER_STATUS_IN_PROGRESS
-    return translate('Orders', 'In progress') if status == ORDER_STATUS_IN_PROGRESS else status
+    from ElConstants import ORDER_STATUS_IN_PROGRESS, ORDER_STATUS_CANCEL, ORDER_STATUS_COMPLETED
+    return {ORDER_STATUS_IN_PROGRESS: translate('Orders', 'In progress'),
+            ORDER_STATUS_CANCEL: translate('Orders', 'Cancel'),
+            ORDER_STATUS_COMPLETED: translate('Orders', 'Completed')}.get(status, status)
+
+
+def orderCompletionTexts():
+    """Translate delivery/cancellation choices. @return [tuple[str]] Title, prompt and three buttons."""
+    return (translate('Orders', 'Complete order'),
+            translate('Orders', 'Was the order delivered or revoked/deleted?'),
+            translate('Orders', 'Delivered'), translate('Orders', 'Revoked / deleted'),
+            translate('Orders', 'Back'))
 
 
 def orderErrorText(message):
@@ -581,6 +613,12 @@ def orderErrorText(message):
     @return [str] Localized message suitable for the form.
     """
     return {'Select an existing shop': translate('Orders', 'Select an existing shop'),
+            'Order is already closed': translate('Orders', 'Order is already closed'),
+            'Order changed; refresh the list': translate('Orders', 'Order changed; refresh the list'),
+            'Order no longer exists': translate('Orders', 'Order no longer exists'),
+            'Select a catalog section': translate('Purchases', 'Select a catalog section.'),
+            'Key field values are required.': translate('Purchases', 'Fill in all key fields.'),
+            'Order quantity must be a positive integer': translate('Orders', 'Order quantity must be a positive integer'),
             'Order number must not be empty': translate('Orders', 'Order number must not be empty')}.get(message, message)
 
 

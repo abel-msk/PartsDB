@@ -108,7 +108,9 @@ def compileCatalogs():
     @return [None] Updated captions or completed maintenance operation."""
     from PyQt6.QtCore import QLibraryInfo
     binary = "lrelease.exe" if os.name == "nt" else "lrelease"
+    pyside_binary = "pyside6-lrelease.exe" if os.name == "nt" else "pyside6-lrelease"
     candidates = [Path(sys.executable).parent / binary,
+                  Path(sys.executable).parent / pyside_binary,
                   Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.BinariesPath)) / binary]
     executable = next((str(path) for path in candidates if path.is_file()), None)
     executable = executable or shutil.which("lrelease") or shutil.which("pyside6-lrelease")

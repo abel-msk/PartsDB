@@ -147,6 +147,18 @@ def projectReserved(factory, project_id):
     return factory.scheme.projectReserved(project_id)
 
 
+def projectById(factory, project_id):
+    """Resolve a current project card for application launching.
+
+    @param factory [DBFactory] Active catalog; project_id [int, None] Selected internal identity.
+    @return [Project, None] Existing card, or None for an empty/deleted selection.
+    """
+    from ElProjList import Project
+    if project_id is None:
+        return None
+    return next((Project(*row) for row in factory.scheme.loadProjectRows() if row[0] == project_id), None)
+
+
 def setProjectReserved(factory, project_id, reserved):
     """Change reservation state. @param factory [DBFactory]; project_id [int]; reserved [bool]."""
     factory.scheme.setProjectReserved(project_id, reserved)

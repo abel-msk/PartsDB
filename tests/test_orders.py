@@ -1,5 +1,6 @@
 """Verify shop order persistence, creation dialogs and purchase table selection."""
 import sqlite3
+import json
 import plistlib
 import tempfile
 import unittest
@@ -8,14 +9,16 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QMainWindow, QMessageBox
+from PyQt6.QtCore import Qt, QTimer, QMimeData, QPointF, QPersistentModelIndex
+from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QMainWindow, QMessageBox, QApplication
+from PyQt6.QtGui import QImage, QColor, QDragEnterEvent, QDropEvent
+from PyQt6.QtTest import QSignalSpy
 
 from ElConstants import ORDER_STATUS_IN_PROGRESS
 from ElConfig import ElConfig
 from ElData.ElDBDataMarkets import MarketsDataStore
 from ElData.ElDBDataOrders import OrdersDataStore
-from ElData.ElDBScheme import DBFactory, DB_VERSION, _migrate_to_17
+from ElData.ElDBScheme import DBFactory, DB_VERSION, _migrate_to_17, _migrate_to_19, _migrate_to_20
 from ElOrderDialog import OrderDialog
 from ElParts import Ui_MainWindow
 from ElPurchaseWindow import PurchaseWindow
@@ -60,6 +63,516 @@ class OrdersTests(unittest.TestCase):
         self.addCleanup(window.close)
         window.purchaseWindow = PurchaseWindow(self.factory, window)
         return window.purchaseWindow.ordersUi
+
+    def test_saved_designer_form_initializes_purchase_and_order_controllers(self):
+        """Load the saved Designer source to catch renamed or missing controller widgets.
+
+        @return [None] Initialize both controllers from .ui independently of generated Python.
+        """
+        from PyQt6 import uic
+        window = uic.loadUi(str(Path(__file__).resolve().parents[1] / 'qt' / 'ElPartsMain.ui'))
+        self.addCleanup(window.close)
+        controller = PurchaseWindow(self.factory, window)
+        self.assertIs(window.purchase_tbl.model(), controller.purchaseModel)
+        self.assertIs(window.cur_order_tbl.model(), controller.ordersUi.ordersModel)
+        self.assertNotIn('order_detail_tbl', controller.ordersUi.layouts)
+        self.assertTrue(window.purchases_tab.isAncestorOf(window.save_part_cmd))
+        self.assertTrue(window.orders_tab.isAncestorOf(window.order_splitter))
+
+    def test_order_controller_does_not_require_the_former_detail_table(self):
+        """Allow the unused table to be renamed before either controller initializes.
+
+        @return [None] Refreshing orders and translations never requires its old widget name.
+        """
+        window = QMainWindow()
+        ui = Ui_MainWindow()
+        ui.setupUi(window)
+        for name, widget in vars(ui).items():
+            if name != 'order_detail_tbl':
+                setattr(window, name, widget)
+        self.addCleanup(window.close)
+        controller = PurchaseWindow(self.factory, window).ordersUi
+        order_id = self.store.create(self.market_id, 'NO-DETAIL-TABLE')
+        controller.refreshOrders(order_id)
+        controller.retranslate()
+        self.assertEqual(controller.ordersModel.columnCount(), 5)
+        self.assertEqual(controller.ordersModel.item(0, 1).text(), 'NO-DETAIL-TABLE')
+        self.assertTrue(window.view_order_cmd.isEnabled())
+        unused = getattr(ui, 'order_detail_tbl', None)
+        if unused is not None:
+            self.assertIsNone(unused.model())
+
+    def partFields(self, controller):
+        """Index the selected order's properties by stable internal field name.
+
+        @param controller [OrderProcessing] Active order controller.
+        @return [dict[str, QModelIndex]] Value cells, including the icon cell.
+        """
+        model = controller.orderedPartModel
+        return {model.item(row, 0).data(Qt.ItemDataRole.UserRole)[1]: model.index(row, 1)
+                for row in range(model.rowCount())}
+
+    def test_order_project_snapshots_survive_reopening_and_clear_for_legacy_orders(self):
+        """Preserve purchased source rows independently of live project reservations.
+
+        @return [None] Switch same-named projects by hidden identity and clear stale order details.
+        """
+        from ElData.ElDBDataParts import orderPartSnapshot
+        section = self.factory.appendType('Resistors', None, 3)
+        part = self.factory.createPart(section, {'part_num': 'Stock resistor'})
+        sources = [dict(project_id=project_id, project_name='Same project', component_id=project_id,
+                        model='R', value_raw='10k', footprint='0603', quantity=quantity, reference=reference)
+                   for project_id, quantity, reference in ((11, 2, 'R1, R2'), (22, 1, 'R3'))]
+        part_id, snapshot = orderPartSnapshot(self.factory, {'part_id': part.id, 'sources': sources},
+                                             section.recId, {})
+        order_id = self.store.create(self.market_id, 'PROJECTS', part_id, snapshot)
+        sources[0]['reference'] = 'CHANGED'
+        controller = self.controller()
+        controller.refreshOrders(order_id)
+        selector = controller.ui.proj_selector
+        self.assertEqual(selector.count(), 2)
+        model = controller.ui.parts_by_project.model()
+        self.assertEqual(model.columnCount(), 2)
+        self.assertEqual(model.rowCount(), 5)
+        self.assertEqual(model.index(3, 1).data(), 2)
+        self.assertEqual(model.index(4, 1).data(), 'R1, R2')
+        selector.setCurrentIndex(selector.findData(22))
+        self.assertEqual(model.rowCount(), 5)
+        self.assertEqual(model.index(3, 1).data(), 1)
+        self.assertEqual(model.index(4, 1).data(), 'R3')
+        controller.refreshOrders(order_id)
+        self.assertEqual(selector.currentData(), 22)
+        controller.retranslate()
+        self.assertEqual(model.index(4, 1).data(), 'R3')
+        legacy_id = self.store.create(self.market_id, 'LEGACY')
+        controller.refreshOrders(legacy_id)
+        self.assertEqual(selector.count(), 0)
+        self.assertFalse(selector.isEnabled())
+        self.assertEqual(model.rowCount(), 0)
+
+    def test_selected_purchase_is_linked_on_actual_order_creation(self):
+        """Capture a linked purchase at Start and restore all part fields after reopening.
+
+        @return [None] Keep internal IDs hidden and include an icon even when its header is hidden.
+        """
+        section = self.factory.appendType('Resistors', None, 3)
+        part = self.factory.createPart(section, {'part_num': 'R-ORDER', 'value': 10, 'units': 'kR'})
+        controller = self.controller()
+        purchase = controller.ui.purchaseWindow
+        purchase.purchaseDraftSource = {'part_id': part.id}
+        purchase.purchaseDraftType = section.recId
+        def accept_order():
+            """Accept the real creation dialog. @return [None] Persist its captured purchase."""
+            dialog = app.activeModalWidget()
+            dialog.ui.number.setText('LINKED')
+            dialog.accept()
+        QTimer.singleShot(0, accept_order)
+        controller.ui.start_order_cmd.click()
+        order = self.store.orders()[0]
+        self.assertEqual(order['part_id'], part.id)
+        self.assertEqual(json.loads(order['part_data'])['part_num'], 'R-ORDER')
+        fields = self.partFields(controller)
+        self.assertEqual(fields['part_num'].data(), 'R-ORDER')
+        self.assertIn('icon', fields)
+        self.assertNotIn('id', fields)
+        self.assertTrue(controller.partDelegate.acceptsDrop(fields['icon']))
+        self.assertFalse(controller.partDelegate.acceptsDrop(fields['part_num']))
+        with closing(sqlite3.connect(self.factory.scheme.db.dbPath)) as connection:
+            restored = OrdersDataStore(connection).orders()[0]
+        self.assertEqual(restored['part_id'], part.id)
+        self.assertEqual(json.loads(restored['part_data'])['value'], part['value'])
+
+    def test_unmatched_part_snapshot_and_native_image_drop_survive_selection_changes(self):
+        """Drop an external image onto a snapshot icon and preserve it after refreshing orders.
+
+        @return [None] Legacy orders clear properties and delayed drops cannot change another order.
+        """
+        section = self.factory.appendType('Resistors', None, 3)
+        data = {'type_id': section.recId, 'part_num': 'UNMATCHED', 'value': 100,
+                'units': 'kR', 'package': '0603', 'icon': ''}
+        order_id = self.store.create(self.market_id, 'SNAPSHOT', part_data=data)
+        controller = self.controller()
+        controller.refreshOrders(order_id)
+        window = controller.ui
+        window.resize(1100, 800)
+        window.show()
+        window.view.setCurrentWidget(window.orders_tab)
+        window.toolBox_3.setCurrentWidget(window.cur_order_tab)
+        app.processEvents()
+        fields = self.partFields(controller)
+        index = fields['icon']
+        view = window.ordered_detail_tbl
+        view.scrollTo(index)
+        app.processEvents()
+        mime = QMimeData()
+        picture = QImage(24, 20, QImage.Format.Format_ARGB32)
+        picture.fill(QColor('red'))
+        mime.setImageData(picture)
+        pos = view.visualRect(index).center()
+        enter = QDragEnterEvent(pos, Qt.DropAction.CopyAction, mime,
+                               Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(view.viewport(), enter)
+        self.assertTrue(enter.isAccepted())
+        drop = QDropEvent(QPointF(pos), Qt.DropAction.CopyAction, mime,
+                         Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(view.viewport(), drop)
+        self.assertTrue(drop.isAccepted())
+        for _ in range(5):
+            app.processEvents()
+        order = next(order for order in self.store.orders() if order['id'] == order_id)
+        path = Path(self.factory.getIconsDir(), json.loads(order['part_data'])['icon'])
+        self.assertTrue(path.is_file())
+        self.assertFalse(QImage(str(path)).isNull())
+        self.assertEqual(self.partFields(controller)['part_num'].data(), 'UNMATCHED')
+        legacy = self.store.create(self.market_id, 'NO-PART')
+        pending = QPersistentModelIndex(self.partFields(controller)['icon'])
+        controller.refreshOrders(legacy)
+        controller.partDelegate._applyDroppedMime(pending, mime)
+        unchanged = next(item for item in self.store.orders() if item['id'] == order_id)
+        self.assertEqual(json.loads(unchanged['part_data'])['icon'], path.name)
+        self.assertEqual(controller.orderedPartModel.rowCount(), 2)
+        controller.refreshOrders(order_id)
+        self.assertEqual(self.partFields(controller)['icon'].data(), path.name)
+
+    def test_unmatched_purchase_is_captured_from_the_creation_dialog(self):
+        """Persist an unmatched purchase draft without forcing a catalog-card creation.
+
+        @return [None] Preserve its original nominal scale and normalized fields after reopening.
+        """
+        section = self.factory.appendType('Resistors', None, 3)
+        controller = self.controller()
+        purchase = controller.ui.purchaseWindow
+        purchase.purchaseDraftSource = {'part_id': None, 'model': 'DRAFT', 'value_raw': '100k',
+                                        'footprint': '0603', 'properties': {'max_voltage': '50V'}}
+        purchase.purchaseDraftType = section.recId
+        def accept_order():
+            """Save the live order dialog. @return [None] Capture its pending part snapshot."""
+            dialog = app.activeModalWidget()
+            dialog.ui.number.setText('DRAFT-ORDER')
+            dialog.accept()
+        with patch.object(purchase, 'purchaseDraftValues', return_value={'value': 100, 'units': 'kR'}):
+            QTimer.singleShot(0, accept_order)
+            controller.ui.start_order_cmd.click()
+        order = self.store.orders()[0]
+        self.assertIsNone(order['part_id'])
+        data = json.loads(order['part_data'])
+        self.assertEqual(data['part_num'], 'DRAFT')
+        self.assertEqual(data['value'], 100)
+        self.assertEqual(data['units'], 'kR')
+        self.assertEqual(data['type_id'], section.recId)
+        self.assertEqual(data['max_voltage'], '50V')
+        self.assertEqual(self.partFields(controller)['part_num'].data(), 'DRAFT')
+        self.assertIn('icon', self.partFields(controller))
+
+    def test_linked_icon_updates_only_order_snapshot(self):
+        """Persist the order icon while preserving every catalog field.
+
+        @return [None] Keep the existing nominal and reject drops into text property cells.
+        """
+        section = self.factory.appendType('Resistors', None, 3)
+        part = self.factory.createPart(section, {'part_num': 'R-ICON', 'value': 10, 'units': 'kR'})
+        data = {field: part[field] for field in ('type_id', 'part_num', 'value', 'units', 'package', 'icon')}
+        order_id = self.store.create(self.market_id, 'ICON', part_id=part.id, part_data=data)
+        controller = self.controller()
+        controller.refreshOrders(order_id)
+        fields = self.partFields(controller)
+        picture = QImage(16, 16, QImage.Format.Format_ARGB32)
+        picture.fill(QColor('blue'))
+        self.assertFalse(controller.setDroppedPartIcon(fields['part_num'], picture))
+        self.assertTrue(controller.setDroppedPartIcon(fields['icon'], picture))
+        restored = self.factory.loadElementById(part.id)
+        self.assertEqual(restored['icon'], part['icon'])
+        self.assertEqual(restored['value'], part['value'])
+        self.assertEqual(restored['units'], part['units'])
+        order = self.store.orders()[0]
+        self.assertTrue(Path(self.factory.getIconsDir(), json.loads(order['part_data'])['icon']).is_file())
+
+    def test_order_part_migration_preserves_legacy_orders_and_rolls_back(self):
+        """Upgrade the actual version 18 order shape atomically and allow retry.
+
+        @return [None] Keep legacy order values and add empty optional part metadata.
+        """
+        scheme = self.factory.scheme
+        scheme.db.execute('DROP TABLE orders')
+        scheme.db.execute("CREATE TABLE orders(id INTEGER PRIMARY KEY, market_id INTEGER, market_name TEXT, "
+                          "order_number TEXT, status TEXT, created_at TEXT)")
+        scheme.db.execute("INSERT INTO orders VALUES(1,NULL,'Legacy','001','in_progress','2026-12-01')")
+        scheme.setEnvironment('db_version', 18)
+        scheme.db.commit()
+        execute = scheme.db.execute
+        def fail_version(sql, *args):
+            """Inject a failure after DDL. @param sql [str]; args [tuple] SQL arguments."""
+            if "value='19'" in sql:
+                raise RuntimeError('Injected migration failure')
+            return execute(sql, *args)
+        with patch.object(scheme.db, 'execute', side_effect=fail_version):
+            with self.assertLogs('ElData.ElDBScheme', level='ERROR'), self.assertRaises(RuntimeError):
+                _migrate_to_19(scheme)
+        self.assertEqual(scheme.getDBVersion(), 18)
+        self.assertNotIn('part_id', {row[1] for row in scheme.db.table_info('orders')})
+        scheme.migrate()
+        self.assertEqual(scheme.getDBVersion(), DB_VERSION)
+        order = self.store.orders()[0]
+        self.assertEqual(order['order_number'], '001')
+        self.assertIsNone(order['part_id'])
+        self.assertEqual(json.loads(order['part_data']), {})
+        _migrate_to_19(scheme)
+        self.assertEqual(len(self.store.orders()), 1)
+
+    def test_quantity_dialog_and_independent_editable_part_snapshot(self):
+        """Create a quantity-bearing order and edit its snapshot without modifying catalog data.
+
+        @return [None] Verify persistence, hidden fields, bold keys, section changes and quantity updates.
+        """
+        section = self.factory.appendType('Order section', None, 3)
+        headers = section.refreshHeaders()
+        for field, hidden, key in (('part_num', False, True), ('value', False, False),
+                                   ('description', True, False), ('icon', True, False)):
+            headers[field]['hidden'] = hidden
+            headers[field]['is_key'] = key
+            headers[field].save()
+        headers['part_num']['display'] = 'Custom order model'
+        headers['part_num'].save()
+        part = self.factory.createPart(section, {'part_num': 'Original', 'value': 10, 'quantity': 99,
+                                                'description': 'Hidden'})
+        dialog = OrderDialog(self.factory.scheme, part_id=part.id)
+        self.addCleanup(dialog.close)
+        self.assertEqual(dialog.ui.quantity.value(), 1)
+        dialog.ui.quantity.setValue(7)
+        dialog.ui.number.setText('QUANTITY')
+        dialog.accept()
+        order_id = dialog.orderId
+        self.assertEqual(self.store.orders()[0]['quantity'], 7)
+        part['part_num'] = 'Changed catalog'
+        part.save()
+        controller = self.controller()
+        controller.refreshOrders(order_id)
+        self.assertEqual(controller.ordersModel.index(0, 2).data(), 7)
+        fields = self.partFields(controller)
+        editor = controller.partDelegate.createEditor(controller.ui.ordered_detail_tbl, None, fields['type_id'])
+        controller.partDelegate.setEditorData(editor, fields['type_id'])
+        self.assertEqual(editor.currentData(), section.recId)
+        editor.deleteLater()
+        self.assertNotIn('description', fields)
+        self.assertNotIn('icon', fields)
+        self.assertEqual(fields['part_num'].data(), 'Original')
+        self.assertEqual(fields['part_num'].siblingAtColumn(0).data(), 'Custom order model')
+        self.assertTrue(controller.orderedPartModel.item(fields['part_num'].row(), 0).font().bold())
+        self.assertFalse(controller.orderedPartModel.item(fields['value'].row(), 0).font().bold())
+        self.assertTrue(all(controller.orderedPartModel.flags(index) & Qt.ItemFlag.ItemIsEditable
+                            for index in fields.values()))
+        self.assertTrue(controller.orderedPartModel.setData(fields['part_num'], 'Edited order'))
+        fields = self.partFields(controller)
+        self.assertTrue(controller.orderedPartModel.setData(fields['order_quantity'], 12))
+        self.assertEqual(controller.ordersModel.index(0, 2).data(), 12)
+        self.assertEqual(self.factory.loadElementById(part.id)['quantity'], 99)
+        self.assertEqual(self.factory.loadElementById(part.id)['part_num'], 'Changed catalog')
+        fields = self.partFields(controller)
+        self.assertFalse(controller.orderedPartModel.setData(fields['order_quantity'], 0))
+        other = self.factory.appendType('Other order section', None, 3)
+        self.assertTrue(controller.orderedPartModel.setData(fields['type_id'], other.recId))
+        reopened = OrdersDataStore(self.factory.scheme).orders()[0]
+        data = json.loads(reopened['part_data'])
+        self.assertEqual(data['type_id'], other.recId)
+        self.assertEqual(data['part_num'], 'Edited order')
+        self.assertEqual(reopened['quantity'], 12)
+        with self.assertRaises(ValueError):
+            self.store.create(self.market_id, 'INVALID', quantity=1.5)
+
+    def test_quantity_migration_is_atomic_and_preserves_snapshots(self):
+        """Upgrade version 19 with a default quantity and preserve saved order properties.
+
+        @return [None] Verify rollback, successful retry and safe repetition of migration 20.
+        """
+        order_id = self.store.create(self.market_id, 'LEGACY-QTY', part_data={'part_num': 'Snapshot'})
+        scheme = self.factory.scheme
+        scheme.db.execute('ALTER TABLE orders DROP COLUMN quantity')
+        scheme.setEnvironment('db_version', 19)
+        scheme.db.commit()
+        execute = scheme.db.execute
+
+        def fail_version(sql, *args):
+            """Fail the version write. @param sql [str]; args [tuple] Bound SQL parameters."""
+            if "value='20'" in sql:
+                raise RuntimeError('Injected quantity migration failure')
+            return execute(sql, *args)
+
+        with patch.object(scheme.db, 'execute', side_effect=fail_version):
+            with self.assertLogs('ElData.ElDBScheme', level='ERROR'), self.assertRaises(RuntimeError):
+                _migrate_to_20(scheme)
+        self.assertEqual(scheme.getDBVersion(), 19)
+        self.assertNotIn('quantity', {row[1] for row in scheme.db.table_info('orders')})
+        _migrate_to_20(scheme)
+        _migrate_to_20(scheme)
+        order = self.store.orders()[0]
+        self.assertEqual(order['id'], order_id)
+        self.assertEqual(order['quantity'], 1)
+        self.assertEqual(json.loads(order['part_data']), {'part_num': 'Snapshot'})
+
+    def finishThroughDialog(self, controller, role):
+        """Choose an actual completion prompt button by role.
+
+        @param controller [OrderProcessing]; role [QMessageBox.ButtonRole] Requested outcome.
+        @return [None] Ensure persistence did not produce an error dialog.
+        """
+        def choose_outcome():
+            """Click the requested modal choice. @return [None] Close the completion prompt."""
+            prompt = app.activeModalWidget()
+            button = next(button for button in prompt.buttons() if prompt.buttonRole(button) == role)
+            button.click()
+        QTimer.singleShot(0, choose_outcome)
+        with patch('ElOrderProcessing.QMessageBox.critical') as error:
+            controller.ui.order_complete_cmd.click()
+        error.assert_not_called()
+
+    def test_cancelled_order_moves_to_history_and_detail_edits_are_discarded(self):
+        """Cancel through the prompt, preserve stock, and allow history copy editors without mutation.
+
+        @return [None] Verify status color, history selection and protection in both model and database.
+        """
+        section = self.factory.appendType('Cancel section', None, 3)
+        part = self.factory.createPart(section, {'part_num': 'Cancelled part', 'quantity': 5})
+        order_id = self.store.create(self.market_id, 'CANCELLED', part_id=part.id, quantity=3)
+        self.store.updatePartField(order_id, 'part_num', 'Cancelled snapshot edit')
+        controller = self.controller()
+        matching_signal = QSignalSpy(controller.partReceived)
+        catalog_signal = QSignalSpy(controller.catalogSelectionRequested)
+        controller.refreshOrders(order_id)
+        self.finishThroughDialog(controller, QMessageBox.ButtonRole.DestructiveRole)
+        self.assertEqual(len(matching_signal), 0)
+        self.assertEqual(len(catalog_signal), 0)
+        order = self.store.orders()[0]
+        self.assertEqual(order['status'], 'Cancel')
+        self.assertEqual(self.factory.loadElementById(part.id)['quantity'], 5)
+        self.assertEqual(self.factory.loadElementById(part.id)['part_num'], 'Cancelled part')
+        self.assertEqual(controller.ordersModel.rowCount(), 0)
+        self.assertEqual(controller.historyModel.rowCount(), 1)
+        self.assertEqual(controller.historyModel.item(0, 3).foreground().color(), QColor('red'))
+        self.assertTrue(controller.historySelected)
+        self.assertIs(controller.ui.toolBox_3.currentWidget(), controller.ui.old_hist_tab)
+        self.assertFalse(controller.ui.order_complete_cmd.isEnabled())
+        fields = self.partFields(controller)
+        index = fields['part_num']
+        original = index.data()
+        self.assertTrue(controller.orderedPartModel.flags(index) & Qt.ItemFlag.ItemIsEditable)
+        self.assertTrue(controller.orderedPartModel.flags(index.siblingAtColumn(0)) & Qt.ItemFlag.ItemIsEditable)
+        self.assertFalse(controller.orderedPartModel.setData(index, 'Discarded'))
+        self.assertFalse(controller.orderedPartModel.setData(index.siblingAtColumn(0), 'Discarded label'))
+        editor = controller.partDelegate.createEditor(controller.ui.ordered_detail_tbl, None, index)
+        controller.partDelegate.setEditorData(editor, index)
+        self.assertEqual(editor.text(), original)
+        editor.setText('Discarded paste')
+        controller.partDelegate.setModelData(editor, controller.orderedPartModel, index)
+        editor.deleteLater()
+        self.assertEqual(index.data(), original)
+        self.assertEqual(self.store.orders()[0]['part_data'], order['part_data'])
+        if 'icon' in fields:
+            self.assertFalse(controller.partDelegate.acceptsDrop(fields['icon']))
+        with self.assertLogs('ElData.ElDBScheme', level='ERROR'), self.assertRaises(ValueError):
+            self.store.updatePartField(order_id, 'part_num', 'Blocked')
+        with self.assertRaises(ValueError):
+            self.store.setPartIcon(order_id, 'blocked.png')
+        self.assertEqual(self.store.orders()[0]['part_data'], order['part_data'])
+
+    def test_delivered_order_updates_catalog_once_and_moves_to_green_history(self):
+        """Receive the edited snapshot and increment existing stock through the real completion prompt.
+
+        @return [None] Verify atomic receipt, catalog parameters, history color and duplicate protection.
+        """
+        section = self.factory.appendType('Delivery section', None, 3)
+        part = self.factory.createPart(section, {'part_num': 'Original', 'quantity': 5, 'value': 10, 'units': 'kR'})
+        order_id = self.store.create(self.market_id, 'DELIVERED', part_id=part.id, quantity=3)
+        self.store.updatePartField(order_id, 'part_num', 'Received snapshot')
+        controller = self.controller()
+        matching_signal = QSignalSpy(controller.partReceived)
+        catalog_signal = QSignalSpy(controller.catalogSelectionRequested)
+        controller.refreshOrders(order_id)
+        self.finishThroughDialog(controller, QMessageBox.ButtonRole.RejectRole)
+        self.assertEqual(len(matching_signal), 0)
+        self.assertEqual(len(catalog_signal), 0)
+        self.assertEqual(self.store.orders()[0]['status'], ORDER_STATUS_IN_PROGRESS)
+        self.assertEqual(controller.historyModel.rowCount(), 0)
+        self.finishThroughDialog(controller, QMessageBox.ButtonRole.AcceptRole)
+        self.assertEqual(list(matching_signal), [[part.id]])
+        self.assertEqual(list(catalog_signal), [[part.id]])
+        stored = self.factory.loadElementById(part.id)
+        self.assertEqual(stored['quantity'], 8)
+        self.assertEqual(stored['part_num'], 'Received snapshot')
+        self.assertTrue(stored['present'])
+        self.assertEqual(self.store.orders()[0]['status'], 'completed')
+        self.assertEqual(controller.ordersModel.rowCount(), 0)
+        self.assertEqual(controller.historyModel.item(0, 3).foreground().color(), QColor('green'))
+        self.assertEqual(self.partFields(controller)['order_quantity'].data(), 3)
+        with self.assertLogs('ElData.ElDBScheme', level='ERROR'), self.assertRaises(ValueError):
+            self.store.complete(order_id, True)
+        self.assertEqual(self.factory.loadElementById(part.id)['quantity'], 8)
+
+    def test_delivery_creates_unmatched_card_and_preserves_snapshot(self):
+        """Receive an unmatched order as a new stock card using its saved section and properties.
+
+        @return [None] Verify quantity, normalized nominal and durable catalog link.
+        """
+        section = self.factory.appendType('New delivery section', None, 3)
+        data = dict(type_id=section.recId, part_num='New delivered part', value=10, units='kR', package='0603')
+        order_id = self.store.create(self.market_id, 'NEW', part_data=data, quantity=4)
+        part_id = self.store.complete(order_id, True)
+        part = self.factory.loadElementById(part_id)
+        self.assertEqual(part['quantity'], 4)
+        self.assertTrue(part['present'])
+        self.assertEqual(part['type_id'], section.recId)
+        self.assertEqual(part['package'], '0603')
+        self.assertEqual(part['reduced_val'], 10000)
+        order = self.store.orders()[0]
+        self.assertEqual(order['part_id'], part_id)
+        self.assertEqual(json.loads(order['part_data']), data)
+
+    def test_delivery_rolls_back_catalog_insert_when_status_write_fails(self):
+        """Fail after the catalog insert and roll back both receipt and status together.
+
+        @return [None] Keep the order active and catalog empty after an injected SQLite failure.
+        """
+        section = self.factory.appendType('Rollback delivery section', None, 3)
+        order_id = self.store.create(self.market_id, 'ROLLBACK', quantity=4,
+                                     part_data=dict(type_id=section.recId, part_num='Not inserted', value=1, units='kR'))
+        scheme = self.factory.scheme
+        scheme.db.execute("CREATE TRIGGER reject_completion BEFORE UPDATE OF status ON orders "
+                          "BEGIN SELECT RAISE(ABORT,'Injected completion failure'); END")
+        scheme.db.commit()
+        with self.assertLogs('ElData.ElDBScheme', level='ERROR'), self.assertRaises(sqlite3.IntegrityError):
+            self.store.complete(order_id, True)
+        self.assertEqual(scheme.db.execute('SELECT COUNT(*) FROM PARTS').fetchone()[0], 0)
+        self.assertEqual(self.store.orders()[0]['status'], ORDER_STATUS_IN_PROGRESS)
+        self.assertIsNone(self.store.orders()[0]['part_id'])
+
+    def test_history_sorts_by_raw_date_and_active_selection_remains_editable(self):
+        """Sort history by creation time and switch between protected and editable detail contexts.
+
+        @return [None] Keep terminal orders out of current rows and preserve history after refresh.
+        """
+        old_id = self.store.create(self.market_id, 'OLD')
+        new_id = self.store.create(self.market_id, 'NEW')
+        active_id = self.store.create(self.market_id, 'ACTIVE')
+        self.store.complete(old_id, False)
+        self.store.complete(new_id, False)
+        self.factory.scheme.db.execute('UPDATE orders SET created_at=? WHERE id=?', ('2026-01-01T00:00:00Z', old_id))
+        self.factory.scheme.db.execute('UPDATE orders SET created_at=? WHERE id=?', ('2026-12-01T00:00:00Z', new_id))
+        self.factory.scheme.db.commit()
+        controller = self.controller()
+        controller.refreshOrders(old_id)
+        self.assertEqual(controller.historyModel.item(0, 1).text(), 'NEW')
+        self.assertEqual(controller.historyModel.item(1, 1).text(), 'OLD')
+        self.assertEqual(controller.ordersModel.rowCount(), 1)
+        self.assertTrue(controller.historySelected)
+        controller.refreshOrders()
+        self.assertEqual(controller.selectedOrder['id'], old_id)
+        controller.ui.cur_order_tbl.setCurrentIndex(controller.ordersModel.index(0, 0))
+        self.assertFalse(controller.historySelected)
+        self.assertEqual(controller.selectedOrder['id'], active_id)
+        self.assertTrue(controller.orderedPartModel.setData(self.partFields(controller)['order_quantity'], 2))
+        controller.ui.hist_order_tbl.setCurrentIndex(controller.historyModel.index(0, 0))
+        self.assertTrue(controller.historySelected)
+        controller.retranslate()
+        self.assertEqual(controller.selectedOrder['id'], new_id)
 
     def test_creation_defaults_and_reopen(self):
         """Persist external numbers as text with status and UTC creation dates.
@@ -146,20 +659,21 @@ class OrdersTests(unittest.TestCase):
             dialog.accept()
         QTimer.singleShot(0, complete_dialog)
         controller.ui.start_order_cmd.click()
+        self.assertIs(controller.ui.view.currentWidget(), controller.ui.orders_tab)
+        self.assertIs(controller.ui.toolBox_3.currentWidget(), controller.ui.cur_order_tab)
         self.assertEqual(controller.ordersModel.rowCount(), 1)
-        self.assertEqual(controller.ordersModel.columnCount(), 2)
+        self.assertEqual(controller.ordersModel.columnCount(), 5)
         self.assertEqual(controller.ordersModel.item(0, 0).text(), 'Components shop')
         self.assertEqual(controller.ordersModel.item(0, 1).text(), '00123')
         controller.ui.cur_order_tbl.setCurrentIndex(controller.ordersModel.index(0, 1))
-        details = controller.orderDetailsModel
-        self.assertEqual(details.rowCount(), 4)
-        values = [details.item(row, 1).text() for row in range(details.rowCount())]
-        self.assertEqual(values[:3], ['Components shop', '00123', translate('Orders', 'In progress')])
-        self.assertTrue(values[3])
-        labels = [details.item(row, 0).text().lower() for row in range(details.rowCount())]
-        self.assertFalse(any('id' in label for label in labels))
-        for row in range(details.rowCount()):
-            self.assertFalse(details.item(row, 1).isEditable())
+        model = controller.ordersModel
+        self.assertEqual(model.item(0, 3).text(), translate('Orders', 'In progress'))
+        self.assertTrue(model.item(0, 4).text())
+        headers = [model.headerData(column, Qt.Orientation.Horizontal).lower() for column in range(5)]
+        self.assertFalse(any('id' in label for label in headers))
+        for column in range(5):
+            self.assertFalse(model.item(0, column).isEditable())
+        self.assertNotIn('order_detail_tbl', controller.layouts)
         selected_id = controller.ui.cur_order_tbl.currentIndex().siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)['id']
         controller.refreshOrders()
         self.assertEqual(controller.ui.cur_order_tbl.currentIndex().siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)['id'], selected_id)
@@ -167,7 +681,29 @@ class OrdersTests(unittest.TestCase):
         self.addCleanup(other.disconnect)
         controller.setFactory(other)
         self.assertEqual(controller.ordersModel.rowCount(), 0)
-        self.assertEqual(controller.orderDetailsModel.rowCount(), 0)
+
+    def test_separate_order_tab_refreshes_and_preserves_selection(self):
+        """Refresh orders on tab activation while purchases stay in their own page.
+
+        @return [None] Retain order selection and details after revisiting the new tab.
+        """
+        controller = self.controller()
+        window = controller.ui
+        window.view.setCurrentWidget(window.purchases_tab)
+        self.assertTrue(window.purchases_tab.isAncestorOf(window.purchase_tbl))
+        self.assertTrue(window.purchases_tab.isAncestorOf(window.purch_part_tbl))
+        self.assertTrue(window.orders_tab.isAncestorOf(window.cur_order_tbl))
+        order_id = self.store.create(self.market_id, 'FIRST')
+        window.view.setCurrentWidget(window.orders_tab)
+        self.assertEqual(controller.ordersModel.rowCount(), 1)
+        window.cur_order_tbl.setCurrentIndex(controller.ordersModel.index(0, 1))
+        window.view.setCurrentWidget(window.purchases_tab)
+        self.store.create(self.market_id, 'SECOND')
+        window.view.setCurrentWidget(window.orders_tab)
+        self.assertEqual(controller.ordersModel.rowCount(), 2)
+        selected = window.cur_order_tbl.currentIndex().siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
+        self.assertEqual(selected['id'], order_id)
+        self.assertEqual(selected['order_number'], 'FIRST')
 
     def test_purchase_database_switch_clears_order_selection_with_reused_ids(self):
         """Switch through the purchase owner when both databases reuse an order ID.
@@ -177,7 +713,7 @@ class OrdersTests(unittest.TestCase):
         order_id = self.store.create(self.market_id, 'OLD')
         controller = self.controller()
         controller.refreshOrders(order_id)
-        self.assertEqual(controller.orderDetailsModel.item(1, 1).text(), 'OLD')
+        self.assertEqual(controller.ordersModel.item(0, 1).text(), 'OLD')
         other = DBFactory(str(self.root / 'other-selected.sqlite'))
         self.addCleanup(other.disconnect)
         market_id = MarketsDataStore(other.scheme).save(None, 'Other shop', '', '')
@@ -187,11 +723,10 @@ class OrdersTests(unittest.TestCase):
         self.assertIs(controller.factory, other)
         self.assertEqual(controller.ordersModel.item(0, 1).text(), 'NEW')
         self.assertFalse(controller.ui.cur_order_tbl.currentIndex().isValid())
-        self.assertEqual(controller.orderDetailsModel.rowCount(), 0)
-        self.assertFalse(controller.ui.order_open_cmd.isEnabled())
+        self.assertFalse(controller.ui.view_order_cmd.isEnabled())
         controller.ui.cur_order_tbl.setCurrentIndex(controller.ordersModel.index(0, 0))
-        self.assertEqual(controller.orderDetailsModel.item(0, 1).text(), 'Other shop')
-        self.assertEqual(controller.orderDetailsModel.item(1, 1).text(), 'NEW')
+        self.assertEqual(controller.ordersModel.item(0, 0).text(), 'Other shop')
+        self.assertEqual(controller.ordersModel.item(0, 1).text(), 'NEW')
 
     def test_migration_preserves_shops_and_existing_orders(self):
         """Upgrade version 16, then safely retry without dropping saved orders.
@@ -251,7 +786,7 @@ class OrdersTests(unittest.TestCase):
         controller.refreshOrders(order_id)
         expected_url = 'https://example.com/order/0012"A";$test'
         with patch('ElOrderProcessing.QProcess.startDetached', return_value=(True, 123)) as launch:
-            controller.ui.order_open_cmd.click()
+            controller.ui.view_order_cmd.click()
         launch.assert_called_once_with('/tmp/Browser executable', ['--new-window', expected_url, '--label', 'two words'])
         # Read the current shop template on each click instead of stale list data.
         self.markets.save(self.market_id, 'Components shop', '', '', order_url='https://new.example/{order_id:s/ //}')

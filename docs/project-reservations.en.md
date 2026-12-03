@@ -79,7 +79,7 @@ additional properties named by the field or its configured title. Other fields
 remain blank. Internal IDs and hidden fields are excluded. The property fields clear when
 selection is lost. A purchase without a matching kind can still select a section from the first row. Built-in labels follow the interface language.
 
-Order creation is not implemented.
+Order creation and completion are described below.
 
 Column widths are saved independently for all purchase-tab tables: purchases,
 card properties, source projects, current orders, order history and order details.
@@ -105,7 +105,7 @@ The layout derives the stretch field and persistence key from `table_name`;
 callers no longer provide these settings. Absolute purchase widths use
 `purchase_tbl_absolute` in `PROJECT_COLUMN_WIDTHS.table_name`; proportional
 purchase widths use `purchase_tbl`, keeping both modes independent. Order tables
-use `cur_order_tbl_fixed` / `order_detail_tbl_fixed` automatically; other tables
+use `cur_order_tbl_fixed` automatically; other tables
 retain their own names as settings keys. Known stretch columns come from the
 purchase/order table definitions in `ElConstants.py`.
 
@@ -119,11 +119,54 @@ overwriting stored preferences.
 In `purch_part_tbl`, only the left
 Field column width is saved; the right Value column fills the remaining space.
 These tables fill their available width when the window is resized.
-`cur_order_tbl` and `order_detail_tbl` use the same behavior: the left column
-(Shop or Field) has a saved fixed width, while the right column (Order number
-or Value) fills the remaining space. The 500-pixel threshold does not apply.
-Fixed preferences use separate keys, `cur_order_tbl_fixed` and
-`order_detail_tbl_fixed`, so earlier proportions are never interpreted as pixels.
+`cur_order_tbl` shows every public order field: shop, order number, quantity, status and
+creation date. Internal IDs remain in model metadata. Status and date update
+when the language changes. Shop, quantity, status and date widths are saved under
+`cur_order_tbl_fixed`; the order number fills the remaining space. The 500-pixel
+threshold does not apply.
+
+Order creation accepts a positive whole part quantity, defaulting to 1.
+`ordered_detail_tbl` displays the section, total order quantity and part properties
+saved with the order. Stock parts copy their properties; unmatched parts use the
+purchase/draft section and available properties. All values are editable and
+saved immediately, including section and quantity. Captions and ordering follow
+the selected catalog section: hidden fields and internal IDs are omitted, and
+key field captions are bold. Total order quantity replaces the stock quantity
+field and also appears in `cur_order_tbl`. Catalog changes do not alter the
+snapshot; editing the order leaves the catalog unchanged. Orders without a part
+still allow editing their section and quantity.
+
+`order_complete_cmd` offers Delivered, Revoked / deleted and Back. Revocation
+sets status `Cancel` without changing the catalog. Delivery applies the saved
+properties to the linked catalog card and adds the order quantity to current
+stock; an empty stock quantity is replaced with the received quantity. If the
+card is missing, a new card is created in the saved section. The part is marked
+present and the order becomes `completed`. Catalog changes and status commit
+atomically; repeated completion is rejected. Errors roll everything back;
+dismissing the prompt or choosing Back changes nothing.
+
+`cur_order_tbl` contains only active orders. `hist_order_tbl` contains only
+Cancel and completed orders, newest creation date first. Cancel status is red;
+Completed is green. Selecting history displays its snapshot in
+`ordered_detail_tbl`: cell editors allow text selection and copying, while edits
+are discarded without changing the model or database. Icon changes and repeated
+completion are disabled. Selecting an active order enables property saving again.
+
+`proj_selector` lists the projects served by the selected order. Selecting a
+project populates `parts_by_project` with two columns, Field | Value, containing
+each original position's model, value, footprint, quantity to buy and project
+references. The `ord_proj_open_cmd` button opens the selected project using its
+plugin's application and arguments without changing the Projects tab selection.
+The button is disabled for deleted projects or projects without a source path. This data is
+saved in the order snapshot and remains available after reservations are released
+or a project is reimported or deleted. Projects with identical names retain
+distinct internal identities. Legacy orders without source snapshots have an
+empty project list.
+
+When the section's icon field is visible, drop an image from a file or browser
+onto it. The PNG is saved in the icon directory and its path only in the order
+snapshot. Changing orders cancels pending drops. Value fills the remaining width
+while Field retains its independently saved width.
 
 `PurchaseWindow` in `ElPurchaseWindow.py` owns purchase models, editors, card saving,
 translations and purchase table preferences. `OrderProcessing` in
@@ -131,11 +174,19 @@ translations and purchase table preferences. `OrderProcessing` in
 databases updates both controllers and clears their previous selections.
 `ProjWindow` signals reservation changes through
 `reservationsChanged`; `partSaved` refreshes project matches after card creation.
+After a successful delivery, `OrderProcessing.partReceived(part_id)` recomputes
+the current project's candidates, preserves the selected component and selects
+the received card in the matching section and part selectors.
+`catalogSelectionRequested(part_id)` selects the same section and card in the
+main catalog, clearing search. Both signals fire after the database commit;
+revocation, prompt dismissal and failures emit neither signal.
 Shared table sizing lives in `ElTableLayout.py` (`SimpleTableLayout`).
 
-The right order panel in `purchase_spliter` can shrink independently of the
-combined button labels. When its width is insufficient for one row, order
-commands stack vertically; expanding the panel restores the horizontal row.
+Purchase and order tables have separate tabs. Purchases displays requirements,
+projects and the new card draft; its toolbar contains the card Save button.
+Orders displays current orders with all their public fields and history. Creating
+an order opens Orders and selects the new row. Revisiting the tab refreshes the
+list while retaining selection.
 
 
 ## Create a card from a purchase
@@ -171,7 +222,7 @@ is rejected; refresh the list. For a previously matched purchase, saving rebinds
 whole contributing project positions, releasing their former stock-card demand.
 
 The purchase list, per-project breakdown, selected card fields and loaded catalog
-refresh after saving. Order creation is still not implemented.
+refresh after saving. Order creation and completion are described above.
 
 ## Project changes and Ignore
 
@@ -212,14 +263,14 @@ start active.
 - Checks: `tests/test_project_reservations.py`, `tests/test_project_ignored.py`,
   `tests/test_project_selector.py`. Full run: `./build.sh -t`.
 
-The horizontal Purchases splitter restores the right order panel width from
-`window.purchase_right_width` in the application configuration. Closing the
-window updates the value after Purchases has been shown. Closing on another
-tab without visiting Purchases preserves the existing preference. Window
-resizing gives extra space to the left pane while retaining the order panel
-width, as on the Projects tab.
+The Purchases splitter, `purchase_spliter`, restores the right project/draft
+panel width from `window.purchase_right_width`. The Orders splitter,
+`order_splitter`, independently restores its detail panel from
+`window.order_right_width`. Closing the window updates a value only if its tab
+has been visited. Unvisited tabs retain their existing preferences. Window
+resizing gives extra space to the left pane.
 
-Catalog, Projects and Purchases splitter sizes are collected into configuration
+Catalog, Projects, Purchases and Orders splitter sizes are collected into configuration
 only in `MainWindow.closeEvent()`. Dragging splitters and switching tabs do not
 update these preferences. `main.py` writes the file after the application event
 loop exits.

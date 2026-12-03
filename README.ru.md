@@ -323,7 +323,7 @@ python tools/translations.py --update
 python tools/translations.py --check --compile
 ```
 
-Для компиляции нужен `lrelease` из Qt Linguist (или `pyside6-lrelease`) в PATH либо в папке исполняемых файлов Qt.
+Для компиляции нужен `lrelease` из Qt Linguist (или `pyside6-lrelease`) рядом с выбранным Python, в PATH либо в папке исполняемых файлов Qt. При запуске `build.sh` активировать виртуальное окружение проекта не требуется.
 `build.sh -b` проверяет и компилирует каталоги, затем включает их и русский перевод стандартных диалогов Qt в сборку.
 Скрипт извлечения поддерживает Python 3.14, где pylupdate6 6.10.0 ещё обращается к удалённым AST API.
 

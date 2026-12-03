@@ -1,6 +1,8 @@
 """Validation and data access for shop orders."""
+import json
+
 import ElCommon
-from ElConstants import ORDER_STATUS_IN_PROGRESS
+from ElConstants import ORDER_STATUS_IN_PROGRESS, ORDER_QUANTITY_MAX
 from .ElDBScheme import DBScheme
 from ElTemplates import expandTemplate
 
@@ -8,7 +10,7 @@ logger = ElCommon.setLogger(__name__)
 
 
 class OrdersDataStore:
-    """Read shops and persist new orders through the schema layer.
+    """Validate order creation, property edits and catalog receipt through the schema layer.
 
     @attr scheme [DBScheme] Borrowed active connection; the store owns no database.
     """
@@ -35,11 +37,13 @@ class OrdersDataStore:
         """
         return self.scheme.loadOrders()
 
-    def create(self, market_id, order_number):
+    def create(self, market_id, order_number, part_id=None, part_data=None, quantity=1):
         """Validate the form and create an order with initial status In progress.
 
         @param market_id [int, None] Selected existing shop ID; None is rejected.
         @param order_number [str] External order number; whitespace-only input is rejected.
+        @param part_id [int, None] Linked catalog ID; part_data [dict, None] Selected purchase snapshot.
+        @param quantity [int] Number of parts, from 1 through ORDER_QUANTITY_MAX.
         @return [int] Created order ID after the schema transaction commits.
         """
         if market_id is None:
@@ -49,8 +53,98 @@ class OrdersDataStore:
         if not order_number:
             logger.debug('Order creation skipped: empty order number, market=%s', market_id)
             raise ValueError('Order number must not be empty')
-        logger.debug('Creating validated order: market=%s number=%s', market_id, order_number)
-        return self.scheme.createOrder(market_id, order_number, ORDER_STATUS_IN_PROGRESS)
+        quantity = self.validateQuantity(quantity)
+        logger.debug('Creating validated order: market=%s number=%s quantity=%s', market_id, order_number, quantity)
+        return self.scheme.createOrder(market_id, order_number, ORDER_STATUS_IN_PROGRESS, part_id, part_data, quantity)
+
+    @staticmethod
+    def validateQuantity(value):
+        """Validate a positive whole order quantity.
+
+        @param value [int, str] Whole quantity between 1 and ORDER_QUANTITY_MAX.
+        @return [int] Validated quantity; reject decimals, booleans, blanks and nonpositive values.
+        """
+        if isinstance(value, bool) or not str(value).strip().isascii() or not str(value).strip().isdigit():
+            raise ValueError('Order quantity must be a positive integer')
+        quantity = int(value)
+        if not 1 <= quantity <= ORDER_QUANTITY_MAX:
+            raise ValueError('Order quantity must be a positive integer')
+        return quantity
+
+    def partData(self, factory, order):
+        """Read order-specific properties independently of the linked stock card.
+
+        @param factory [DBFactory] Active catalog; order [dict] Persisted order with hidden part metadata.
+        @return [dict] Catalog properties without a displayed internal identity, or an empty snapshot.
+        """
+        return json.loads(order['part_data'])
+
+    def updatePartField(self, order_id, field, value):
+        """Validate and save one editable order detail.
+
+        @param order_id [int] Existing order; field [str] Catalog property or order_quantity.
+        @param value [object] New editor value.
+        @return [None] Persist only in the order snapshot, preserving catalog stock data.
+        """
+        from .ElDBDataParts import catalogFieldValue
+        if field == 'order_quantity':
+            value = self.validateQuantity(value)
+        elif field == 'type_id':
+            if isinstance(value, bool) or not str(value).strip().isdigit():
+                raise ValueError('Select a catalog section')
+            value = int(value)
+        else:
+            value = catalogFieldValue(field, value)
+        self.scheme.updateOrderPart(order_id, field, value)
+
+    def setPartIcon(self, order_id, icon):
+        """Persist a dropped icon for a selected order's associated part.
+
+        @param order_id [int] Existing order; icon [str] Saved PNG path relative to catalog icons.
+        @return [None] Update the order snapshot without changing the catalog card.
+        """
+        self.scheme.setOrderPartIcon(order_id, icon)
+
+    def complete(self, order_id, delivered):
+        """Cancel an active order or receive its saved part and quantity into the catalog.
+
+        @param order_id [int] Active order identity; delivered [bool] True receives, False cancels.
+        @return [int, None] Received catalog identity, or None when cancelled.
+        """
+        from .ElDBDataParts import catalogFieldValue
+        from .ElDBDataUnits import UnitsDataStore
+        from ElConstants import CATALOG_READONLY_FIELDS
+        order = next((row for row in self.orders() if row['id'] == order_id), None)
+        if order is None:
+            raise ValueError('Order no longer exists')
+        values = {}
+        if delivered:
+            data = json.loads(order['part_data'])
+            type_id = data.get('type_id')
+            if type_id is None or type_id not in self.scheme.sectionPaths():
+                raise ValueError('Select a catalog section')
+            from .ElDBScheme import ELEMENT_FLD_NAMES, Headers
+            values = {field: catalogFieldValue(field, data[field]) for field in ELEMENT_FLD_NAMES
+                      if field in data and field not in CATALOG_READONLY_FIELDS and field != 'quantity'}
+            values['type_id'] = type_id
+            values = UnitsDataStore(self.scheme).normalizePart(values)
+            if order['part_id'] is None:
+                headers = Headers(self.scheme, type_id)
+                if any(headers[field]['is_key'] and not headers[field]['hidden'] and values.get(field) in ('', None)
+                       for field in ELEMENT_FLD_NAMES[2:]):
+                    raise ValueError('Key field values are required.')
+        return self.scheme.finishOrder(order, delivered, values)
+
+    def projectSources(self, order):
+        """Read the immutable project requirements captured when an order was created.
+
+        @param order [dict, None] Selected order; None clears project details.
+        @return [list[dict]] Source positions, quantities and references; legacy orders return no rows.
+        """
+        sources = json.loads(order['part_data']).get('_purchase_sources', []) if order else []
+        logger.debug('Loaded ordered project sources: order=%s rows=%s',
+                     order['id'] if order else None, len(sources))
+        return sources
 
     def orderUrl(self, order_id):
         """Build an order page URL using the current shop template.

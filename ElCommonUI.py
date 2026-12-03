@@ -650,6 +650,14 @@ class IconCellDelegate(QStyledItemDelegate):
             if isinstance(view, QAbstractItemView) and not sip.isdeleted(view):
                 view.viewport().update()
 
+    def acceptsDrop(self, index):
+        """Check whether a cell is an enabled image target.
+
+        @param index [QModelIndex] Cell under an external image drag.
+        @return [bool] Accept valid cells in the configured image column.
+        """
+        return index.isValid() and index.column() == self.dropColumn
+
     def eventFilter(self, watched, event):
         """Accept external images only in the configured column and retain owned drag data.
 
@@ -669,7 +677,7 @@ class IconCellDelegate(QStyledItemDelegate):
             return super().eventFilter(watched, event)
         external_image = event.source() is None and ElCommon.canProvideImage(event.mimeData())
         index = view.indexAt(event.position().toPoint())
-        valid = external_image and index.isValid() and index.column() == self.dropColumn
+        valid = external_image and self.acceptsDrop(index)
         if kind == QEvent.Type.DragEnter:
             logger.debug('Icon drag entered: valid_cell=%s row=%s column=%s formats=%s',
                          valid, index.row(), index.column(), event.mimeData().formats())
@@ -733,6 +741,14 @@ class PropertyValueDelegate(IconCellDelegate):
     @attr defaultIcons [DefaultPartIcons, None] Catalog fallback resolver inherited from IconCellDelegate.
     @attr iconsDir [str] Base directory for relative icon paths, inherited from IconCellDelegate.
     """
+
+    def acceptsDrop(self, index):
+        """Restrict property-value image drops to rows carrying icon metadata.
+
+        @param index [QModelIndex] Candidate property value cell.
+        @return [bool] Text, empty and caption cells never accept icon replacement.
+        """
+        return super().acceptsDrop(index) and index.data(Qt.ItemDataRole.UserRole) is not None
 
     def paint(self, painter, option, index):
         """Draw an icon for stock-card cells and ordinary text for other property values.
