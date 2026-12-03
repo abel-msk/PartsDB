@@ -184,6 +184,85 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertEqual(self.window.partsTable.getSelected()['quantity'], 6)
         self.assertEqual(self.window.partsTable.getSelected()['part_num'], 'Changed received model')
 
+    def test_order_creation_removes_purchase_until_cancelled(self):
+        """Move a purchase position into a persisted order, restoring it only on order cancellation.
+
+        @return [None] Verify real creation/cancellation dialogs, refresh persistence and dismissed creation.
+        """
+        from PyQt6.QtCore import QTimer
+        from PyQt6.QtWidgets import QApplication
+        from ElData.ElDBDataMarkets import MarketsDataStore
+        from ElData.ElDBDataOrders import OrdersDataStore
+        MarketsDataStore(self.factory.scheme).save(None, 'Order shop', '', '')
+        self.window.reserve_cmd.click()
+        self.assertEqual(self.purchase.purchaseModel.rowCount(), 1)
+        self.window.purchase_tbl.setCurrentIndex(self.purchase.purchaseModel.index(0, 0))
+        QTimer.singleShot(0, lambda: QApplication.activeModalWidget().reject())
+        self.window.start_order_cmd.click()
+        self.assertEqual(self.purchase.purchaseModel.rowCount(), 1)
+        self.assertEqual(OrdersDataStore(self.factory.scheme).orders(), [])
+
+        def create_order():
+            """Create the selected purchase order. @return [None] Accept the real form."""
+            dialog = QApplication.activeModalWidget()
+            dialog.ui.number.setText('PURCHASE-MOVED')
+            dialog.accept()
+
+        QTimer.singleShot(0, create_order)
+        self.window.start_order_cmd.click()
+        self.assertEqual(self.purchase.purchaseModel.rowCount(), 0)
+        self.assertIsNone(self.purchase.purchaseDraftSource)
+        self.purchase.refreshPurchases()
+        self.assertEqual(self.purchase.purchaseModel.rowCount(), 0)
+        other = DBFactory(self.factory.db_file)
+        self.addCleanup(other.disconnect)
+        self.assertEqual(other.scheme.loadPurchaseRows(), [])
+
+        def cancel_order():
+            """Revoke the active order. @return [None] Select its real cancellation button."""
+            prompt = QApplication.activeModalWidget()
+            next(button for button in prompt.buttons()
+                 if prompt.buttonRole(button) == QMessageBox.ButtonRole.DestructiveRole).click()
+
+        QTimer.singleShot(0, cancel_order)
+        self.window.order_complete_cmd.click()
+        self.assertEqual(self.purchase.purchaseModel.rowCount(), 1)
+        self.assertEqual(self.purchase.purchaseModel.index(0, 3).data(), 1)
+        self.assertEqual(OrdersDataStore(self.factory.scheme).orders()[0]['status'], 'Cancel')
+
+    def test_orders_cover_only_original_purchase_requirements(self):
+        """Keep changed requirements and new projects visible while retaining delivered positions as covered.
+
+        @return [None] Do not suppress unrelated demand for the same card or changed imported values.
+        """
+        from ElData import ElDBDataParts
+        from ElData.ElDBDataMarkets import MarketsDataStore
+        from ElData.ElDBDataOrders import OrdersDataStore
+        self.factory.scheme.setProjectReserved(self.project_id, True)
+        self.purchase.refreshPurchases()
+        self.window.purchase_tbl.setCurrentIndex(self.purchase.purchaseModel.index(0, 0))
+        source = self.purchase.purchaseDraftSource
+        part_id, snapshot = ElDBDataParts.orderPartSnapshot(self.factory, source,
+            self.purchase.purchaseDraftType, self.purchase.purchaseDraftValues())
+        market_id = MarketsDataStore(self.factory.scheme).save(None, 'Source shop', '', '')
+        store = OrdersDataStore(self.factory.scheme)
+        order_id = store.create(market_id, 'COVERED', part_id=part_id, part_data=snapshot)
+        self.assertEqual(self.factory.scheme.loadPurchaseRows(), [])
+        other_id = self.repo.save(ImportedProject('Other', components=[
+            ImportedComponent('other', 'R2', kind='resistor', value_raw='missing')]), 'test', 'file:///tmp/other-source')
+        self.factory.scheme.setProjectReserved(other_id, True)
+        self.assertEqual([row['project_id'] for row in self.factory.scheme.loadPurchaseRows()], [other_id])
+        store.updatePartField(order_id, 'value', 3)
+        store.updatePartField(order_id, 'units', 'kR')
+        store.complete(order_id, True)
+        self.assertEqual([row['project_id'] for row in self.factory.scheme.loadPurchaseRows()], [other_id])
+        self.repo.save(ImportedProject('Test', components=[
+            ImportedComponent('a', 'R1', kind='resistor', value_raw='changed')]), 'test', 'file:///tmp/sidebar',
+            self.project_id)
+        rows = self.factory.scheme.loadPurchaseRows()
+        self.assertEqual({row['project_id'] for row in rows}, {self.project_id, other_id})
+        self.assertEqual(next(row['value_raw'] for row in rows if row['project_id'] == self.project_id), 'changed')
+
     def test_manual_link_refreshes_reserved_catalog_and_purchase_views(self):
         """Link a reserved row and refresh purchases immediately without a release. @return [None]."""
         self.first['quantity'] = 5

@@ -3,7 +3,7 @@
 [Русская версия](database-schema.md)
 
 Updated: December 3, 2026. Application version **3.0**, database
-schema **20**. This reference covers every application table, field, default,
+schema **21**. This reference covers every application table, field, default,
 constraint, seeded reference and storage convention. It was checked against
 `ElData/ElDBScheme.py`, `ElConstants.py` and a new disposable database; the personal
 stock database was not opened or changed for this update.
@@ -698,9 +698,16 @@ captions are bold. Total order quantity replaces the stock quantity field.
 Unmatched purchases supply their section and available properties. Edits,
 including icons, update only the order. Internal IDs remain hidden. Renaming or
 deleting a shop preserves its original order name. Creating an order does not
-change stock quantities or remove purchase requirements.
+change stock quantities. Source purchase positions are hidden for active and
+delivered orders and restored after revocation. Changed requirements and new
+positions remain available for purchase.
 
 Delivery updates or creates the catalog card and adds its quantity in the same
 transaction that closes the order. Cancellation changes only its status.
 Closed orders appear only in history, newest creation date first; Cancel is red,
 Completed is green. History property editors permit copying but discard all edits.
+
+Migration 21 fills missing legacy order properties and section from the linked
+catalog card while preserving entered values, order quantity and source projects.
+Orders without an existing linked card remain unchanged. See the
+[migration description](database-migrations.en.md#20--21-fill-legacy-order-properties).

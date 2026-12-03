@@ -2,14 +2,14 @@
 
 [Русская версия](database-migrations.md)
 
-Updated: December 3, 2026. Current schema version: **20**.
+Updated: December 3, 2026. Current schema version: **21**.
 This document covers every upgrade step. Fields, constraints, reference data and
 storage examples are in the [table reference](database-schema.en.md).
 
 ## Upgrade mechanism
 
 The implementation is `DBScheme.migrate()`, `_migrate_to_2` through
-`_migrate_to_20` and `MIGRATIONS` in `ElData/ElDBScheme.py`. The connection,
+`_migrate_to_21` and `MIGRATIONS` in `ElData/ElDBScheme.py`. The connection,
 transactions and metadata driver is `ElData/ElDBConnect.py`; see its
 [detailed API](sqlite-driver.md) (Russian).
 
@@ -20,7 +20,7 @@ step; after a failure, the next open resumes from the last completed version.
 A newer database is not downgraded: the application logs a warning and skips migrations.
 
 Steps check whether columns exist or a type already has its expected definition.
-Reopening an upgraded database does not reset user edits. Steps 4–12 and 14–20 commit
+Reopening an upgraded database does not reset user edits. Steps 4–12 and 14–21 commit
 their changes and version together. Steps 2 and 3 use individually committed
 operations rather than a single transaction and are designed for safe retry.
 Step 13 atomically creates reservation structures; the common migration runner
@@ -260,3 +260,15 @@ copy their catalog properties once. DDL, backfill and version 20 commit together
 failures roll back and repeated execution is safe. Order property and icon edits
 now update only the order snapshot. The editable detail panel uses its saved
 section's catalog headers, hides hidden fields and emphasizes key captions.
+
+## 20 → 21: fill legacy order properties
+
+For orders linked to an existing catalog card, copy missing keys, NULL values
+and empty strings into `orders.part_data` from that card. Also restore a missing
+section (including a legacy zero section ID). Preserve nonempty order values,
+including numeric zero and False, source-project metadata, order quantity and
+status. Apply this to both active and historical orders. Unlinked orders and
+missing catalog cards cannot be reconstructed and remain unchanged. Invalid or
+non-object JSON snapshots are preserved and logged. Snapshot updates and version
+21 commit atomically; errors roll back the step and repeated execution is safe.
+This new step also runs for databases that already completed migration 20.

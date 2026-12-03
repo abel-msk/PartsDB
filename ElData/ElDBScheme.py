@@ -525,7 +525,7 @@ ORDERS_TABLE_SQL = """CREATE TABLE IF NOT EXISTS orders (
 # Current DB structure version, stored in ENVIRONMENT under ENV_DB_VERSION.
 # On every scheme change: bump DB_VERSION and add a step for the new number to MIGRATIONS
 # (see the end of this class section). Steps run one by one from the DB's version up to DB_VERSION.
-DB_VERSION = 20
+DB_VERSION = 21
 BASE_DB_VERSION = 1  # Version of a DB that has no ENV_DB_VERSION row (made before versioning)
 
 ENV_DB_VERSION = "db_version"
@@ -1109,7 +1109,7 @@ class DBScheme:
     def loadPurchaseRows(self):
         """Read purchase snapshots with source and optional catalog details.
 
-        @return [list[dict]] Active purchase rows across reserved projects; IDs stay internal.
+        @return [list[dict]] Reserved purchase rows not covered by orders; IDs stay internal.
         """
         fields = ('project_id', 'component_id', 'part_id', 'quantity', 'value_raw', 'footprint',
                   'properties_json', 'model', 'description', 'nominal_value', 'nominal_unit',
@@ -1125,8 +1125,37 @@ class DBScheme:
             LEFT JOIN PARTS a ON a.id=u.part_id
             WHERE u.purchase_quantity>0 AND p.reserved=1 AND c.ignored=0 AND c.dnp=0 AND c.on_board=1
             ORDER BY u.project_id,u.component_id""").fetchall()
-        logger.debug('Loaded purchase snapshots: rows=%s', len(rows))
-        return [dict(zip(fields, row)) for row in rows]
+        covered = self.orderedPurchaseSources()
+        sources = [dict(zip(fields, row)) for row in rows]
+        result = [source for source in sources if self.purchaseSourceKey(source) not in covered]
+        logger.debug('Loaded purchase snapshots: rows=%s ordered=%s available=%s',
+                     len(rows), len(sources) - len(result), len(result))
+        return result
+
+    def purchaseSourceKey(self, source):
+        """Identify one purchase requirement independently of stock availability and reference labels.
+
+        @param source [dict] Reservation row or durable order source snapshot.
+        @return [tuple] Project/component identity and electrical properties; changed requirements differ.
+        """
+        from ElConstants import ORDER_PURCHASE_SOURCE_FIELDS
+        properties = self._requirementProperties(source.get('properties_json') or '{}')
+        return tuple(source.get(field) for field in ORDER_PURCHASE_SOURCE_FIELDS) + (
+            json.dumps(properties, ensure_ascii=False, sort_keys=True),)
+
+    def orderedPurchaseSources(self):
+        """Read purchase positions already covered by active or delivered orders.
+
+        @return [set[tuple]] Source identities and properties; cancelled orders do not cover demand.
+        """
+        from ElConstants import ORDER_STATUS_IN_PROGRESS, ORDER_STATUS_COMPLETED
+        covered = set()
+        for (snapshot,) in self.db.execute('SELECT part_data FROM orders WHERE status IN (?,?)',
+                                          (ORDER_STATUS_IN_PROGRESS, ORDER_STATUS_COMPLETED)).fetchall():
+            for source in json.loads(snapshot).get('_purchase_sources', []):
+                covered.add(self.purchaseSourceKey(source))
+        logger.debug('Read ordered purchase sources: count=%s', len(covered))
+        return covered
 
     def createPurchasePart(self, type_id, values, sources):
         """Create an absent stock card and rebind all selected purchase sources atomically.
@@ -1286,7 +1315,11 @@ class DBScheme:
 
     @staticmethod
     def _requirementProperties(properties_json: str) -> dict:
-        """Decode JSON properties, excluding duplicated fields and diagnostic UUIDs."""
+        """Decode requirement properties, excluding duplicated fields and diagnostic member identities.
+
+        @param properties_json [str] JSON object stored with a project requirement.
+        @return [dict] Electrical properties used for grouping and ordered-source comparison.
+        """
         return {key: value for key, value in json.loads(properties_json).items()
                 if key not in ('Reference', 'Value', 'Footprint', 'Description', 'Datasheet', 'kicad_symbol_uuids',
                                'source_external_ids', 'source_references')}
@@ -2420,6 +2453,47 @@ def _migrate_to_20(scheme):
     logger.debug('Order quantity migration complete')
 
 
+def _migrate_to_21(scheme):
+    """Fill missing legacy order properties from linked cards without replacing entered values.
+
+    @param scheme [DBScheme] Connected version 20 database.
+    @return [None] Commit snapshot backfill and version together; leave order quantities and sources intact.
+    """
+    logger.debug('Starting legacy order property backfill')
+    updated = 0
+    try:
+        with scheme.db.transaction(require_idle=True, immediate=True):
+            fields = ELEMENT_FLD_NAMES[1:]
+            rows = scheme.db.execute('SELECT o.id,o.part_data,' + ','.join('p.' + field for field in fields) +
+                                     ' FROM orders o JOIN PARTS p ON p.id=o.part_id').fetchall()
+            for order_id, snapshot, *values in rows:
+                try:
+                    data = json.loads(snapshot or '{}')
+                except (ValueError, TypeError):
+                    logger.warning('Skipping invalid legacy order snapshot: order=%s', order_id, exc_info=True)
+                    continue
+                if data is None:
+                    data = {}
+                if not isinstance(data, dict):
+                    logger.warning('Skipping non-object legacy order snapshot: order=%s', order_id)
+                    continue
+                original = dict(data)
+                for field, value in zip(fields, values):
+                    if (field not in data or data[field] is None or data[field] == ''
+                            or (field == 'type_id' and data[field] == 0)):
+                        data[field] = value
+                if data != original:
+                    scheme.db.execute('UPDATE orders SET part_data=? WHERE id=?',
+                                      (json.dumps(data, ensure_ascii=False), order_id))
+                    updated += 1
+                    logger.debug('Legacy order properties copied: order=%s section=%s', order_id, data.get('type_id'))
+            scheme.db.execute("UPDATE ENVIRONMENT SET value='21' WHERE name=?", (ENV_DB_VERSION,))
+    except Exception:
+        logger.exception('Legacy order property backfill failed')
+        raise
+    logger.debug('Legacy order property backfill complete: updated=%s', updated)
+
+
 MIGRATIONS = {
     2: _migrate_to_2,
     3: _migrate_to_3,
@@ -2440,6 +2514,7 @@ MIGRATIONS = {
     18: _migrate_to_18,
     19: _migrate_to_19,
     20: _migrate_to_20,
+    21: _migrate_to_21,
 }
 
 

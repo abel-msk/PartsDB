@@ -18,7 +18,7 @@ from ElConstants import ORDER_STATUS_IN_PROGRESS
 from ElConfig import ElConfig
 from ElData.ElDBDataMarkets import MarketsDataStore
 from ElData.ElDBDataOrders import OrdersDataStore
-from ElData.ElDBScheme import DBFactory, DB_VERSION, _migrate_to_17, _migrate_to_19, _migrate_to_20
+from ElData.ElDBScheme import DBFactory, DB_VERSION, _migrate_to_17, _migrate_to_19, _migrate_to_20, _migrate_to_21
 from ElOrderDialog import OrderDialog
 from ElParts import Ui_MainWindow
 from ElPurchaseWindow import PurchaseWindow
@@ -409,6 +409,83 @@ class OrdersTests(unittest.TestCase):
         self.assertEqual(order['quantity'], 1)
         self.assertEqual(json.loads(order['part_data']), {'part_num': 'Snapshot'})
 
+    def test_legacy_order_backfill_fills_missing_fields_and_preserves_order_values(self):
+        """Run migration 21 on already-upgraded orders with empty or incomplete property snapshots.
+
+        @return [None] Preserve edited values, quantities, statuses and project sources; fill section and missing fields.
+        """
+        section = self.factory.appendType('Backfill section', None, 3)
+        part = self.factory.createPart(section, dict(part_num='Catalog MPN', value=10, units='kR',
+            description='Catalog description', package='0603', present=True, quantity=101, price=2.5))
+        sources = [dict(project_id=17, component_id=19, reference='R1')]
+        snapshots = [{}, dict(part_num='Order MPN', value=0, price=0, present=False,
+                              description='', package=None, type_id=0, _purchase_sources=sources),
+                     {'part_num': 'Closed order MPN'}]
+        order_ids = []
+        for position, snapshot in enumerate(snapshots):
+            order_id = self.store.create(self.market_id, 'BACKFILL-' + str(position), part_id=part.id, quantity=7)
+            order_ids.append(order_id)
+            self.factory.scheme.db.execute('UPDATE orders SET part_data=? WHERE id=?',
+                                            (json.dumps(snapshot), order_id))
+            self.factory.scheme.db.commit()
+        self.factory.scheme.db.execute('UPDATE orders SET status=? WHERE id=?', ('Cancel', order_ids[2]))
+        self.factory.scheme.db.commit()
+        unlinked_id = self.store.create(self.market_id, 'UNLINKED', part_data={'part_num': 'No link'}, quantity=9)
+        scheme = self.factory.scheme
+        scheme.setEnvironment('db_version', 20)
+        scheme.db.commit()
+        scheme.migrate()
+        self.assertEqual(scheme.getDBVersion(), DB_VERSION)
+        orders = {row['id']: row for row in self.store.orders()}
+        empty = json.loads(orders[order_ids[0]]['part_data'])
+        self.assertEqual(empty['part_num'], 'Catalog MPN')
+        self.assertEqual(empty['type_id'], section.recId)
+        partial = json.loads(orders[order_ids[1]]['part_data'])
+        self.assertEqual(partial['part_num'], 'Order MPN')
+        self.assertEqual(partial['value'], 0)
+        self.assertEqual(partial['price'], 0)
+        self.assertIs(partial['present'], False)
+        self.assertEqual(partial['description'], 'Catalog description')
+        self.assertEqual(partial['package'], '0603')
+        self.assertEqual(partial['type_id'], section.recId)
+        self.assertEqual(partial['_purchase_sources'], sources)
+        self.assertEqual(orders[order_ids[1]]['quantity'], 7)
+        self.assertEqual(orders[order_ids[2]]['status'], 'Cancel')
+        self.assertEqual(json.loads(orders[order_ids[2]]['part_data'])['part_num'], 'Closed order MPN')
+        self.assertEqual(json.loads(orders[unlinked_id]['part_data']), {'part_num': 'No link'})
+        self.assertEqual(orders[unlinked_id]['quantity'], 9)
+        _migrate_to_21(scheme)
+        self.assertEqual({row['id']: row for row in self.store.orders()}, orders)
+        self.assertEqual(self.factory.loadElementById(part.id)['quantity'], 101)
+
+    def test_legacy_order_backfill_rolls_back_all_snapshots_on_version_failure(self):
+        """Roll back copied properties and the version marker together when migration 21 fails.
+
+        @return [None] Leave version 20 and the original empty snapshot available for retry.
+        """
+        section = self.factory.appendType('Atomic backfill', None, 3)
+        part = self.factory.createPart(section, {'part_num': 'Backfill atomic'})
+        order_id = self.store.create(self.market_id, 'BACKFILL-ROLLBACK', part_id=part.id)
+        scheme = self.factory.scheme
+        scheme.db.execute('UPDATE orders SET part_data=? WHERE id=?', ('{}', order_id))
+        scheme.setEnvironment('db_version', 20)
+        scheme.db.commit()
+        execute = scheme.db.execute
+
+        def fail_version(sql, *args):
+            """Fail the version write. @param sql [str]; args [tuple] Bound parameters."""
+            if "value='21'" in sql:
+                raise RuntimeError('Injected legacy snapshot backfill failure')
+            return execute(sql, *args)
+
+        with patch.object(scheme.db, 'execute', side_effect=fail_version):
+            with self.assertLogs('ElData.ElDBScheme', level='ERROR'), self.assertRaises(RuntimeError):
+                _migrate_to_21(scheme)
+        self.assertEqual(scheme.getDBVersion(), 20)
+        self.assertEqual(self.store.orders()[0]['part_data'], '{}')
+        _migrate_to_21(scheme)
+        self.assertEqual(json.loads(self.store.orders()[0]['part_data'])['part_num'], 'Backfill atomic')
+
     def finishThroughDialog(self, controller, role):
         """Choose an actual completion prompt button by role.
 
@@ -449,7 +526,9 @@ class OrdersTests(unittest.TestCase):
         self.assertEqual(controller.historyModel.rowCount(), 1)
         self.assertEqual(controller.historyModel.item(0, 3).foreground().color(), QColor('red'))
         self.assertTrue(controller.historySelected)
-        self.assertIs(controller.ui.toolBox_3.currentWidget(), controller.ui.old_hist_tab)
+        self.assertIs(controller.ui.toolBox_3.currentWidget(), controller.ui.cur_order_tab)
+        self.assertEqual(controller.ui.hist_order_tbl.currentIndex().siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)['id'],
+                         order_id)
         self.assertFalse(controller.ui.order_complete_cmd.isEnabled())
         fields = self.partFields(controller)
         index = fields['part_num']
@@ -502,6 +581,9 @@ class OrdersTests(unittest.TestCase):
         self.assertEqual(self.store.orders()[0]['status'], 'completed')
         self.assertEqual(controller.ordersModel.rowCount(), 0)
         self.assertEqual(controller.historyModel.item(0, 3).foreground().color(), QColor('green'))
+        self.assertIs(controller.ui.toolBox_3.currentWidget(), controller.ui.cur_order_tab)
+        self.assertEqual(controller.ui.hist_order_tbl.currentIndex().siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)['id'],
+                         order_id)
         self.assertEqual(self.partFields(controller)['order_quantity'].data(), 3)
         with self.assertLogs('ElData.ElDBScheme', level='ERROR'), self.assertRaises(ValueError):
             self.store.complete(order_id, True)

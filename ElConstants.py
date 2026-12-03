@@ -139,6 +139,8 @@ ORDER_TABLE_COLUMNS = {
 }
 
 ORDER_PROJECT_PART_FIELDS = ('model', 'value_raw', 'footprint', 'quantity', 'reference')
+ORDER_PURCHASE_SOURCE_FIELDS = ('project_id', 'component_id', 'kind', 'value_raw', 'footprint',
+                               'model', 'nominal_value', 'nominal_unit')
 
 ORDER_TABLE_STRETCH_FIELDS = {
     'parts_by_project': 'value',

@@ -126,6 +126,11 @@ when the language changes. Shop, quantity, status and date widths are saved unde
 threshold does not apply.
 
 Order creation accepts a positive whole part quantity, defaulting to 1.
+Saving an order immediately removes its source positions from purchases. The
+list excludes positions covered by active or delivered orders, including after
+refresh or restart. Revoking an order restores its positions. Dismissing the
+creation dialog changes nothing. New positions in other projects and changed
+source requirements remain available for purchase.
 `ordered_detail_tbl` displays the section, total order quantity and part properties
 saved with the order. Stock parts copy their properties; unmatched parts use the
 purchase/draft section and available properties. All values are editable and
@@ -147,7 +152,8 @@ dismissing the prompt or choosing Back changes nothing.
 
 `cur_order_tbl` contains only active orders. `hist_order_tbl` contains only
 Cancel and completed orders, newest creation date first. Cancel status is red;
-Completed is green. Selecting history displays its snapshot in
+Completed is green. Closing an order with either outcome selects its history row
+while keeping Current orders open. Selecting history displays its snapshot in
 `ordered_detail_tbl`: cell editors allow text selection and copying, while edits
 are discarded without changing the model or database. Icon changes and repeated
 completion are disabled. Selecting an active order enables property saving again.

@@ -266,6 +266,8 @@ class OrderProcessing(QObject):
         dialog = OrderDialog(self.factory.scheme, self.ui, part_id=part_id, part_data=data)
         try:
             if dialog.exec() == QDialog.DialogCode.Accepted:
+                if purchase is not None:
+                    purchase.refreshPurchases()
                 self.refreshOrders(dialog.orderId)
                 self.ui.view.setCurrentWidget(self.ui.orders_tab)
                 self.ui.toolBox_3.setCurrentWidget(self.ui.cur_order_tab)
@@ -424,13 +426,13 @@ class OrderProcessing(QObject):
             QMessageBox.critical(self.ui, title, orderErrorText(str(exc)))
             return
         self.refreshOrders(order['id'])
-        self.ui.toolBox_3.setCurrentWidget(self.ui.old_hist_tab)
+        self.ui.toolBox_3.setCurrentWidget(self.ui.cur_order_tab)
         if part_id is not None:
             self.partReceived.emit(part_id)
             self.catalogSelectionRequested.emit(part_id)
-            purchase = getattr(self.ui, 'purchaseWindow', None)
-            if purchase is not None:
-                purchase.refreshReservationTotals()
+        purchase = getattr(self.ui, 'purchaseWindow', None)
+        if purchase is not None:
+            purchase.refreshReservationTotals()
         logger.debug('Order completion handled: id=%s delivered=%s part=%s', order['id'], choice is delivered, part_id)
 
     def showOrderProjects(self, order):
