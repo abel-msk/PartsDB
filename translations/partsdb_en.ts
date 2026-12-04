@@ -307,6 +307,10 @@ p, li { white-space: pre-wrap; }
       <translation>New part detail</translation>
     </message>
     <message>
+      <source>Open</source>
+      <translation>Open</translation>
+    </message>
+    <message>
       <source>Open App</source>
       <translation>Open App</translation>
     </message>
@@ -321,6 +325,10 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Order by part</source>
       <translation>Order by part</translation>
+    </message>
+    <message>
+      <source>Order part</source>
+      <translation>Order part</translation>
     </message>
     <message>
       <source>Order selected part</source>

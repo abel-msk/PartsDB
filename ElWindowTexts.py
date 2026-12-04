@@ -90,6 +90,7 @@ def projWindowTexts(window):
     ui.proj_remove_cmd.setText(translate("MainWindow", "Remove project"))
     ui.proj_add_cmd.setText(translate("MainWindow", "Add Project"))
     ui.d_prj_open_cmd.setText(translate('MainWindow', 'Open App'))
+    ui.order_part_cmd.setText(translate('MainWindow', 'Order part'))
     ui.d_prj_reload_cmd.setText(translate("MainWindow", "Reload Data"))
     ui.label_15.setText(translate("MainWindow", "Project parts"))
     ui.label_13.setText(translate("MainWindow", "Reservation status"))

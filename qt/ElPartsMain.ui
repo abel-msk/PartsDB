@@ -988,7 +988,7 @@
                  <property name="frameShadow">
                   <enum>QFrame::Raised</enum>
                  </property>
-                 <layout class="QGridLayout" name="gridLayout_5" rowstretch="0,0,0,0,0,0,0,0,0" columnstretch="0,0,0">
+                 <layout class="QGridLayout" name="gridLayout_5" rowstretch="0,0,0,0,0,0,0,0,0" columnstretch="0,1,0">
                   <property name="leftMargin">
                    <number>12</number>
                   </property>
@@ -999,7 +999,7 @@
                    <number>12</number>
                   </property>
                   <property name="bottomMargin">
-                   <number>12</number>
+                   <number>0</number>
                   </property>
                   <property name="horizontalSpacing">
                    <number>-1</number>
@@ -1007,31 +1007,6 @@
                   <property name="verticalSpacing">
                    <number>10</number>
                   </property>
-                  <item row="2" column="0" colspan="3">
-                   <widget class="QLabel" name="d_proj_descr">
-                    <property name="sizePolicy">
-                     <sizepolicy hsizetype="Ignored" vsizetype="Preferred">
-                      <horstretch>0</horstretch>
-                      <verstretch>0</verstretch>
-                     </sizepolicy>
-                    </property>
-                    <property name="inputMethodHints">
-                     <set>Qt::ImhMultiLine</set>
-                    </property>
-                    <property name="text">
-                     <string>_</string>
-                    </property>
-                    <property name="scaledContents">
-                     <bool>false</bool>
-                    </property>
-                    <property name="alignment">
-                     <set>Qt::AlignLeading|Qt::AlignLeft|Qt::AlignTop</set>
-                    </property>
-                    <property name="wordWrap">
-                     <bool>true</bool>
-                    </property>
-                   </widget>
-                  </item>
                   <item row="3" column="0">
                    <widget class="QLabel" name="label_2">
                     <property name="text">
@@ -1071,13 +1046,6 @@
                      <widget class="QPushButton" name="d_proj_link_cmd">
                       <property name="text">
                        <string>Auto Link Part</string>
-                      </property>
-                     </widget>
-                    </item>
-                    <item>
-                     <widget class="QPushButton" name="d_prj_open_cmd">
-                      <property name="text">
-                       <string>Open App</string>
                       </property>
                      </widget>
                     </item>
@@ -1190,20 +1158,52 @@
                        </property>
                        <property name="sizeHint" stdset="0">
                         <size>
-                         <width>415</width>
+                         <width>423</width>
                          <height>20</height>
                         </size>
                        </property>
                       </spacer>
                      </item>
                      <item>
-                      <widget class="QPushButton" name="pushButton">
+                      <widget class="QPushButton" name="order_part_cmd">
                        <property name="text">
-                        <string>PushButton</string>
+                        <string>Order part</string>
                        </property>
                       </widget>
                      </item>
                     </layout>
+                   </widget>
+                  </item>
+                  <item row="2" column="0" colspan="2">
+                   <widget class="QLabel" name="d_proj_descr">
+                    <property name="sizePolicy">
+                     <sizepolicy hsizetype="Ignored" vsizetype="Preferred">
+                      <horstretch>0</horstretch>
+                      <verstretch>0</verstretch>
+                     </sizepolicy>
+                    </property>
+                    <property name="inputMethodHints">
+                     <set>Qt::ImhMultiLine</set>
+                    </property>
+                    <property name="text">
+                     <string>_</string>
+                    </property>
+                    <property name="scaledContents">
+                     <bool>false</bool>
+                    </property>
+                    <property name="alignment">
+                     <set>Qt::AlignLeading|Qt::AlignLeft|Qt::AlignTop</set>
+                    </property>
+                    <property name="wordWrap">
+                     <bool>true</bool>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="2">
+                   <widget class="QPushButton" name="d_prj_open_cmd">
+                    <property name="text">
+                     <string>Open</string>
+                    </property>
                    </widget>
                   </item>
                  </layout>

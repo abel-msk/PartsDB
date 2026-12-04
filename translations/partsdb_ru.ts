@@ -300,6 +300,10 @@ p, li { white-space: pre-wrap; }
       <translation>Данные новой детали</translation>
     </message>
     <message>
+      <source>Open</source>
+      <translation>Открыть</translation>
+    </message>
+    <message>
       <source>Open App</source>
       <translation>Открыть приложение</translation>
     </message>
@@ -314,6 +318,10 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Order by part</source>
       <translation>Заказы по детали</translation>
+    </message>
+    <message>
+      <source>Order part</source>
+      <translation>Заказать деталь</translation>
     </message>
     <message>
       <source>Order selected part</source>
