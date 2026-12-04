@@ -824,7 +824,7 @@ class Ui_MainWindow(object):
         self.frame_17.setFrameShadow(QtWidgets.QFrame.Shadow.Raised)
         self.frame_17.setObjectName("frame_17")
         self.horizontalLayout_17 = QtWidgets.QHBoxLayout(self.frame_17)
-        self.horizontalLayout_17.setContentsMargins(0, 0, 0, 0)
+        self.horizontalLayout_17.setContentsMargins(7, 0, 0, 0)
         self.horizontalLayout_17.setObjectName("horizontalLayout_17")
         self.ord_proj_open_cmd = QtWidgets.QPushButton(parent=self.frame_17)
         self.ord_proj_open_cmd.setObjectName("ord_proj_open_cmd")
@@ -852,7 +852,7 @@ class Ui_MainWindow(object):
         MainWindow.setStatusBar(self.statusbar)
 
         self.retranslateUi(MainWindow)
-        self.view.setCurrentIndex(2)
+        self.view.setCurrentIndex(3)
         self.toolBox_3.setCurrentIndex(0)
         QtCore.QMetaObject.connectSlotsByName(MainWindow)
 
@@ -913,6 +913,6 @@ class Ui_MainWindow(object):
         self.order_complete_cmd.setText(_translate("MainWindow", "Complete order"))
         self.toolBox_3.setItemText(self.toolBox_3.indexOf(self.cur_order_tab), _translate("MainWindow", "Current orders"))
         self.toolBox_3.setItemText(self.toolBox_3.indexOf(self.old_hist_tab), _translate("MainWindow", "Order History"))
-        self.label_10.setText(_translate("MainWindow", "Ordered part"))
+        self.label_10.setText(_translate("MainWindow", "Orderer part"))
         self.ord_proj_open_cmd.setText(_translate("MainWindow", "Open project"))
         self.view.setTabText(self.view.indexOf(self.orders_tab), _translate("MainWindow", "Orders"))

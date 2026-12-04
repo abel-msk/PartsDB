@@ -15,11 +15,13 @@ from ElTableLayout import SimpleTableLayout
 from ElConstants import (PROJECT_TABLE_ALL, MATCHING_CANDIDATES_ROLE,
                          PROJECT_MATCH_STATUS_COLUMN, MATCHING_STATUS_ROLE, MATCHING_LABEL_ROLE, MATCHING_CONFIRMED_ROLE,
                          PROJECT_MATCHED_COLOR, PROJECT_UNMATCHED_COLOR, PROJECT_CANDIDATE_COLOR,
-                         PROJECT_TABLE_FIELDS, PROJECT_ON_BOARD_COLUMN, CATALOG_SORT_ROLE, PROJECT_IGNORED_ROLE)
+                         PROJECT_TABLE_FIELDS, PROJECT_ON_BOARD_COLUMN, CATALOG_SORT_ROLE, PROJECT_IGNORED_ROLE,
+                         PROJECT_ORDERED_ROLE)
 from ElPartsMatching import PartsMatching
 from ElMatchingLog import MatchingLogDialog
 from ElWindowTexts import (projWindowTexts, projectMatchTexts, projectComponentHeaders,
-                           projectSelectorTexts, projectIgnoreTexts, projectIgnoreErrorTexts, projectImportDateText, projectReservationStatusText)
+                           projectSelectorTexts, projectIgnoreTexts, projectIgnoreErrorTexts, projectImportDateText,
+                           projectReservationStatusText, projectOrderedStatusText)
 from ElTemplates import templateArguments
 from ElTranslations import translate, defaultHeaderText
 from ElPluginMgr.repository import ProjectRepository
@@ -312,6 +314,7 @@ class ProjWindow(QObject):
         if project:
             repository = ProjectRepository(self.projList.factory.scheme)
             matches = repository.matches(project.id)
+            ordered = ElDBDataProj.orderedComponents(self.projList.factory, project.id)
             matcher = PartsMatching(self.projList.factory)
             for row in repository.components(project.id):
                 ignored = bool(row['ignored'])
@@ -336,6 +339,7 @@ class ProjWindow(QObject):
                 items[0].setData(row['id'], Qt.ItemDataRole.UserRole)
                 items[0].setData(tuple(candidate.part_id for candidate in candidates), MATCHING_CANDIDATES_ROLE)
                 status = items[PROJECT_MATCH_STATUS_COLUMN]
+                status.setData(row['id'] in ordered, PROJECT_ORDERED_ROLE)
                 status.setData(found, MATCHING_STATUS_ROLE)
                 status.setData(bool(match), MATCHING_CONFIRMED_ROLE)
                 status.setData(stock_text, MATCHING_LABEL_ROLE)
@@ -655,16 +659,30 @@ class ProjWindow(QObject):
         confirmed = bool(index.data(MATCHING_CONFIRMED_ROLE))
         candidates = len(index.siblingAtColumn(0).data(MATCHING_CANDIDATES_ROLE) or ())
         ignored = bool(index.data(PROJECT_IGNORED_ROLE))
-        text = (translate('PluginWorkflow', 'YES') if confirmed else
+        ordered = bool(index.data(PROJECT_ORDERED_ROLE))
+        text = (projectOrderedStatusText() if ordered else translate('PluginWorkflow', 'YES') if confirmed else
                 translate('PluginWorkflow', 'Candidates: {}').format(candidates) if found else
                 translate('PluginWorkflow', 'NO'))
-        color = PROJECT_MATCHED_COLOR if confirmed else PROJECT_CANDIDATE_COLOR if found else PROJECT_UNMATCHED_COLOR
+        color = PROJECT_MATCHED_COLOR if ordered or confirmed else PROJECT_CANDIDATE_COLOR if found else PROJECT_UNMATCHED_COLOR
         if ignored:
             text = projectIgnoreTexts(True)[1]
             color = self.ui.palette().color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text).name()
         model.setData(index, text, Qt.ItemDataRole.DisplayRole)
         model.setData(index, QColor(color), Qt.ItemDataRole.ForegroundRole)
         model.setData(index, index.data(MATCHING_LABEL_ROLE) or '', Qt.ItemDataRole.ToolTipRole)
+
+    def refreshOrderStatuses(self):
+        """Refresh committed order status without resetting project selection or candidates.
+
+        @return [None] Apply green Ordered labels to covered positions; retain Ignore precedence.
+        """
+        ordered = ElDBDataProj.orderedComponents(self.projList.factory, self.project.id) if self.project else set()
+        for row in range(self.componentsModel.rowCount()):
+            index = self.componentsModel.index(row, PROJECT_MATCH_STATUS_COLUMN)
+            self.componentsModel.setData(index, index.data(Qt.ItemDataRole.UserRole) in ordered, PROJECT_ORDERED_ROLE)
+            self.updateMatchingStatus(self.componentsModel, index)
+        logger.debug('Project order statuses refreshed: project=%s ordered=%s',
+                     self.project.id if self.project else None, len(ordered))
 
     def updateMatchingStatuses(self):
         """Retranslate plain status cells. @return [None] Preserve identities and selections."""

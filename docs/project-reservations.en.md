@@ -131,6 +131,14 @@ list excludes positions covered by active or delivered orders, including after
 refresh or restart. Revoking an order restores its positions. Dismissing the
 creation dialog changes nothing. New positions in other projects and changed
 source requirements remain available for purchase.
+Creating an order marks its source positions in `prj_parts_all` with green
+**Ordered** status. Refreshing or restarting restores the status from durable
+`_purchase_sources` links in the order without changing confirmed catalog matches.
+Active and delivered orders retain the status; cancelling restores the usual
+matching status. Changed requirements do not inherit Ordered from an earlier
+order. Ignored rows keep their grey status. The Ordered label is the same in both
+interface languages.
+
 `ordered_detail_tbl` displays the section, total order quantity and part properties
 saved with the order. Stock parts copy their properties; unmatched parts use the
 purchase/draft section and available properties. All values are editable and

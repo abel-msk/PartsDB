@@ -331,6 +331,10 @@ p, li { white-space: pre-wrap; }
       <translation>Ordered part</translation>
     </message>
     <message>
+      <source>Orderer part</source>
+      <translation>Orderer part</translation>
+    </message>
+    <message>
       <source>Orders</source>
       <translation>Orders</translation>
     </message>

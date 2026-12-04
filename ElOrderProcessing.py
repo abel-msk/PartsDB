@@ -130,9 +130,11 @@ class OrderProcessing(QObject):
     @attr layouts [dict[str, SimpleTableLayout]] Table sizing and saved width settings.
     @attr partReceived [pyqtBoundSignal] Recompute matching after committed catalog receipt.
     @attr catalogSelectionRequested [pyqtBoundSignal] Select the received catalog section and card.
+    @attr ordersChanged [pyqtBoundSignal] Refresh project statuses after committed order changes.
     """
     partReceived = pyqtSignal(int)
     catalogSelectionRequested = pyqtSignal(int)
+    ordersChanged = pyqtSignal()
 
     def __init__(self, factory, window):
         """Attach order models and infer their layout policies from table names.
@@ -284,6 +286,7 @@ class OrderProcessing(QObject):
                 if purchase is not None:
                     purchase.refreshPurchases()
                 self.refreshOrders(dialog.orderId)
+                self.ordersChanged.emit()
                 self.ui.view.setCurrentWidget(self.ui.orders_tab)
                 self.ui.toolBox_3.setCurrentWidget(self.ui.cur_order_tab)
             else:
@@ -441,6 +444,7 @@ class OrderProcessing(QObject):
             QMessageBox.critical(self.ui, title, orderErrorText(str(exc)))
             return
         self.refreshOrders(order['id'])
+        self.ordersChanged.emit()
         self.ui.toolBox_3.setCurrentWidget(self.ui.cur_order_tab)
         if part_id is not None:
             self.partReceived.emit(part_id)

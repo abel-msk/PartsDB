@@ -144,6 +144,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.projWindow.reservationsChanged.connect(self.purchaseWindow.refreshReservationTotals)
         self.purchaseWindow.partSaved.connect(self.projWindow.refreshMatching)
         self.purchaseWindow.ordersUi.partReceived.connect(self.projWindow.rematchReceivedPart)
+        self.purchaseWindow.ordersUi.ordersChanged.connect(self.projWindow.refreshOrderStatuses)
         self.purchaseWindow.ordersUi.catalogSelectionRequested.connect(self.selectReceivedCatalogPart)
         self.projectImports = ProjectImports(self)
 

@@ -324,6 +324,10 @@ p, li { white-space: pre-wrap; }
       <translation>Заказанная деталь</translation>
     </message>
     <message>
+      <source>Orderer part</source>
+      <translation>Заказанная деталь</translation>
+    </message>
+    <message>
       <source>Orders</source>
       <translation>Заказы</translation>
     </message>

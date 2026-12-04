@@ -57,6 +57,11 @@ if [ $RUN_UI -eq 1 ]; then
     ./tools/updateui.sh || exit $?
 fi
 
+if [ $RUN_TESTS -eq 1 ] || [ $RUN_BUILD -eq 1 ]; then
+    echo "=== Update translation catalogs ==="
+    "$PYTHON" tools/translations.py --update || exit $?
+fi
+
 if [ $RUN_TESTS -eq 1 ]; then
     echo "=== Unit tests ==="
     # Qt widgets in the tests need no screen

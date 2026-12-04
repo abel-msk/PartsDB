@@ -219,6 +219,11 @@ def componentHeaders():
             translate('PluginWorkflow', 'DNP')]
 
 
+def projectOrderedStatusText():
+    """Return the requested fixed project status. @return [str] Ordered in either UI language."""
+    return 'Ordered'
+
+
 def projectComponentHeaders():
     """Build localized grouped project columns.
 

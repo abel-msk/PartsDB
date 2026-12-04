@@ -142,6 +142,15 @@ def saveAutomaticMatches(factory, project_id, results):
     return factory.scheme.saveAutomaticMatches(project_id, results)
 
 
+def orderedComponents(factory, project_id):
+    """Read persistent order coverage for current project requirements.
+
+    @param factory [DBFactory] Active catalog; project_id [int] Project identity.
+    @return [set[int]] Component IDs covered by non-cancelled orders.
+    """
+    return factory.scheme.orderedProjectComponents(project_id)
+
+
 def projectReserved(factory, project_id):
     """Read reservation state. @param factory [DBFactory]; project_id [int] project identity."""
     return factory.scheme.projectReserved(project_id)

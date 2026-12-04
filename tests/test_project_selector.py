@@ -8,6 +8,7 @@ from PyQt6.QtCore import Qt, QRect
 from PyQt6.QtGui import QImage, QPainter, QColor
 from PyQt6.QtWidgets import QMessageBox, QStyleOptionViewItem, QComboBox
 from ElConfig import ElConfig
+from ElConstants import PROJECT_MATCH_STATUS_COLUMN, PROJECT_ORDERED_ROLE, PROJECT_MATCHED_COLOR
 from ElData.ElDBScheme import DBFactory, ELEMENT_FLD_NAMES
 from ElHdrEditDialog import HeaderEditDialog
 from ElMainWindow import MainWindow
@@ -212,11 +213,21 @@ class ProjectSelectorTests(unittest.TestCase):
         self.window.start_order_cmd.click()
         self.assertEqual(self.purchase.purchaseModel.rowCount(), 0)
         self.assertIsNone(self.purchase.purchaseDraftSource)
+        status = self.controller.componentsModel.index(0, PROJECT_MATCH_STATUS_COLUMN)
+        self.assertEqual(status.data(), 'Ordered')
+        self.assertTrue(status.data(PROJECT_ORDERED_ROLE))
+        self.assertEqual(status.data(Qt.ItemDataRole.ForegroundRole).name(), PROJECT_MATCHED_COLOR)
+        self.controller.loadComponents(self.controller.project)
+        self.assertEqual(self.controller.componentsModel.index(0, PROJECT_MATCH_STATUS_COLUMN).data(), 'Ordered')
+        self.window.languageManager.setLanguage('ru')
+        self.assertEqual(self.controller.componentsModel.index(0, PROJECT_MATCH_STATUS_COLUMN).data(), 'Ordered')
+        self.window.languageManager.setLanguage('en')
         self.purchase.refreshPurchases()
         self.assertEqual(self.purchase.purchaseModel.rowCount(), 0)
         other = DBFactory(self.factory.db_file)
         self.addCleanup(other.disconnect)
         self.assertEqual(other.scheme.loadPurchaseRows(), [])
+        self.assertEqual(other.scheme.orderedProjectComponents(self.project_id), {self.component_id})
 
         def cancel_order():
             """Revoke the active order. @return [None] Select its real cancellation button."""
@@ -229,6 +240,10 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertEqual(self.purchase.purchaseModel.rowCount(), 1)
         self.assertEqual(self.purchase.purchaseModel.index(0, 3).data(), 1)
         self.assertEqual(OrdersDataStore(self.factory.scheme).orders()[0]['status'], 'Cancel')
+        status = self.controller.componentsModel.index(0, PROJECT_MATCH_STATUS_COLUMN)
+        self.assertEqual(status.data(), 'NO')
+        self.assertFalse(status.data(PROJECT_ORDERED_ROLE))
+        self.assertEqual(other.scheme.orderedProjectComponents(self.project_id), set())
 
     def test_orders_cover_only_original_purchase_requirements(self):
         """Keep changed requirements and new projects visible while retaining delivered positions as covered.
@@ -248,6 +263,7 @@ class ProjectSelectorTests(unittest.TestCase):
         store = OrdersDataStore(self.factory.scheme)
         order_id = store.create(market_id, 'COVERED', part_id=part_id, part_data=snapshot)
         self.assertEqual(self.factory.scheme.loadPurchaseRows(), [])
+        self.assertEqual(self.factory.scheme.orderedProjectComponents(self.project_id), {self.component_id})
         other_id = self.repo.save(ImportedProject('Other', components=[
             ImportedComponent('other', 'R2', kind='resistor', value_raw='missing')]), 'test', 'file:///tmp/other-source')
         self.factory.scheme.setProjectReserved(other_id, True)
@@ -255,11 +271,13 @@ class ProjectSelectorTests(unittest.TestCase):
         store.updatePartField(order_id, 'value', 3)
         store.updatePartField(order_id, 'units', 'kR')
         store.complete(order_id, True)
+        self.assertEqual(self.factory.scheme.orderedProjectComponents(self.project_id), {self.component_id})
         self.assertEqual([row['project_id'] for row in self.factory.scheme.loadPurchaseRows()], [other_id])
         self.repo.save(ImportedProject('Test', components=[
             ImportedComponent('a', 'R1', kind='resistor', value_raw='changed')]), 'test', 'file:///tmp/sidebar',
             self.project_id)
         rows = self.factory.scheme.loadPurchaseRows()
+        self.assertEqual(self.factory.scheme.orderedProjectComponents(self.project_id), set())
         self.assertEqual({row['project_id'] for row in rows}, {self.project_id, other_id})
         self.assertEqual(next(row['value_raw'] for row in rows if row['project_id'] == self.project_id), 'changed')
 

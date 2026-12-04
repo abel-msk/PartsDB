@@ -1157,6 +1157,21 @@ class DBScheme:
         logger.debug('Read ordered purchase sources: count=%s', len(covered))
         return covered
 
+    def orderedProjectComponents(self, project_id):
+        """Resolve current project positions covered by durable non-cancelled order snapshots.
+
+        @param project_id [int] Existing imported project identity.
+        @return [set[int]] Component IDs whose current requirements match a saved order source.
+        """
+        covered = self.orderedPurchaseSources()
+        result = set()
+        for component in self.loadProjectComponents(project_id).values():
+            source = dict(component, project_id=project_id, component_id=component['id'])
+            if self.purchaseSourceKey(source) in covered:
+                result.add(component['id'])
+        logger.debug('Resolved ordered project components: project=%s count=%s', project_id, len(result))
+        return result
+
     def createPurchasePart(self, type_id, values, sources):
         """Create an absent stock card and rebind all selected purchase sources atomically.
 
