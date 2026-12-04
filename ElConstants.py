@@ -182,6 +182,12 @@ MARKET_TYPE_SHOP = 'shop'
 MARKET_TYPE_DELIVERY = 'delivery'
 MARKET_TYPES = (MARKET_TYPE_SHOP, MARKET_TYPE_DELIVERY)
 CONFIG_BROWSER_PATH = 'browser_path'
+CONFIG_DOCUMENTS_PATH = 'documents_path'
+DOCUMENTS_DIRECTORY = 'documents'
+DOCUMENT_DOWNLOAD_TIMEOUT = 20
+DOCUMENT_DOWNLOAD_LIMIT = 50 * 1024 * 1024
+DOCUMENT_IMAGE_SUFFIXES = ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tif', '.tiff', '.svg')
+DOCUMENT_HREF_RE = re.compile(r'''href\s*=\s*(["'])(.*?)\1''', re.IGNORECASE)
 CONFIG_BROWSER_PARAMS = 'browser_params'
 DEFAULT_BROWSER_PARAMS = '{url}'
 TEMPLATE_VARIABLE_PATTERN = r'[A-Za-z_][A-Za-z_0-9]*'

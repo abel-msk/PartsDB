@@ -170,7 +170,9 @@ distinct internal identities. Legacy orders without source snapshots have an
 empty project list.
 
 When the section's icon field is visible, drop an image from a file or browser
-onto it. The PNG is saved in the icon directory and its path only in the order
+onto either its field caption or the icon in the Value column. The table uses the
+shared `IconCellDelegate` in `DropOnly` mode, reusing image decoding, safe image
+copying and PNG saving. The PNG is saved in the icon directory and its path only in the order
 snapshot. Changing orders cancels pending drops. Value fills the remaining width
 while Field retains its independently saved width.
 

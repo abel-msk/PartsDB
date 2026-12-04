@@ -140,6 +140,45 @@ def sectionPaths(factory):
     return factory.scheme.sectionPaths()
 
 
+def sectionNames(factory, type_id):
+    """Read individual section names for a document storage hierarchy.
+
+    @param factory [DBFactory] Active catalog; type_id [int] Card's actual section identity.
+    @return [list[str]] Names from root to leaf, preserving names containing separators.
+    """
+    sections = {row[0]: (row[1], row[2]) for row in factory.scheme.loadIconTypeRows()}
+    names, visited = [], set()
+    current = type_id
+    while current not in (None, 0):
+        if current not in sections or current in visited:
+            raise ValueError('Catalog section no longer exists')
+        visited.add(current)
+        name, current = sections[current]
+        names.insert(0, name)
+    return names
+
+
+def attachDocument(part, uri, document_type):
+    """Attach an imported document through the existing card data object.
+
+    @param part [Part] Original target card; uri [str] Stored file path or page URL.
+    @param document_type [int] Existing document type code.
+    @return [Document] Persisted attachment; source card collection is kept synchronized.
+    """
+    part.getDocuments()
+    return part.addDocument(uri, document_type)
+
+
+def reloadDocuments(part):
+    """Refresh a card's document cache after importing an attachment.
+
+    @param part [Part] Currently displayed catalog card.
+    @return [Documents] Fresh persistent attachment collection.
+    """
+    part.documents = None
+    return part.getDocuments()
+
+
 def purchaseKeyValues(purchase, headers):
     """Project purchase attributes onto configured visible catalog keys without creating a card.
 

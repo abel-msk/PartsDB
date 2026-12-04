@@ -498,6 +498,17 @@ class TestDocumentsDrop(DBTestCase):
     def newDocs(self):
         return self.docs()[len(self.docsBefore):]
 
+    def assertCopied(self, document_type, source, position=0):
+        """Check managed copying. @param document_type [int]; source [str]; position [int] New document index."""
+        doc_type, destination = self.newDocs()[position]
+        self.assertEqual(doc_type, document_type)
+        self.assertNotEqual(destination, source)
+        self.assertEqual(os.path.commonpath([os.path.realpath(destination), os.path.realpath(self.tmp)]),
+                         os.path.realpath(self.tmp))
+        self.assertTrue(os.path.isfile(source))
+        with open(source, 'rb') as original, open(destination, 'rb') as copied:
+            self.assertEqual(original.read(), copied.read())
+
     def textMime(self, *lines: str) -> QMimeData:
         mime = QMimeData()
         mime.setText("\n".join(lines))
@@ -516,33 +527,43 @@ class TestDocumentsDrop(DBTestCase):
 
     def test_drop_pdf_file(self):
         path = os.path.join(self.src, "datasheet.pdf")
+        with open(path, 'wb') as output:
+            output.write(b'%PDF-1.4 test attachment')
         event = self.drop(self.textMime(QUrl.fromLocalFile(path).toString()))
         self.assertTrue(event.isAccepted())
-        self.assertEqual(self.newDocs(), [(ElDBScheme.DOC_TYPE_PDF, path)])
+        self.assertCopied(ElDBScheme.DOC_TYPE_PDF, path)
         self.assertEqual(self.window.docListWidget.count(), self.listBefore + 1)
 
     def test_drop_file_with_encoded_name(self):
         path = os.path.join(self.src, "Даташит 2N7000.pdf")
+        with open(path, 'wb') as output:
+            output.write(b'%PDF-1.4 encoded filename')
         url = QUrl.fromLocalFile(path).toString(QUrl.ComponentFormattingOption.FullyEncoded)
         self.assertIn("%20", url)
         self.drop(self.textMime(url))
-        self.assertEqual(self.newDocs(), [(ElDBScheme.DOC_TYPE_PDF, path)])
+        self.assertCopied(ElDBScheme.DOC_TYPE_PDF, path)
 
     def test_drop_several_files_and_url(self):
         pdf = os.path.join(self.src, "a.pdf")
         png = os.path.join(self.src, "b.png")
+        with open(pdf, 'wb') as output:
+            output.write(b'%PDF-1.4 multiple')
+        makeImage(png)
         self.drop(self.textMime(QUrl.fromLocalFile(pdf).toString(), QUrl.fromLocalFile(png).toString(),
                                 "https://example.com/ds/part.html"))
-        self.assertEqual(self.newDocs(), [(ElDBScheme.DOC_TYPE_PDF, pdf), (ElDBScheme.DOC_TYPE_PNG, png),
-                                          (ElDBScheme.DOC_TYPE_URL, "https://example.com/ds/part.html")])
+        self.assertCopied(ElDBScheme.DOC_TYPE_PDF, pdf, 0)
+        self.assertCopied(ElDBScheme.DOC_TYPE_PNG, png, 1)
+        self.assertEqual(self.newDocs()[2], (ElDBScheme.DOC_TYPE_URL, "https://example.com/ds/part.html"))
         self.assertEqual(self.window.docListWidget.count(), self.listBefore + 3)
 
     def test_unknown_extension_attached_with_default_type(self):
         path = os.path.join(self.src, "board.xyz")
+        with open(path, 'wb') as output:
+            output.write(b'custom document')
         with mock.patch.object(ElMainWindow, "showWarn") as warn:
             self.drop(self.textMime(QUrl.fromLocalFile(path).toString()))
         warn.assert_not_called()
-        self.assertEqual(self.newDocs(), [(ElDBScheme.DOC_TYPE_DEFAULT, path)])
+        self.assertCopied(ElDBScheme.DOC_TYPE_DEFAULT, path)
         self.assertEqual(self.window.docListWidget.count(), self.listBefore + 1)
 
     def test_plain_text_is_ignored(self):

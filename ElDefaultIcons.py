@@ -69,7 +69,16 @@ def mountingOf(package) -> str:
 
 
 class DefaultPartIcons:
+    """Resolve fallback images for catalog cards and sparse order snapshots.
+
+    @attr factory [DBFactory] Active catalog used to read section names and chosen icons.
+    @attr _types [dict, None] Cached section names and parent identities.
+    @attr _typeIcons [dict] Explicit section icon paths.
+    @attr _sectionCache [dict] Resolved section ancestry paths.
+    """
+
     def __init__(self, factory):
+        """Initialize empty caches. @param factory [DBFactory] Active catalog factory."""
         self.factory = factory
         self._types = None  # type_id -> (name, parent_id)
         self._typeIcons = {}  # type_id -> icon chosen for the section (TYPES.icon)
@@ -89,7 +98,11 @@ class DefaultPartIcons:
         self._sectionCache = {}
 
     def sectionIcon(self, typeId) -> str:
-        """Icon chosen for the section or its nearest parent section, '' if none."""
+        """Resolve the nearest explicit section icon.
+
+        @param typeId [int, str, None] Section identity, or empty when unavailable.
+        @return [str] Chosen section/ancestor icon path, or empty text.
+        """
         if typeId in (None, ""):
             return ""
         typeId = int(typeId)
@@ -104,7 +117,11 @@ class DefaultPartIcons:
         return ""
 
     def sectionPath(self, typeId) -> tuple:
-        """Section names from the root down to typeId, e.g. ('Диод', 'Шотки')."""
+        """Resolve section names from the root down to the selected section.
+
+        @param typeId [int, str, None] Section identity, or empty when unavailable.
+        @return [tuple[str]] Section ancestry, or an empty tuple for missing identities.
+        """
         if typeId in (None, ""):
             return ()
         typeId = int(typeId)
@@ -125,7 +142,11 @@ class DefaultPartIcons:
 
     @staticmethod
     def familyFor(section: tuple):
-        """(family, default mounting) for the longest matching section prefix, or None."""
+        """Choose the icon family for the longest matching section prefix.
+
+        @param section [tuple[str]] Section ancestry names.
+        @return [tuple[str, str], None] Family and default mounting, or no configured family.
+        """
         for length in range(len(section), 0, -1):
             prefix = section[:length]
             if prefix in SECTION_ICONS:
@@ -133,19 +154,25 @@ class DefaultPartIcons:
         return None
 
     def iconPath(self, part) -> str:
-        """Resource path of the default icon for the part: its section's family icon, else FALLBACK_ICON."""
+        """Resolve the section's icon, accepting order snapshots without package information.
+
+        @param part [Part, dict, None] Catalog card or partial order properties; missing fields use defaults.
+        @return [str] Existing section/family resource, fallback resource, or empty text for no part.
+        """
         if part is None:
             return ""
-        chosen = self.sectionIcon(part["type_id"])
+        type_id = part.get('type_id') if isinstance(part, dict) else part['type_id']
+        chosen = self.sectionIcon(type_id)
         if chosen:
             # The icon chosen for the section is used as is, whatever the part's package
             if QFile.exists(chosen):
                 return chosen
             logger.warning("Section icon %s not found, use the built-in rule", chosen)
-        family = self.familyFor(self.sectionPath(part["type_id"]))
+        family = self.familyFor(self.sectionPath(type_id))
         if family is not None:
             name, defaultMount = family
-            mount = mountingOf(part["package"]) or defaultMount
+            package = part.get('package') if isinstance(part, dict) else part['package']
+            mount = mountingOf(package) or defaultMount
             for candidate in (mount, THT if mount == SMD else SMD):
                 path = RESOURCE_TEMPLATE.format(family=name, mount=candidate)
                 if QFile.exists(path):

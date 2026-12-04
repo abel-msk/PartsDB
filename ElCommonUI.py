@@ -389,6 +389,8 @@ class IconCellDelegate(QStyledItemDelegate):
         self.onDrop = onDrop
         self._missingPaths = set()
         if dropColumn is not None and onDrop is not None:
+            parent.setDragDropMode(QAbstractItemView.DragDropMode.DropOnly)
+            parent.setDefaultDropAction(Qt.DropAction.CopyAction)
             parent.setAcceptDrops(True)
             parent.viewport().setAcceptDrops(True)
             parent.viewport().installEventFilter(self)
@@ -658,6 +660,14 @@ class IconCellDelegate(QStyledItemDelegate):
         """
         return index.isValid() and index.column() == self.dropColumn
 
+    def dropIndex(self, index):
+        """Resolve the persistent icon target for a cell under an external image drag.
+
+        @param index [QModelIndex] Cell under the pointer.
+        @return [QModelIndex] Accepted icon cell, or an invalid index when dropping is unavailable.
+        """
+        return index if self.acceptsDrop(index) else QModelIndex()
+
     def eventFilter(self, watched, event):
         """Accept external images only in the configured column and retain owned drag data.
 
@@ -676,8 +686,8 @@ class IconCellDelegate(QStyledItemDelegate):
         if kind not in (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop):
             return super().eventFilter(watched, event)
         external_image = event.source() is None and ElCommon.canProvideImage(event.mimeData())
-        index = view.indexAt(event.position().toPoint())
-        valid = external_image and self.acceptsDrop(index)
+        index = self.dropIndex(view.indexAt(event.position().toPoint()))
+        valid = external_image and index.isValid()
         if kind == QEvent.Type.DragEnter:
             logger.debug('Icon drag entered: valid_cell=%s row=%s column=%s formats=%s',
                          valid, index.row(), index.column(), event.mimeData().formats())

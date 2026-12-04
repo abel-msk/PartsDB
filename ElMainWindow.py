@@ -3,7 +3,9 @@ from PyQt6.QtCore import QT_TRANSLATE_NOOP
 from ElTranslations import TranslatedAction as QAction
 from ElTranslations import LanguageManager
 from ElWindowTexts import mainWindowTexts
-from ElConstants import PROJECT_RIGHT_DEFAULT_WIDTH, CONFIG_PURCHASE_RIGHT_WIDTH, CONFIG_ORDER_RIGHT_WIDTH
+from ElConstants import (PROJECT_RIGHT_DEFAULT_WIDTH, CONFIG_PURCHASE_RIGHT_WIDTH, CONFIG_ORDER_RIGHT_WIDTH,
+                         CONFIG_BROWSER_PATH, CONFIG_BROWSER_PARAMS, DEFAULT_BROWSER_PARAMS)
+from ElBrowserLaunch import browserCommand
 from PyQt6.QtGui import QActionGroup
 import logging
 import os
@@ -27,6 +29,7 @@ from ElFileDialog import FileListW
 from ElHdrEditDialog import HeaderEditDialog
 from ElProjWindow import ProjWindow
 from ElPurchaseWindow import PurchaseWindow
+from ElDocumentImport import DocumentImportController
 from ElUnitsDialog import UnitsDialog
 from ElMarketsDialog import MarketsDialog
 from ElTemplates import templateArguments
@@ -82,6 +85,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
     @attr partsTable [TableView] Catalog part and document views.
     @attr projWindow [ProjWindow] Project tab controller.
     @attr purchaseWindow [PurchaseWindow] Purchases tab controller.
+    @attr documentImporter [DocumentImportController] Document zone drops, clipboard and managed file storage.
     @attr languageManager [LanguageManager] Application language and translation state."""
     def __init__(self, dbFactory: DBFactory, config: ElConfig, *args, **kwargs):
         """Create the main form, attach tab controllers and connect application actions.
@@ -111,6 +115,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
         self.partsTable = TableView(self.factory, self.parts_tbl_view, self.docListWidget)
         self.docList = self.partsTable.iconsListWidget
+        self.documentImporter = DocumentImportController(self)
 
         #
         #   Define events
@@ -219,10 +224,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.statusbar.showMessage(translate("PartsDB", 'Drag cancel.'), 1000)
 
     def dropEvent(self, event: QDropEvent):
-        """
-        Process event when for dropping.
-        :param event:
-        :return:
+        """Move dragged catalog cards or queue an external attachment in the document zone.
+
+        @param event [QDropEvent] Internal card movement or external file/browser transfer.
+        @return [None] Accept recognized transfers and leave drops outside their target ignored.
         """
         super().dropEvent(event)
         success = False
@@ -249,27 +254,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         else:
             pos: QPoint = self.docListWidget.mapFrom(self, event.position().toPoint())
             if self.docListWidget.rect().contains(pos):
-                dataList = event.mimeData().urls()
-                mimeData: QtCore.QByteArray = event.mimeData().data("text/plain")
-                # data = event.mimeData().data("text/csv")
-                dataAr = mimeData.data().decode().split("\n")
-                for data in dataAr:
-                    if str(data).startswith("file:///"):
-                        fname = urllib.parse.unquote(data[len("file:///")-1:])
-                        ext = urllib.parse.unquote(os.path.splitext(fname)[1][1:])
-                        type = ElDBScheme.extToDocType(ext)
-                        logger.debug("Add file %s, ext=%s", fname, ext)
-                        try:
-                            self.onAddDocSelected(fname, type)
-                        except KeyError as er:
-                            pass
-                        self.statusbar.showMessage(translate("PartsDB", 'Add link to Document : `{}`.').format(fname), 2000)
-                    elif str(data).startswith("http:") or str(data).startswith("https:"):
-                        self.onAddDocSelected(data, ElDBScheme.DOC_TYPE_URL)
-                        logger.debug("Add URL %s", data)
-                        self.statusbar.showMessage(translate("PartsDB", 'Add link to URL : `{}`.').format(data), 2000)
-
-                success = True
+                success = self.documentImporter.queueMime(event.mimeData())
+                if success:
+                    event.setDropAction(Qt.DropAction.CopyAction)
 
             else:
                 logger.debug("Drop action out of area. x=%s, y=%s", pos.x(), pos.y())
@@ -501,6 +488,22 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         @return [None] Report malformed templates without starting an application.
         """
         logger.debug("Select Document %s", doc.link)
+        if doc.type == ElDBScheme.DOC_TYPE_URL:
+            try:
+                path = self.config.get_value(CONFIG_BROWSER_PATH)
+                if path:
+                    params = self.config.get_value(CONFIG_BROWSER_PARAMS)
+                    program, arguments = browserCommand(path, params if params is not None else DEFAULT_BROWSER_PARAMS,
+                                                        {'url': doc.link, 'file': doc.link})
+                    started, pid = QtCore.QProcess.startDetached(program, arguments)
+                else:
+                    started = QtGui.QDesktopServices.openUrl(QtCore.QUrl(doc.link))
+                    pid = None
+                logger.debug('Document page opening: url=%s started=%s pid=%s', doc.link, started, pid)
+            except Exception as exc:
+                logger.exception('Document page opening failed: url=%s', doc.link)
+                QMessageBox.critical(self, translate('PluginsDialog', 'Application launch error'), str(exc))
+            return
         app = self.appList.getAppByExt(doc.getLinkExt())
         if app is not None:
             try:
@@ -590,24 +593,16 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.partsTable.updateHeader(hdrObj)
 
     def onAddDocSelected(self, uri, type, docRoot=None):
-        """
-        Process event when file for add selected.
-        :param uri:
-        :param type:
-        :param docRoot:
-        :return:
+        """Import a selected document through the managed attachment pipeline.
+
+        @param uri [str] Local file or browser URL; type [int] Legacy type hint, inferred from stored content.
+        @param docRoot [str, None] Optional file-dialog browsing directory.
+        @return [None] Queue copying/downloading and attach to the original selected card.
         """
         if docRoot is not None:
             self.documentRoot = docRoot
-        logger.debug("Got event. Add document selected. %s", uri)
-        try:
-            self.partsTable.addDocument(uri, type)
-        except KeyError as er:
-            er = translate("PartsDB", "Incorrect file extension {}").format(er)
-            logger.error(er)
-            showWarn(self, er)
-            # raise er
-        self.statusbar.showMessage(translate("PartsDB", 'Add Document link {}').format(uri), 2000)
+        logger.debug('Document selected for import: source=%s', uri)
+        self.documentImporter.queueSource(uri)
 
     def onDelDoc(self):
         """

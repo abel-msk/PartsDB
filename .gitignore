@@ -15,6 +15,7 @@ tests/**/*.sqlite
 tests/**/*.sqlite.bak-*
 tests/icons/
 tests/el_icons/
+tests/documents/
 /test_db.sqlite
 
 # Copied from the installed Qt distribution by tools/translations.py --compile.

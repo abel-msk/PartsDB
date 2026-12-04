@@ -47,10 +47,14 @@ The database schema is **18**. See the [3.0 changelog](CHANGELOG.md#30--2026-12-
   Parts with legacy project links or active reservations cannot be deleted. For imported-project matches, confirmation
   removes the matches while keeping the project positions for another stock selection.
   Drag selected rows onto another section in the tree to move them there.
-- **Documents.** Every part has a list of linked documents: datasheets, schematics, images, KiCad files or
-  web links. Add them with *Attach Document* or by dragging a file from Finder or a URL from the browser onto
-  the document area. Double-click opens a document in the application configured for its file extension
-  (**Setup → Docs open exe**).
+- **Documents.** Attach datasheets, pictures, KiCad files and web links with *Attach Document*,
+  a browser/file-manager drop, or clipboard paste (Ctrl/Cmd+V with the document area focused,
+  or **Paste document** in its context menu). Local files are copied into `main.documents_path`
+  under the part's full section hierarchy, creating folders when needed. Originals remain intact;
+  colliding filenames receive a numeric suffix. PDF and image URLs are downloaded; ordinary pages
+  remain links. Clipboard images are saved as full-resolution PNG files. Double-click opens files
+  with the configured extension handler (**Setup → Docs open exe**) and pages in the configured
+  browser, or the system browser when none is configured.
 - **Create and use multiple databases.** **File → Open DB** (`Ctrl+O`) and **File → Create new DB** (`Ctrl+N`).
   Creating a database opens a file chooser, creates an empty SQLite database and switches to it.
   Existing files are never overwritten. Add sections and parts to start filling the new inventory.
@@ -217,6 +221,9 @@ ElPartsDB [-c CONFIG] [-d DBFILE] [-l LOGFILE] [-v]
   (by default the folder of the configuration file). Without `db_file` the application looks for
   `elworks.sqlite` in the data folder and in `~/.elworks`.
 - Part pictures are stored in the icons folder inside the data folder. It is created if missing.
+- `main.documents_path` is the managed attachment root, defaulting to `main.data_path/documents`.
+  Relative paths are resolved against the configuration file directory. A part in Diode → Schottky
+  stores files under `documents_path/Diode/Schottky/`. Test configuration uses `tests/documents`.
 - `main.log_level` is `err` or `debug`, `main.log_file` is the log path (default `/tmp/elworks.log`).
 - `main.language` is `system` (default), `en` or `ru`. Unsupported system languages fall back to English.
 - Window size and position and the applications used to open documents are saved to the same file on exit.
@@ -227,6 +234,7 @@ Example:
 main:
   data_path: ~/.elworks
   db_file: elworks.sqlite
+  documents_path: ~/.elworks/documents
   log_level: err
   language: system
 application_PDF_View:
@@ -257,6 +265,7 @@ are not stored in git: put a copy of your database into `tests/` and point `db_f
 | `ElTypesTree.py`                            | section tree                                              |
 | `ElPartsTable.py`                           | parts table, column menus, search                         |
 | `ElCommonUI.py`, `ElDefaultIcons.py`    | part pictures in the table and default icons              |
+| `ElDocumentImport.py` | document drops, clipboard imports and managed attachment storage |
 | `ElIconListWidget.py`                       | list of part documents                                    |
 | `ElData/ElDBConnect.py` | SQLite connection, transactions and system metadata |
 | `ElData/ElDBScheme.py`                             | database schema and access (`DBFactory`, `Type`, `Part`, …) |

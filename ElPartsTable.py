@@ -1391,7 +1391,10 @@ class TableView(QtCore.QObject):
 
         @return [object, None] Requested data or completion of the documented catalog operation.
         """
-        index = (self.tableView.selectionModel().currentIndex())
+        selection = self.tableView.selectionModel()
+        if selection is None:
+            return None
+        index = selection.currentIndex()
         return index.data(Qt.ItemDataRole.UserRole)
 
     def _getInput(self, oldValue) -> str:

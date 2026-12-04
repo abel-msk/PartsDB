@@ -123,8 +123,14 @@ class Communicate(QObject):
 
 
 class CustomIconBtn4(QFrame):
+    """Display one attachment's icon and literal filename inside the document list.
+
+    @attr doc [Document, None] Attachment stored in the parent item's hidden metadata.
+    @attr layout [QVBoxLayout] Icon and wrapped filename layout.
+    """
 
     def __init__(self, icon: QIcon, label: str, parent=None, document: Document=None):
+        """Build an attachment tile. @param icon [QIcon]; label [str]; parent [QWidget, None]; document [Document, None]."""
         super(CustomIconBtn4, self).__init__(parent)
         self.doc = document
         self.setStyleSheet("QLabel {  border: 0px; background-color: transparent; margin: 10px 0px 0px 10px ;}")
@@ -138,6 +144,7 @@ class CustomIconBtn4(QFrame):
         #                    )
 
         q_label = QLabel(self)
+        q_label.setTextFormat(Qt.TextFormat.PlainText)
         q_label.setWordWrap(True)
         q_label.setText(label)
         font = self.font()
@@ -172,6 +179,7 @@ class CustomIconBtn4(QFrame):
         self.layout.addStretch(2)
 
     def draw(self):
+        """Install the tile layout. @return [None] Show the icon and filename."""
         self.setLayout(self.layout)
 
     # def mousePressEvent(self, event):
@@ -216,10 +224,18 @@ class CustomIconBtn4(QFrame):
 
 
 class IconsListWidget(QtCore.QObject):
+    """Display a selected stock card's file and URL attachments using document-type icons.
+
+    @attr factory [DBFactory] Active catalog factory.
+    @attr currentPart [Part, None] Selected stock card.
+    @attr documents [Documents, None] Current attachment collection.
+    @attr listView [QListWidget] Attachment icon area.
+    """
 
     comm = Communicate()
 
     def __init__(self, factory: DBFactory, listView: QListWidget):
+        """Bind the document list. @param factory [DBFactory]; listView [QListWidget] Owning view."""
         super().__init__()
         self.comm = Communicate()
         self.openedDocs = {}
@@ -246,6 +262,7 @@ class IconsListWidget(QtCore.QObject):
             self.icons = IconsList()
 
         self.defaultIcon = self.icons.getIconByExt("default")
+        self.listView.itemDoubleClicked.connect(self.onItemSelect)
 
     def load(self, curPart: Part):
         self.currentPart = curPart
@@ -286,13 +303,19 @@ class IconsListWidget(QtCore.QObject):
                     self.listView.takeItem(index.row())
 
     def appendDocument(self, doc: Document):
+        """Display a file or page link, including URLs without filename extensions.
+
+        @param doc [Document] Persisted attachment.
+        @return [None] Append the icon and keep the document object in hidden item metadata.
+        """
         qsize = QtCore.QSize(110, 110)
         logger.debug("Add document: %s", doc.link)
         file_name, file_extension = os.path.splitext(doc.link)
         ext = file_extension[1:]
-        if str(file_name) != "" and ext != "":
+        if str(file_name) != "":
             if self.icons is not None:
-                icon = self.icons.getIconByExt(str(file_extension)[1:])
+                from ElData.ElDBScheme import DOC_TYPE_URL
+                icon = self.icons.getIconByExt('html' if doc.type == DOC_TYPE_URL else str(file_extension)[1:])
             else:
                 icon = self.defaultIcon
 
@@ -306,7 +329,6 @@ class IconsListWidget(QtCore.QObject):
             self.listView.addItem(item)
             btn.draw()
             # self.listView.update()
-            self.listView.itemDoubleClicked.connect(self.onItemSelect)
 
 
 

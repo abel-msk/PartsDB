@@ -298,6 +298,12 @@ Links to documents stored outside SQLite.
 `id` uses AUTOINCREMENT; `part_id` references PARTS with ON DELETE CASCADE.
 Deleting a link does not delete the source document from disk.
 
+New local attachments are copied under `main.documents_path` using the card's
+root-to-leaf section folders. PDF and image URLs are downloaded into that tree;
+ordinary web pages retain URL links. Clipboard images are saved as PNG without
+resizing. `uri` stores the resulting absolute file path or original page URL.
+No new table or schema migration is required.
+
 ## PLUGINS
 
 Installed plugin metadata and external project application settings.

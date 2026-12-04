@@ -4,7 +4,7 @@ from pathlib import Path
 
 from PyQt6.QtGui import QStandardItem, QStandardItemModel, QColor
 from PyQt6.QtWidgets import QAbstractItemView, QMessageBox, QDialog, QHeaderView, QComboBox, QSpinBox, QLineEdit
-from PyQt6.QtCore import QObject, Qt, QProcess, QSignalBlocker, pyqtSignal
+from PyQt6.QtCore import QObject, Qt, QProcess, QSignalBlocker, pyqtSignal, QModelIndex
 
 import ElCommon
 from ElData.ElDBDataOrders import OrdersDataStore
@@ -76,7 +76,10 @@ class OrderPartDelegate(PropertyValueDelegate):
             editor = QSpinBox(parent)
             editor.setRange(1, ORDER_QUANTITY_MAX)
             return editor
-        return super().createEditor(parent, option, index)
+        editor = super().createEditor(parent, option, index)
+        if field == 'icon' and editor is not None:
+            editor.setAcceptDrops(False)
+        return editor
 
     def setEditorData(self, editor, index):
         """Restore internal section IDs or public values. @param editor [QWidget]; index [QModelIndex]."""
@@ -95,6 +98,18 @@ class OrderPartDelegate(PropertyValueDelegate):
     def acceptsDrop(self, index):
         """Reject history icon changes. @param index [QModelIndex]. @return [bool] Active-order icon target."""
         return not self.controller.historySelected and super().acceptsDrop(index)
+
+    def dropIndex(self, index):
+        """Accept either cell of the icon property row and save through its value cell.
+
+        @param index [QModelIndex] Property caption or value under the pointer.
+        @return [QModelIndex] Editable order icon value cell, or invalid for other fields/history.
+        """
+        if index.isValid():
+            value = index.siblingAtColumn(1)
+            if self.acceptsDrop(value):
+                return value
+        return QModelIndex()
 
 
 class OrderProcessing(QObject):

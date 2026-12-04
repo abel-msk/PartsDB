@@ -22,10 +22,29 @@ def mainWindowTexts(window):
     ui.addTypeBtn.setText(translate("MainWindow", "Add"))
     ui.addDocBtn.setText(translate("MainWindow", "Attach Document"))
     ui.delDocBtn.setText(translate("MainWindow", "Remove Document"))
+    ui.docListWidget.setToolTip(translate('Documents', 'Drop files, PDF/image URLs or pictures here, or paste from the clipboard.'))
     ui.view.setTabText(ui.view.indexOf(ui.catalog_tab), translate("MainWindow", "Catalog"))
     window.fileMenu.setTitle(translate("PartsDB", "File"))
     window.setupMenu.setTitle(translate("PartsDB", "Setup"))
     window.languageMenu.setTitle(translate("PartsDB", "Language"))
+
+
+def documentImportTexts():
+    """Translate document-zone actions. @return [dict[str, str]] Import title, paste action and selection hint."""
+    return {'title': translate('Documents', 'Attach document'),
+            'paste': translate('Documents', 'Paste document'),
+            'select': translate('Documents', 'Select a part first.')}
+
+
+def documentImportErrorText(message):
+    """Translate known import failures. @param message [str]. @return [str] Localized error or diagnostic."""
+    return {'Catalog section no longer exists': translate('Documents', 'Catalog section no longer exists'),
+            'Document folder is outside documents_path': translate('Documents', 'Document folder is outside documents_path'),
+            'Document is too large': translate('Documents', 'Document is too large'),
+            'The URL is not a PDF or an image': translate('Documents', 'The URL is not a PDF or an image'),
+            'The clipboard does not contain an image': translate('Documents', 'The clipboard does not contain an image'),
+            'Cannot save document image': translate('Documents', 'Cannot save document image'),
+            'Unsupported document URL': translate('Documents', 'Unsupported document URL')}.get(message, message)
 
 
 def purchaseWindowTexts(window):

@@ -152,6 +152,53 @@ p, li { white-space: pre-wrap; }
     </message>
   </context>
   <context>
+    <name>Documents</name>
+    <message>
+      <source>Attach document</source>
+      <translation>Прикрепить документ</translation>
+    </message>
+    <message>
+      <source>Cannot save document image</source>
+      <translation>Не удалось сохранить изображение документа</translation>
+    </message>
+    <message>
+      <source>Catalog section no longer exists</source>
+      <translation>Раздел каталога больше не существует</translation>
+    </message>
+    <message>
+      <source>Document folder is outside documents_path</source>
+      <translation>Папка документа находится за пределами documents_path</translation>
+    </message>
+    <message>
+      <source>Document is too large</source>
+      <translation>Документ слишком большой</translation>
+    </message>
+    <message>
+      <source>Drop files, PDF/image URLs or pictures here, or paste from the clipboard.</source>
+      <translation>Перетащите сюда файлы, ссылки на PDF или изображения либо вставьте из буфера обмена.</translation>
+    </message>
+    <message>
+      <source>Paste document</source>
+      <translation>Вставить документ</translation>
+    </message>
+    <message>
+      <source>Select a part first.</source>
+      <translation>Сначала выберите деталь.</translation>
+    </message>
+    <message>
+      <source>The URL is not a PDF or an image</source>
+      <translation>По указанной ссылке нет PDF или изображения</translation>
+    </message>
+    <message>
+      <source>The clipboard does not contain an image</source>
+      <translation>В буфере обмена нет изображения</translation>
+    </message>
+    <message>
+      <source>Unsupported document URL</source>
+      <translation>Неподдерживаемая ссылка на документ</translation>
+    </message>
+  </context>
+  <context>
     <name>HdrEditDialog</name>
     <message>
       <source>Default part icon:</source>
@@ -667,10 +714,6 @@ p, li { white-space: pre-wrap; }
       <translation>Добавить подраздел</translation>
     </message>
     <message>
-      <source>Add Document link {}</source>
-      <translation>Добавлена ссылка на документ {}</translation>
-    </message>
-    <message>
       <source>Add Part</source>
       <translation>Добавить деталь</translation>
     </message>
@@ -681,14 +724,6 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Add application</source>
       <translation>Добавить приложение</translation>
-    </message>
-    <message>
-      <source>Add link to Document : `{}`.</source>
-      <translation>Добавлена ссылка на документ: «{}».</translation>
-    </message>
-    <message>
-      <source>Add link to URL : `{}`.</source>
-      <translation>Добавлена веб-ссылка: «{}».</translation>
     </message>
     <message>
       <source>Add new 'Type' object as child of selected.</source>
@@ -963,10 +998,6 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>Image not found:&lt;br&gt;{}</source>
       <translation>Изображение не найдено:&lt;br&gt;{}</translation>
-    </message>
-    <message>
-      <source>Incorrect file extension {}</source>
-      <translation>Недопустимое расширение файла {}</translation>
     </message>
     <message>
       <source>Incorrect value type for column {}</source>

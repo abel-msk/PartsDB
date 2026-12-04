@@ -159,6 +159,53 @@ p, li { white-space: pre-wrap; }
     </message>
   </context>
   <context>
+    <name>Documents</name>
+    <message>
+      <source>Attach document</source>
+      <translation>Attach document</translation>
+    </message>
+    <message>
+      <source>Cannot save document image</source>
+      <translation>Cannot save document image</translation>
+    </message>
+    <message>
+      <source>Catalog section no longer exists</source>
+      <translation>Catalog section no longer exists</translation>
+    </message>
+    <message>
+      <source>Document folder is outside documents_path</source>
+      <translation>Document folder is outside documents_path</translation>
+    </message>
+    <message>
+      <source>Document is too large</source>
+      <translation>Document is too large</translation>
+    </message>
+    <message>
+      <source>Drop files, PDF/image URLs or pictures here, or paste from the clipboard.</source>
+      <translation>Drop files, PDF/image URLs or pictures here, or paste from the clipboard.</translation>
+    </message>
+    <message>
+      <source>Paste document</source>
+      <translation>Paste document</translation>
+    </message>
+    <message>
+      <source>Select a part first.</source>
+      <translation>Select a part first.</translation>
+    </message>
+    <message>
+      <source>The URL is not a PDF or an image</source>
+      <translation>The URL is not a PDF or an image</translation>
+    </message>
+    <message>
+      <source>The clipboard does not contain an image</source>
+      <translation>The clipboard does not contain an image</translation>
+    </message>
+    <message>
+      <source>Unsupported document URL</source>
+      <translation>Unsupported document URL</translation>
+    </message>
+  </context>
+  <context>
     <name>HdrEditDialog</name>
     <message>
       <source>Default part icon:</source>
@@ -674,10 +721,6 @@ p, li { white-space: pre-wrap; }
       <translation>Add Child Section</translation>
     </message>
     <message>
-      <source>Add Document link {}</source>
-      <translation>Add Document link {}</translation>
-    </message>
-    <message>
       <source>Add Part</source>
       <translation>Add Part</translation>
     </message>
@@ -688,14 +731,6 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Add application</source>
       <translation>Add application</translation>
-    </message>
-    <message>
-      <source>Add link to Document : `{}`.</source>
-      <translation>Add link to Document : `{}`.</translation>
-    </message>
-    <message>
-      <source>Add link to URL : `{}`.</source>
-      <translation>Add link to URL : `{}`.</translation>
     </message>
     <message>
       <source>Add new 'Type' object as child of selected.</source>
@@ -970,10 +1005,6 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>Image not found:&lt;br&gt;{}</source>
       <translation>Image not found:&lt;br&gt;{}</translation>
-    </message>
-    <message>
-      <source>Incorrect file extension {}</source>
-      <translation>Incorrect file extension {}</translation>
     </message>
     <message>
       <source>Incorrect value type for column {}</source>

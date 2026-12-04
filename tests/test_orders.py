@@ -1,6 +1,7 @@
 """Verify shop order persistence, creation dialogs and purchase table selection."""
 import sqlite3
 import json
+import base64
 import plistlib
 import tempfile
 import unittest
@@ -9,9 +10,9 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from PyQt6.QtCore import Qt, QTimer, QMimeData, QPointF, QPersistentModelIndex
-from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QMainWindow, QMessageBox, QApplication
-from PyQt6.QtGui import QImage, QColor, QDragEnterEvent, QDropEvent
+from PyQt6.QtCore import Qt, QTimer, QMimeData, QPointF, QPersistentModelIndex, QRect, QUrl
+from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QMainWindow, QMessageBox, QApplication, QStyleOptionViewItem, QAbstractItemView
+from PyQt6.QtGui import QImage, QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QPainter
 from PyQt6.QtTest import QSignalSpy
 
 from ElConstants import ORDER_STATUS_IN_PROGRESS
@@ -182,6 +183,28 @@ class OrdersTests(unittest.TestCase):
         self.assertEqual(restored['part_id'], part.id)
         self.assertEqual(json.loads(restored['part_data'])['value'], part['value'])
 
+    def test_sparse_legacy_order_icon_paints_without_package(self):
+        """Render the production crash case: a diode order containing only its section ID.
+
+        @return [None] Paint the default icon without requiring a package or changing the snapshot.
+        """
+        section = self.factory.appendType('Диод', None, 5)
+        order_id = self.store.create(self.market_id, 'SPARSE-LEGACY', part_data={'type_id': section.recId})
+        controller = self.controller()
+        controller.refreshOrders(order_id)
+        icon = self.partFields(controller)['icon']
+        picture = QImage(200, 90, QImage.Format.Format_ARGB32)
+        picture.fill(QColor('white'))
+        option = QStyleOptionViewItem()
+        option.rect = QRect(0, 0, 200, 90)
+        option.widget = controller.ui.ordered_detail_tbl
+        painter = QPainter(picture)
+        try:
+            controller.partDelegate.paint(painter, option, icon)
+        finally:
+            painter.end()
+        self.assertEqual(json.loads(self.store.orders()[0]['part_data']), {'type_id': section.recId})
+
     def test_unmatched_part_snapshot_and_native_image_drop_survive_selection_changes(self):
         """Drop an external image onto a snapshot icon and preserve it after refreshing orders.
 
@@ -233,6 +256,75 @@ class OrdersTests(unittest.TestCase):
         self.assertEqual(controller.orderedPartModel.rowCount(), 2)
         controller.refreshOrders(order_id)
         self.assertEqual(self.partFields(controller)['icon'].data(), path.name)
+
+    def test_order_icon_row_accepts_file_and_browser_drops_through_shared_delegate(self):
+        """Drop file and browser images onto either cell of the order icon row using native Qt events.
+
+        @return [None] Persist PNGs through the shared handler, leaving the catalog and history protected.
+        """
+        section = self.factory.appendType('Drop order section', None, 3)
+        part = self.factory.createPart(section, {'part_num': 'ORDER-DROP'})
+        order_id = self.store.create(self.market_id, 'NATIVE-DROP', part_id=part.id)
+        controller = self.controller()
+        controller.refreshOrders(order_id)
+        window = controller.ui
+        window.resize(1100, 800)
+        window.show()
+        window.view.setCurrentWidget(window.orders_tab)
+        window.toolBox_3.setCurrentWidget(window.cur_order_tab)
+        view = window.ordered_detail_tbl
+        self.assertEqual(view.dragDropMode(), QAbstractItemView.DragDropMode.DropOnly)
+        self.assertEqual(view.defaultDropAction(), Qt.DropAction.CopyAction)
+        self.assertTrue(view.acceptDrops())
+        self.assertTrue(view.viewport().acceptDrops())
+        icon = self.partFields(controller)['icon']
+        editor = controller.partDelegate.createEditor(view.viewport(), QStyleOptionViewItem(), icon)
+        self.assertFalse(editor.acceptDrops())
+        editor.deleteLater()
+        picture = QImage(30, 22, QImage.Format.Format_ARGB32)
+        picture.fill(QColor('blue'))
+        image_file = self.root / 'order source image.png'
+        self.assertTrue(picture.save(str(image_file)))
+        file_mime = QMimeData()
+        file_mime.setUrls([QUrl.fromLocalFile(str(image_file))])
+        browser_mime = QMimeData()
+        encoded = base64.b64encode(image_file.read_bytes()).decode('ascii')
+        browser_mime.setHtml('<img src="data:image/png;base64,' + encoded + '">')
+        for column, mime in ((0, file_mime), (1, browser_mime)):
+            icon = self.partFields(controller)['icon']
+            target = icon.siblingAtColumn(column)
+            self.assertEqual(controller.partDelegate.dropIndex(target), icon)
+            self.assertFalse(controller.partDelegate.dropIndex(self.partFields(controller)['part_num']).isValid())
+            view.scrollTo(target)
+            app.processEvents()
+            point = view.visualRect(target).center()
+            enter = QDragEnterEvent(point, Qt.DropAction.CopyAction, mime,
+                                   Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+            QApplication.sendEvent(view.viewport(), enter)
+            self.assertTrue(enter.isAccepted())
+            move = QDragMoveEvent(point, Qt.DropAction.CopyAction, mime,
+                                 Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+            QApplication.sendEvent(view.viewport(), move)
+            self.assertTrue(move.isAccepted())
+            drop = QDropEvent(QPointF(point), Qt.DropAction.CopyAction, mime,
+                             Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+            QApplication.sendEvent(view.viewport(), drop)
+            self.assertTrue(drop.isAccepted())
+            mime.clear()
+            for _ in range(5):
+                app.processEvents()
+            data = json.loads(self.store.orders()[0]['part_data'])
+            saved = QImage(str(Path(self.factory.getIconsDir(), data['icon'])))
+            self.assertFalse(saved.isNull())
+            self.assertEqual(saved.pixelColor(0, 0), QColor('blue'))
+            self.assertEqual(self.factory.loadElementById(part.id)['icon'], part['icon'])
+        original_icon = self.store.orders()[0]['part_data']
+        self.store.complete(order_id, False)
+        controller.refreshOrders(order_id)
+        icon = self.partFields(controller)['icon']
+        self.assertFalse(controller.partDelegate.dropIndex(icon).isValid())
+        self.assertFalse(controller.partDelegate.dropIndex(icon.siblingAtColumn(0)).isValid())
+        self.assertEqual(self.store.orders()[0]['part_data'], original_icon)
 
     def test_unmatched_purchase_is_captured_from_the_creation_dialog(self):
         """Persist an unmatched purchase draft without forcing a catalog-card creation.
