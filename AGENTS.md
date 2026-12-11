@@ -56,6 +56,17 @@ documentation and `README.ru.md` to Russian documentation.
 `build.sh -t` вызывает нужный режим автоматически. Исходную `tests/imported.sqlite`,
 входные данные `tests/input/` и архивные фикстуры не удалять.
 
+## Ожидаемые ошибки в тестах / Expected errors in tests
+
+Всегда перехватывать трассировки ошибок, которые тест вызывает намеренно.
+Для исключений использовать `assertRaises` или `assertRaisesRegex`, для логов —
+`assertLogs` с конкретным логгером вокруг проверяемого вызова. Проверять
+ожидаемую ошибку и оставлять видимой диагностику неожиданных сбоев.
+
+Always capture tracebacks from errors that a test triggers intentionally.
+Use `assertRaises` or `assertRaisesRegex` for exceptions and scope
+`assertLogs` to the relevant logger and call. Assert the expected error
+and keep diagnostics for unexpected failures visible.
 
 ## Архитектура кода и работа с БД
 

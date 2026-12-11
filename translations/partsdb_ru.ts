@@ -256,6 +256,10 @@ p, li { white-space: pre-wrap; }
       <translation>Завершить заказ</translation>
     </message>
     <message>
+      <source>Create Order</source>
+      <translation>Создать заказ</translation>
+    </message>
+    <message>
       <source>Current orders</source>
       <translation>Текущие заказы</translation>
     </message>
@@ -280,10 +284,6 @@ p, li { white-space: pre-wrap; }
       <translation>Введите обозначение детали</translation>
     </message>
     <message>
-      <source>Found in Projects</source>
-      <translation>В проектах</translation>
-    </message>
-    <message>
       <source>Imported by</source>
       <translation>Импортировано с помощью</translation>
     </message>
@@ -294,10 +294,6 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Link</source>
       <translation>Привязать</translation>
-    </message>
-    <message>
-      <source>New part detail</source>
-      <translation>Данные новой детали</translation>
     </message>
     <message>
       <source>Open</source>
@@ -324,10 +320,6 @@ p, li { white-space: pre-wrap; }
       <translation>Заказать деталь</translation>
     </message>
     <message>
-      <source>Order selected part</source>
-      <translation>Заказать выбранную деталь</translation>
-    </message>
-    <message>
       <source>Ordered part</source>
       <translation>Заказанная деталь</translation>
     </message>
@@ -352,10 +344,6 @@ p, li { white-space: pre-wrap; }
       <translation>Название проекта</translation>
     </message>
     <message>
-      <source>Project parts</source>
-      <translation>Детали проекта</translation>
-    </message>
-    <message>
       <source>Projects</source>
       <translation>Проекты</translation>
     </message>
@@ -370,14 +358,6 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Property</source>
       <translation>Свойства</translation>
-    </message>
-    <message>
-      <source>Purchase by part</source>
-      <translation>Закупки по детали</translation>
-    </message>
-    <message>
-      <source>Purchases</source>
-      <translation>Закупки</translation>
     </message>
     <message>
       <source>Refresh date</source>
@@ -408,20 +388,12 @@ p, li { white-space: pre-wrap; }
       <translation>Сбросить</translation>
     </message>
     <message>
-      <source>Save part to catalog</source>
-      <translation>Сохранить деталь в каталог</translation>
-    </message>
-    <message>
       <source>Search</source>
       <translation>Поиск</translation>
     </message>
     <message>
       <source>Sections</source>
       <translation>Разделы</translation>
-    </message>
-    <message>
-      <source>The parts need to be purchased</source>
-      <translation>Детали к закупке</translation>
     </message>
     <message>
       <source>Track delivery</source>
@@ -659,6 +631,14 @@ p, li { white-space: pre-wrap; }
       <translation>Доставлен</translation>
     </message>
     <message>
+      <source>Fill in all key fields.</source>
+      <translation>Заполните все ключевые поля.</translation>
+    </message>
+    <message>
+      <source>Footprint</source>
+      <translation>Посадочное место</translation>
+    </message>
+    <message>
       <source>In progress</source>
       <translation>В работе</translation>
     </message>
@@ -695,8 +675,24 @@ p, li { white-space: pre-wrap; }
       <translation>Количество в заказе должно быть положительным целым числом</translation>
     </message>
     <message>
+      <source>Part / Model</source>
+      <translation>Деталь / Модель</translation>
+    </message>
+    <message>
+      <source>Part already in stock</source>
+      <translation>Деталь уже есть на складе</translation>
+    </message>
+    <message>
       <source>Revoked / deleted</source>
       <translation>Отозван / удалён</translation>
+    </message>
+    <message>
+      <source>Section</source>
+      <translation>Раздел</translation>
+    </message>
+    <message>
+      <source>Select a catalog section.</source>
+      <translation>Выберите раздел каталога.</translation>
     </message>
     <message>
       <source>Select an existing shop</source>
@@ -713,6 +709,18 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>The order shop no longer exists</source>
       <translation>Магазин этого заказа больше не существует</translation>
+    </message>
+    <message>
+      <source>This part is already in stock. Continue creating an order?</source>
+      <translation>Эта деталь уже есть на складе. Продолжить создание заказа?</translation>
+    </message>
+    <message>
+      <source>Tracking number</source>
+      <translation>Номер отслеживания</translation>
+    </message>
+    <message>
+      <source>Value</source>
+      <translation>Значение</translation>
     </message>
     <message>
       <source>Was the order delivered or revoked/deleted?</source>
@@ -1345,10 +1353,6 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Сопоставить {} с выбранной деталью склада?</translation>
     </message>
     <message>
-      <source>NO</source>
-      <translation>NO</translation>
-    </message>
-    <message>
       <source>No log entries</source>
       <translation>Журнал пуст</translation>
     </message>
@@ -1453,10 +1457,6 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Значение</translation>
     </message>
     <message>
-      <source>YES</source>
-      <translation>YES</translation>
-    </message>
-    <message>
       <source>{}: {} components. Added: {}; changed: {}; removed: {}.</source>
       <translation>{}: позиций — {}. Добавлено: {}; изменено: {}; удалено: {}.</translation>
     </message>
@@ -1549,10 +1549,53 @@ Document files will remain on disk. The icon file in the icons folder will be de
     </message>
   </context>
   <context>
+    <name>ProjectParts</name>
+    <message>
+      <source>Found</source>
+      <translation>Найдено</translation>
+    </message>
+    <message>
+      <source>No</source>
+      <translation>Нет</translation>
+    </message>
+    <message>
+      <source>Not Found</source>
+      <translation>Не найдено</translation>
+    </message>
+    <message>
+      <source>Not Used</source>
+      <translation>Не используется</translation>
+    </message>
+    <message>
+      <source>Not enough</source>
+      <translation>Недостаточно</translation>
+    </message>
+    <message>
+      <source>Ordered</source>
+      <translation>Заказано</translation>
+    </message>
+    <message>
+      <source>Reserved</source>
+      <translation>Зарезервировано</translation>
+    </message>
+    <message>
+      <source>Yes</source>
+      <translation>Да</translation>
+    </message>
+  </context>
+  <context>
     <name>ProjectSelector</name>
     <message>
       <source>Candidates</source>
       <translation>Кандидаты</translation>
+    </message>
+    <message>
+      <source>Clear DNP</source>
+      <translation>Снять DNP</translation>
+    </message>
+    <message>
+      <source>Could not change DNP</source>
+      <translation>Не удалось изменить DNP</translation>
     </message>
     <message>
       <source>Could not change ignore state</source>
@@ -1591,12 +1634,24 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Свойства</translation>
     </message>
     <message>
+      <source>Release project reservations</source>
+      <translation>Снять резервирование всего проекта</translation>
+    </message>
+    <message>
+      <source>Release reservation</source>
+      <translation>Снять резервирование детали</translation>
+    </message>
+    <message>
       <source>Release reservations</source>
       <translation>Снять резервирование</translation>
     </message>
     <message>
       <source>Reservation error</source>
       <translation>Ошибка резервирования</translation>
+    </message>
+    <message>
+      <source>Reserve part</source>
+      <translation>Зарезервировать деталь</translation>
     </message>
     <message>
       <source>Reserve parts</source>
@@ -1621,57 +1676,6 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>This component already has matches. Replace the match?</source>
       <translation>Для этого компонента уже есть сопоставления. Заменить сопоставление?</translation>
-    </message>
-  </context>
-  <context>
-    <name>Purchases</name>
-    <message>
-      <source>Additional parameters</source>
-      <translation>Дополнительные параметры</translation>
-    </message>
-    <message>
-      <source>Could not save the part: {}</source>
-      <translation>Не удалось сохранить деталь: {}</translation>
-    </message>
-    <message>
-      <source>Fill in all key fields.</source>
-      <translation>Заполните все ключевые поля.</translation>
-    </message>
-    <message>
-      <source>Footprint</source>
-      <translation>Посадочное место</translation>
-    </message>
-    <message>
-      <source>Part / Model</source>
-      <translation>Деталь / Модель</translation>
-    </message>
-    <message>
-      <source>Project</source>
-      <translation>Проект</translation>
-    </message>
-    <message>
-      <source>Purchase requirements changed; refresh the list.</source>
-      <translation>Потребность закупки изменилась; обновите список.</translation>
-    </message>
-    <message>
-      <source>Quantity to buy</source>
-      <translation>К закупке</translation>
-    </message>
-    <message>
-      <source>Save part</source>
-      <translation>Сохранение детали</translation>
-    </message>
-    <message>
-      <source>Section</source>
-      <translation>Раздел</translation>
-    </message>
-    <message>
-      <source>Select a catalog section.</source>
-      <translation>Выберите раздел каталога.</translation>
-    </message>
-    <message>
-      <source>Value</source>
-      <translation>Значение</translation>
     </message>
   </context>
   <context>

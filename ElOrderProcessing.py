@@ -11,7 +11,7 @@ from ElData.ElDBDataOrders import OrdersDataStore
 from ElData import ElDBDataParts, ElDBDataProj
 from ElCommonUI import PropertyValueDelegate
 from ElDefaultIcons import DefaultPartIcons
-from ElOrderDialog import OrderDialog
+from ElOrderDialog import ManualOrderDialog, OrderDialog
 from ElConstants import (ORDER_TABLE_COLUMNS, ORDER_PROJECT_PART_FIELDS, CONFIG_BROWSER_PATH,
                          CONFIG_BROWSER_PARAMS, DEFAULT_BROWSER_PARAMS, ORDER_QUANTITY_MAX,
                          ORDER_STATUS_IN_PROGRESS, ORDER_STATUS_COLORS, ORDER_SORT_ROLE)
@@ -20,8 +20,9 @@ from ElTranslations import translate, defaultHeaderText
 from ElTableLayout import SimpleTableLayout
 from ElWindowTexts import (orderHeaders,
                            orderStatusText, projectImportDateText, orderOpenErrorText, orderWindowTexts,
-                           purchasePropertyHeaders, purchaseSectionText, iconDropErrorText,
-                           orderedProjectPartHeaders, orderQuantityText, orderErrorText, orderCompletionTexts)
+                           orderPropertyHeaders, orderSectionText, iconDropErrorText,
+                           orderedProjectPartHeaders, orderQuantityText, orderErrorText, orderCompletionTexts,
+                           orderStockWarningTexts, orderTrackingNumberText)
 
 logger = ElCommon.setLogger(__name__)
 
@@ -172,7 +173,8 @@ class OrderProcessing(QObject):
         history.selectionModel().currentChanged.connect(self.selectHistoryOrder)
         window.order_complete_cmd.clicked.connect(self.completeOrder)
         window.order_complete_cmd.setEnabled(False)
-        window.start_order_cmd.clicked.connect(self.startOrder)
+        window.order_part_cmd.clicked.connect(self.startOrder)
+        window.create_order_cmd.clicked.connect(self.startManualOrder)
         window.view_order_cmd.clicked.connect(self.openOrder)
         self.selectedPartData = {}
         self.orderedPartModel = OrderPartModel(self)
@@ -201,6 +203,8 @@ class OrderProcessing(QObject):
             for name, fields in ORDER_TABLE_COLUMNS.items()
         }
         window.view.currentChanged.connect(self.onOrderTabSelected)
+        self.retranslate()
+        self.refreshOrders()
         logger.debug('Order table layouts initialized: tables=%s', list(self.layouts))
 
     def onOrderTabSelected(self, index):
@@ -261,7 +265,7 @@ class OrderProcessing(QObject):
             view.setSortingEnabled(sorting)
             self.layouts[name].schedule()
         self.retranslatePartProperties()
-        self.projectPartsModel.setHorizontalHeaderLabels(purchasePropertyHeaders())
+        self.projectPartsModel.setHorizontalHeaderLabels(orderPropertyHeaders())
         labels = dict(zip(ORDER_PROJECT_PART_FIELDS, orderedProjectPartHeaders()))
         for row in range(self.projectPartsModel.rowCount()):
             item = self.projectPartsModel.item(row, 0)
@@ -272,25 +276,55 @@ class OrderProcessing(QObject):
     def startOrder(self):
         """Open order creation and select the new persisted order after acceptance.
 
-        @return [None] Leave current orders unchanged when creation is cancelled.
+        @return [None] Skip empty selections; leave orders unchanged when creation is cancelled.
         """
         logger.debug('Starting order creation')
-        purchase = getattr(self.ui, 'purchaseWindow', None)
-        part_id, data = ElDBDataParts.orderPartSnapshot(self.factory,
-            purchase.purchaseDraftSource if purchase is not None else None,
-            purchase.purchaseDraftType if purchase is not None else None,
-            purchase.purchaseDraftValues() if purchase is not None else {})
-        dialog = OrderDialog(self.factory.scheme, self.ui, part_id=part_id, part_data=data)
+        project = getattr(self.ui, 'projWindow', None)
+        current = self.ui.prj_parts_all.currentIndex()
+        if (project is None or project.project is None or not current.isValid()
+                or not self.ui.prj_parts_all.selectionModel().isSelected(current)):
+            logger.debug('Order creation skipped: no selected project row')
+            return
+        component_id = current.siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
+        part_id, data = ElDBDataParts.projectOrderSnapshot(self.factory,
+            project.project.id, component_id, project.sectionSelector.currentTypeId)
+        quantity = ElDBDataParts.projectOrderQuantity(self.factory, project.project.id, component_id)
+        if ElDBDataParts.orderPartInStock(self.factory, part_id):
+            title, message = orderStockWarningTexts()
+            answer = QMessageBox.warning(self.ui, title, message,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                logger.debug('Order creation cancelled at stock warning: component=%s part=%s', component_id, part_id)
+                return
+            logger.debug('Order creation confirmed despite existing stock: component=%s part=%s', component_id, part_id)
+        logger.debug('Opening selected project order: project=%s component=%s part=%s quantity=%s',
+                     project.project.id, component_id, part_id, quantity)
+        dialog = OrderDialog(self.factory.scheme, self.ui, part_id=part_id, part_data=data,
+                             quantity=1 if quantity is None else quantity)
+        self.runOrderDialog(dialog)
+
+    def startManualOrder(self):
+        """Open order creation from catalog fields on the Orders tab.
+
+        @return [None] Select a new order after successful acceptance.
+        """
+        logger.debug('Starting manual order creation')
+        self.runOrderDialog(ManualOrderDialog(self.factory, self.ui))
+
+    def runOrderDialog(self, dialog):
+        """Refresh the Orders tab after either creation dialog saves.
+
+        @param dialog [OrderDialog, ManualOrderDialog] Modal order creation form.
+        @return [None] Select the saved order and release the dialog.
+        """
         try:
             if dialog.exec() == QDialog.DialogCode.Accepted:
-                if purchase is not None:
-                    purchase.refreshPurchases()
                 self.refreshOrders(dialog.orderId)
                 self.ordersChanged.emit()
                 self.ui.view.setCurrentWidget(self.ui.orders_tab)
                 self.ui.toolBox_3.setCurrentWidget(self.ui.cur_order_tab)
             else:
-                logger.debug('Order creation cancelled from purchases')
+                logger.debug('Order creation cancelled')
         finally:
             dialog.deleteLater()
 
@@ -449,9 +483,6 @@ class OrderProcessing(QObject):
         if part_id is not None:
             self.partReceived.emit(part_id)
             self.catalogSelectionRequested.emit(part_id)
-        purchase = getattr(self.ui, 'purchaseWindow', None)
-        if purchase is not None:
-            purchase.refreshReservationTotals()
         logger.debug('Order completion handled: id=%s delivered=%s part=%s', order['id'], choice is delivered, part_id)
 
     def showOrderProjects(self, order):
@@ -486,7 +517,7 @@ class OrderProcessing(QObject):
         """
         project_id = self.ui.proj_selector.itemData(index) if index >= 0 else None
         self.projectPartsModel.removeRows(0, self.projectPartsModel.rowCount())
-        self.projectPartsModel.setHorizontalHeaderLabels(purchasePropertyHeaders())
+        self.projectPartsModel.setHorizontalHeaderLabels(orderPropertyHeaders())
         for source in self.projectSources:
             if source['project_id'] != project_id:
                 continue
@@ -519,20 +550,21 @@ class OrderProcessing(QObject):
         self.ui.projWindow.openProject(project)
 
     def showOrderedPart(self, order):
-        """Display the saved section, order quantity and visible catalog fields with editable values.
+        """Display the section, order quantity, tracking number and visible catalog properties.
 
         @param order [dict, None] Selected order; None clears details.
         @return [None] Use order-specific values; hide catalog fields marked hidden and emphasize keys.
         """
         self.orderedPartModel.removeRows(0, self.orderedPartModel.rowCount())
-        self.orderedPartModel.setHorizontalHeaderLabels(purchasePropertyHeaders())
+        self.orderedPartModel.setHorizontalHeaderLabels(orderPropertyHeaders())
         self.selectedPartData = self.ordersStore.partData(self.factory, order) if order else {}
         if order:
             data = self.selectedPartData
             type_id = data.get('type_id')
             section = ElDBDataParts.sectionPaths(self.factory).get(type_id, '')
-            fields = [(None, 'type_id', purchaseSectionText(), section),
-                      (None, 'order_quantity', orderQuantityText(), order['quantity'])]
+            fields = [(None, 'type_id', orderSectionText(), section),
+                      (None, 'order_quantity', orderQuantityText(), order['quantity']),
+                      (None, 'tracking_number', orderTrackingNumberText(), order['tracking_number'])]
             if type_id is not None:
                 fields.extend((header, header['field_name'], defaultHeaderText(header, header['field_name']),
                                data.get(header['field_name']))
@@ -586,12 +618,14 @@ class OrderProcessing(QObject):
 
         @return [None] Preserve the selected part, icon and any pending drag identity.
         """
-        self.orderedPartModel.setHorizontalHeaderLabels(purchasePropertyHeaders())
+        self.orderedPartModel.setHorizontalHeaderLabels(orderPropertyHeaders())
         for row in range(self.orderedPartModel.rowCount()):
             item = self.orderedPartModel.item(row, 0)
             header, field = item.data(Qt.ItemDataRole.UserRole)
-            item.setText(purchaseSectionText() if field == 'type_id' else
-                         orderQuantityText() if field == 'order_quantity' else defaultHeaderText(header, field))
+            item.setText(orderSectionText() if field == 'type_id' else
+                         orderQuantityText() if field == 'order_quantity' else
+                         orderTrackingNumberText() if field == 'tracking_number' else
+                         defaultHeaderText(header, field))
 
     def setDroppedPartIcon(self, index, image):
         """Save an external image for the original order/part represented by the icon cell.

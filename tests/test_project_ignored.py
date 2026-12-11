@@ -102,8 +102,10 @@ class IgnoredProjectPartsTests(unittest.TestCase):
         self.assertEqual(self.scheme.reservedQuantities(), {})
         self.assertEqual(self.purchaseRows(), [])
         self.scheme.setProjectComponentIgnored(self.first, False)
-        self.assertEqual(self.scheme.reservedQuantities(), {self.stock.id: 1})
+        self.assertEqual(self.scheme.reservedQuantities(), {})
         self.scheme.setProjectComponentIgnored(self.second, False)
+        self.assertEqual(self.scheme.reservedQuantities(), {})
+        self.scheme.setProjectReserved(self.project_id, True)
         self.assertEqual(self.scheme.reservedQuantities(), {self.stock.id: 2})
         self.assertEqual(self.purchaseRows(), [(self.second, 1)])
 
@@ -158,7 +160,7 @@ class IgnoredProjectPartsTests(unittest.TestCase):
         with mock.patch('ElProjWindow.QMenu.exec', new=choose('Не игнорировать')):
             controller.matchMenu(point)
         index = controller.componentsModel.index(0, PROJECT_MATCH_STATUS_COLUMN)
-        self.assertEqual(index.data(), 'NO')
+        self.assertEqual(index.data(), 'Не найдено')
         self.assertTrue(controller.componentsModel.flags(index) & Qt.ItemFlag.ItemIsEnabled)
 
     def test_explicit_matching_never_visits_ignored_rows_and_saves_active_results(self):
@@ -230,7 +232,7 @@ class IgnoredProjectPartsTests(unittest.TestCase):
         persistent = QPersistentModelIndex(index)
         position = (view.verticalScrollBar().value(), view.horizontalScrollBar().value())
         self.assertGreater(position[0], 0)
-        self.assertEqual(position[1], 0)  # Proportional columns fill the viewport without horizontal scrolling.
+        self.assertGreater(position[1], 0)  # Fixed-width columns retain horizontal scrolling.
         component_id = index.siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
         resets = QSignalSpy(model.modelReset)
         for ignored in (True, False):

@@ -36,9 +36,18 @@ another card has identical keys. Cancel creates no card. Units and other fields
 remain editable in the table unless separately selected as keys.
 
 `ElPartsMatching.py` uses visible keys to find candidates by Value, Kind, SI units
-and package. The project table shows colored `YES`, `Candidates: N` or `NO` status
+and package. The project table shows green `Found`, blue `Not enough`, amber `Candidates: N` or red `Not Found` status
 text. The first matching key appears in its tooltip; internal IDs remain hidden.
 Confirmed links are persisted separately. See [matching rules](parts-matching.en.md).
+
+After explicit reservation, sufficiently stocked confirmed links show dark-green
+`Reserved` (`#006400`). Matched shortages stay blue `Not enough`; unmatched positions
+do not enter stock reservations. [Reservation rules](project-reservations.en.md).
+
+DNP and unmounted positions show grey `Not Used`. Use the row menu's **Clear DNP**
+command to clear the local flag, then reserve the position explicitly.
+**Release project reservations** also clears individually created reservations.
+
 
 ## Shared catalog and project list presentation
 
@@ -68,16 +77,40 @@ Preferences are shared by projects in the active DB and apply to the sole
 component table. Stable field names identify columns, rather than translated
 captions.
 
-Mouse resizing saves unitless column proportions only when their ratio changes.
-Shares are normalized to a total of 1,000,000 in `PROJECT_COLUMN_WIDTHS.width`;
-legacy pixel values are read as relative weights until the next changed layout is saved. Automatic expansion and loading another project
-do not overwrite them. Before the first user resize, visible columns receive equal shares.
+Column widths in `prj_parts_all` are fixed logical pixels. Resizing the window
+does not stretch or shrink them to fill the table. The user can resize each column
+manually; changed widths are saved under `project_components_absolute` in
+`PROJECT_COLUMN_WIDTHS`. Old proportional settings are kept separately.
+Wide columns cause horizontal scrolling; spare space remains empty.
+Switching projects retains widths; switching databases loads that database's preferences.
 
-On both window growth and shrinkage, visible columns scale proportionally:
-`width = saved × available / sum(saved visible)`. Rounding is distributed so the
-total matches the viewport down to 500 logical pixels (points on macOS).
-Below that width, column sizes remain based on 500 points and horizontal scrolling appears. Minimum column widths are respected during allocation. Hidden columns do not participate in allocation. Switching projects keeps the
-settings; switching databases loads the selected database's preferences.
+## Component table model and translations
+
+`ProjectPartsModel` in [ElProjectPartsModel.py](../ElProjectPartsModel.py) owns `prj_parts_all`
+data loading, row edits, status metadata, colors and translations. `ProjWindow` coordinates
+window actions and selection. Database access goes through `ElData/ElDBDataProj.py`,
+which delegates SQLite operations to the schema and connection layers.
+
+The model keeps raw flags separate from DisplayRole in `PROJECT_FIELD_VALUE_ROLE`.
+DNP displays **Yes/No** in English and **Да/Нет** in Russian. DNP editors accept
+both languages, bool values and 0/1; a committed edit updates the database and row
+without resetting the table. Invalid input or a failed save leaves the original flag.
+Other imported columns remain editable-looking for copying without persisting edits.
+
+Changing language translates cached rows and headers without database reads/writes
+or a model reset; identities, flags, candidates, selection and widths are preserved.
+Captions live in `ElWindowTexts.py`, with catalogs in `translations/`.
+
+| English | Русский | Color |
+|---|---|---|
+| Found | Найдено | `#008000` |
+| Not Found | Не найдено | `#d32f2f` |
+| Not enough | Недостаточно | `#0000ff` |
+| Reserved | Зарезервировано | `#006400` |
+| Ordered | Заказано | `#2a562c` |
+| Not Used | Не используется | `#808080` |
+| Ignored | Игнорируется | `#808080` |
+| Candidates: N | Кандидатов: N | `#a66a00` |
 
 ## Application layers
 

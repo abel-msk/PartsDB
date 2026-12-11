@@ -2,6 +2,14 @@
 
 [Русская версия](CHANGELOG.ru.md)
 
+## 3.1 — 2026-12-11
+
+- Create orders from selected project positions or use the Orders tab to enter catalog keys manually. The manual form shows full section paths and offers a unit selector for Auto SI fields.
+- Edit the shipment tracking number in Ordered part. Schema 22 adds `orders.tracking_number`.
+- Use project reservations and matching to calculate shortages. Place orders from the Projects tab in place of the former Purchases tab.
+- Apply the catalog section’s configured sort column on opening and recognize the legacy `kOm` spelling for kiloohms.
+- Capture tracebacks from expected errors within their tests.
+
 ## 3.0 — 2026-12-01
 
 - Added the shop and delivery-service directory under Setup, with confirmed

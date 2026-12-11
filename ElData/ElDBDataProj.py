@@ -6,6 +6,52 @@ from ElConstants import PROJECT_TABLE_DEFAULT_WIDTH, PROJECT_TABLE_PROPORTION_TO
 logger = ElCommon.setLogger(__name__)
 
 
+def componentTableStates(factory, project_id):
+    """Read confirmed links, stock shortages, orders and reservations for a project-table model.
+
+    @param factory [DBFactory] Active catalog; project_id [int, None] Imported project identity.
+    @return [dict] Raw state maps; an empty selection supplies empty maps without querying SQLite.
+    """
+    if project_id is None:
+        return dict(matches={}, shortages={}, reserved=set(), ordered=set())
+    return dict(matches=factory.scheme.loadProjectMatches(project_id),
+                shortages=factory.scheme.projectOrderQuantities(project_id),
+                reserved=factory.scheme.reservedProjectComponents(project_id),
+                ordered=factory.scheme.orderedProjectComponents(project_id))
+
+
+def componentTableData(factory, project_id):
+    """Load raw imported rows and current state for the component-table model.
+
+    @param factory [DBFactory] Active catalog; project_id [int, None] Selected project identity.
+    @return [dict] Component dictionaries plus link, shortage, order and reservation maps.
+    """
+    result = componentTableStates(factory, project_id)
+    result['components'] = list(factory.scheme.loadProjectComponents(project_id).values()) if project_id is not None else []
+    logger.debug('Project table data loaded: project=%s rows=%s', project_id, len(result['components']))
+    return result
+
+
+def componentMatchingRows(factory, project_id):
+    """Read the current unreserved component set for an explicit matching pass.
+
+    @param factory [DBFactory] Active catalog; project_id [int] Captured project identity.
+    @return [list[dict]] Active matching inputs excluding ignored and reserved positions.
+    """
+    reserved = factory.scheme.reservedProjectComponents(project_id)
+    return [row for row in factory.scheme.loadProjectComponents(project_id).values()
+            if not row['ignored'] and row['id'] not in reserved]
+
+
+def setComponentMatch(factory, component_id, part_id):
+    """Save a table position's confirmed catalog link.
+
+    @param factory [DBFactory]; component_id [int]; part_id [int, None] None clears the link.
+    @return [None] Reconcile existing reservation membership through the schema layer.
+    """
+    factory.scheme.setProjectMatch(component_id, part_id)
+
+
 def columnWidths(factory, table_name):
     """Read saved column shares or fixed widths. @param factory [DBFactory]; table_name [str] table identifier."""
     return factory.scheme.loadProjectColumnWidths(table_name)
@@ -14,7 +60,6 @@ def columnWidths(factory, table_name):
 def saveColumnWidths(factory, table_name, widths):
     """Save user widths. @param factory [DBFactory]; table_name [str]; widths [dict[str,int]] positive shares or fixed pixels."""
     factory.scheme.saveProjectColumnWidths(table_name, widths)
-
 
 
 def columnProportions(widths, previous, fields):
@@ -132,7 +177,7 @@ def takePreviousComponent(previous, row):
 
 
 def saveAutomaticMatches(factory, project_id, results):
-    """Save one complete matching snapshot through the schema layer.
+    """Save one complete unreserved-position matching snapshot through the schema layer.
 
     @param factory [DBFactory] Catalog used for this pass.
     @param project_id [int] Imported project identity.
@@ -173,9 +218,46 @@ def setProjectReserved(factory, project_id, reserved):
     factory.scheme.setProjectReserved(project_id, reserved)
 
 
+def reservedComponents(factory, project_id):
+    """Read the matched positions actually included in a project's stock reservation.
+
+    @param factory [DBFactory] Active catalog; project_id [int] Imported project identity.
+    @return [set[int]] Reserved confirmed component identities, excluding unmatched demand snapshots.
+    """
+    return factory.scheme.reservedProjectComponents(project_id)
+
+
+def projectFullyReserved(factory, project_id):
+    """Read whether all eligible confirmed positions are reserved.
+
+    @param factory [DBFactory] Active catalog; project_id [int] Imported project.
+    @return [bool] True enables release-all; False enables reserve-all.
+    """
+    return factory.scheme.projectFullyReserved(project_id)
+
+
+def setComponentReserved(factory, component_id, reserved):
+    """Change one matched component's stock reservation.
+
+    @param factory [DBFactory] Active catalog; component_id [int] Imported position.
+    @param reserved [bool] True reserves this position, False releases it.
+    @return [None] Persist the change atomically through the schema layer.
+    """
+    factory.scheme.setProjectComponentReserved(component_id, reserved)
+
+
 def setComponentIgnored(factory, component_id, ignored):
     """Set a project's local ignore flag. @param factory [DBFactory]; component_id [int]; ignored [bool]."""
     factory.scheme.setProjectComponentIgnored(component_id, ignored)
+
+
+def setComponentDnp(factory, component_id, dnp):
+    """Persist a manual local DNP edit through the schema layer.
+
+    @param factory [DBFactory] Active catalog; component_id [int] Imported position; dnp [bool] DNP flag.
+    @return [None] Reconcile existing reservation membership without automatically adding the edited row.
+    """
+    factory.scheme.setProjectComponentDnp(component_id, dnp)
 
 
 def groupedPurchases(factory):
@@ -207,33 +289,3 @@ def groupedPurchases(factory):
     logger.debug('Grouped purchases: groups=%s quantity=%s', len(result),
                  sum(row['quantity'] for row in result))
     return result
-
-
-def createPurchasePart(factory, purchase, type_id, values):
-    """Validate a draft, calculate reduced SI fields and atomically create/link one stock card.
-
-    @param factory [DBFactory] Active catalog.
-    @param purchase [dict] Grouped purchase with unchanged source snapshots.
-    @param type_id [int] Destination catalog section.
-    @param values [dict[str, object]] Pending fields; original value/unit scale is retained.
-    @return [int] Created stock identity. @raise [ValueError] Missing section, keys or invalid values.
-    """
-    from ElConstants import CATALOG_READONLY_FIELDS
-    from ElData import ElDBDataParts
-    from ElData.ElDBDataUnits import UnitsDataStore
-    paths = ElDBDataParts.sectionPaths(factory)
-    if type_id not in paths:
-        raise ValueError('Select a catalog section')
-    # Hidden nominal columns still retain the source scale; explicit draft edits take precedence.
-    values = {**ElDBDataParts.purchaseNominal(factory, purchase, type_id), **values}
-    values = {field: ElDBDataParts.catalogFieldValue(field, value) for field, value in values.items()
-              if field in ElDBDataParts.ELEMENT_FLD_NAMES and field not in CATALOG_READONLY_FIELDS}
-    for header in ElDBDataParts.visibleHeaders(factory, type_id):
-        if header['is_key'] and (values.get(header['field_name']) is None or
-                                 not str(values.get(header['field_name'], '')).strip()):
-            raise ValueError('Key field values are required.')
-    values['present'] = False
-    values.setdefault('part_num', '')
-    values.setdefault('quantity', 0)
-    values = UnitsDataStore(factory.scheme).normalizePart(dict(values, type_id=type_id))
-    return factory.scheme.createPurchasePart(type_id, values, purchase['sources'])

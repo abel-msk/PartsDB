@@ -67,6 +67,21 @@ class CatalogSiEditingTests(unittest.TestCase):
         loaded=self.factory.scheme.loadPart(part.id)
         self.assertIsNone(loaded[ELEMENT_FLD_NAMES.index('reduced_val')])
 
+    def test_legacy_kiloohm_spelling_recalculates_on_save(self):
+        """Recover the reduced value when an existing kOm resistor is edited.
+
+        @return [None] Verify the saved base-unit nominal and original unit spelling.
+        """
+        section = self.factory.appendType('Resistors', None, 3)
+        part = self.factory.createPart(section, {'value': 51, 'units': 'kOm'})
+        self.assertEqual(part['reduced_val'], 51000)
+        part['value'] = 52.0
+        part.save()
+        loaded = dict(zip(ELEMENT_FLD_NAMES, self.factory.scheme.loadPart(part.id)))
+        self.assertEqual(loaded['units'], 'kOm')
+        self.assertEqual(loaded['reduced_val'], 52000)
+        self.assertEqual(loaded['reduced_val_units'], 'R')
+
     def test_unit_combo_contains_only_its_dimension_and_has_text_fallback(self):
         """Offer a base unit and every multiplier only for sections with assigned SI units.
 

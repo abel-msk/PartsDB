@@ -259,7 +259,7 @@ class HeaderEditDialog(TranslatedDialogMixin, QDialog):
         self.tableView.horizontalHeader().setVisible(True)
 
         self.header: QHeaderView = self.ui.headersTbl.horizontalHeader()
-        self.header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch)
+        # self.header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch)
         self.header.setStretchLastSection(True)
         self.ui.headersTbl.setHorizontalHeader(self.header)
 

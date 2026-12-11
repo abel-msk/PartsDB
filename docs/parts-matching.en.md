@@ -31,9 +31,9 @@ the mounting types are compatible.
 1. Select an imported project on the **Projects** tab.
 2. Click **Auto Link Part**. Importing or opening a project does not start matching.
    The log shows progress and candidates, or **No match**, for each component group.
-3. Wait for completion and review the results. Green `YES` means a confirmed
+3. Wait for completion and review the results. Green `Found` means a confirmed
    link saved in the database. Amber `Candidates: N` means search results that
-   have not been saved. Red `NO` means neither a saved link nor candidates exist.
+   have not been saved. Red `Not Found` means neither a saved link nor candidates exist.
 4. Click **Save** in the log. Only unique matches for components without an
    existing confirmed link are saved. If several candidates were found, none
    is selected automatically. Existing links are preserved. The log closes
@@ -41,6 +41,33 @@ the mounting types are compatible.
 5. Use [manual selection in the right panel](#manual-matching-in-the-right-panel)
    for the remaining components. **Used Parts** contains every position, including
    rows without candidates or a confirmed link. Use the Status column to identify them.
+
+The component table uses `ProjectPartsModel` in `ElProjectPartsModel.py` for loading,
+editing DNP, status colors and translations. DNP displays Yes/No or Да/Нет while
+keeping a raw boolean. [Model and translations](catalog-keys-and-layout.en.md#component-table-model-and-translations).
+
+
+After explicit reservation, sufficiently stocked confirmed links show dark-green
+`Reserved` (`#006400`). Matched shortages stay blue `Not enough`; unmatched positions
+do not enter stock reservations. [Reservation rules](project-reservations.en.md).
+
+DNP and unmounted positions show grey `Not Used`. Use the row menu's **Clear DNP**
+command to clear the local flag, then reserve the position explicitly.
+**Release project reservations** also clears individually created reservations.
+
+
+Matching remains available after full or partial reservation and processes only
+unreserved positions. Right-click a matched row to reserve/release just that position;
+the project button reserves all remaining matched positions. New matches are not
+reserved automatically. [Details](project-reservations.en.md#per-position-reservation-and-continued-matching).
+
+
+Stock quantity is compared during matching-result refresh. Confirmed links show
+green `Found` when available stock covers the position, or blue `Not enough`
+when there is a shortage. Other reservations reduce available stock; the position's own
+reservation is excluded. Red `Not Found` means no link or candidates. All status captions follow the selected interface language. Unsaved candidates retain their
+amber candidate count; Ordered and Ignored keep their existing precedence.
+
 
 **Cancel** closes the log without saving links and stops the search if it is
 still running. Candidates remain in memory; unsaved results are lost when the
@@ -171,9 +198,9 @@ catalog card ID order. The data class is defined in
 - `key_text`: the first matching key column's text in configured order.
 - `matched_fields`: names of the matching key columns.
 
-The leftmost **Status** column in the sole `prj_parts_all` (**Used Parts**) table displays plain colored text: green `YES` for a saved link,
-amber `Candidates: N` for unsaved results and red `NO` when neither exists.
-The `on_board` column remains hidden. `NO` rows stay in the same table.
+The leftmost **Status** column in the sole `prj_parts_all` (**Used Parts**) table displays plain colored text: green `Found` for a saved link with sufficient stock, blue `Not enough` for a shortage,
+amber `Candidates: N` for unsaved results and red `Not Found` when neither exists.
+The `on_board` column remains hidden. `Not Found` rows stay in the same table.
 Selecting any cell in a row updates the right panel without saving a link.
 
 The first candidate's or confirmed card's `key_text` is available in the status
@@ -233,10 +260,10 @@ the dropdown and caption are hidden while the component table remains visible.
 
 Displaying a candidate does not confirm the link. Clicking **Link** writes the
 link to `PROJECT_COMPONENT_MATCHES`, clears the review flag, updates the component
-table and keeps the component selected. The catalog stock quantity remains unchanged. For an already reserved project,
+table and keeps the component selected. The catalog stock quantity remains unchanged. For an already reserved position,
 Link atomically reconciles its reservation and purchases: sufficient available
 stock removes the position from purchases, while a shortage remains as purchase
-demand. Catalog and purchase views refresh immediately. For an unreserved project,
+demand. Catalog and purchase views refresh immediately. For an unreserved position,
 the link is included when **Reserve parts** is subsequently clicked, just like
 a saved automatic match.
 Manual selection can link a card that the automatic algorithm did not find;
@@ -342,8 +369,8 @@ Searching alone does not create confirmed links: use **Save** in the log or
 
 A search can find several candidates for one component. These results appear
 as `Candidates: N` and remain in memory. **Save** persists only unique matches.
-After a restart, saved links remain green `YES`, while ambiguous unsaved results
-become `NO` until another search runs. This is not a lost saved link: choose
+After a restart, saved links retain `Found` / `Not enough`, while ambiguous unsaved results
+become `Not Found` until another search runs. This is not a lost saved link: choose
 a card manually and click **Link** for that component.
 
 ## Ignoring project positions

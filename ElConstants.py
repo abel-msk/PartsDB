@@ -13,8 +13,10 @@ LIST_FONT_DEFAULTS = {
 PROJECT_TABLE_FIELDS = ('stock_part', 'reference', 'kind', 'value_raw', 'footprint', 'quantity',
                         'on_board', 'dnp')
 PROJECT_ON_BOARD_COLUMN = PROJECT_TABLE_FIELDS.index('on_board')
+PROJECT_DNP_COLUMN = PROJECT_TABLE_FIELDS.index('dnp')
 PROJECT_TABLE_DEFAULT_WIDTH = 100
 PROJECT_TABLE_ALL = 'project_components'
+PROJECT_TABLE_ABSOLUTE_LAYOUT = 'project_components_absolute'
 
 # Reference editor columns and initial SI units; multiply converts to the base unit.
 UNIT_FIELDS = ('id', 'name', 'name_ru', 'marker', 'marker_ru', 'multiply', 'base_unit_id')
@@ -62,9 +64,19 @@ MATCHING_CONFIRMED_ROLE = Qt.ItemDataRole.UserRole + 6
 CATALOG_SORT_ROLE = Qt.ItemDataRole.UserRole + 7
 PROJECT_IGNORED_ROLE = Qt.ItemDataRole.UserRole + 8
 PROJECT_ORDERED_ROLE = Qt.ItemDataRole.UserRole + 9
+PROJECT_SHORTAGE_ROLE = Qt.ItemDataRole.UserRole + 10
+PROJECT_RESERVED_ROLE = Qt.ItemDataRole.UserRole + 11
+PROJECT_FIELD_VALUE_ROLE = Qt.ItemDataRole.UserRole + 12
+PROJECT_BOOLEAN_TRUE_VALUES = ('1', 'true', 'yes', 'да')
+PROJECT_BOOLEAN_FALSE_VALUES = ('0', 'false', 'no', 'нет')
+PROJECT_RESERVED_COLOR = '#006400'
+PROJECT_ORDERED_COLOR = '#2A562C'
 PROJECT_MATCHED_COLOR = '#008000'
+PROJECT_SHORTAGE_COLOR = '#0000ff'
 PROJECT_CANDIDATE_COLOR = '#a66a00'
 PROJECT_UNMATCHED_COLOR = '#d32f2f'
+PROJECT_IGNORED_COLOR = '#808080'
+PROJECT_NOT_USED_COLOR = '#808080'
 
 # Import aggregation preserves exact electrical identity and assembly flags.
 COMPONENT_GROUP_FIELDS = ('kind', 'value_raw', 'footprint', 'model', 'on_board', 'dnp')
@@ -83,7 +95,7 @@ BASIC_TYPE_ICON_NAMES = {
     'MOSFET': 'transistor FET.png', 'Potentiometer': 'Potentiometer2.png'}
 
 # Historical stock spelling: Russian мОм means megaohm in this inventory.
-CATALOG_UNIT_SPELLINGS = {'мОм': 'МОм'}
+CATALOG_UNIT_SPELLINGS = {'мОм': 'МОм', 'kOm': 'kOhm'}
 
 
 # Image-drop conversion and transport limits.
@@ -125,13 +137,6 @@ PURCHASE_KEY_SOURCE_FIELDS = {
 
 CATALOG_READONLY_FIELDS = ('id', 'type_id', 'created_at', 'modified_at')
 
-# Stable column identities for purchase-tab layouts; future order models use positions.
-PURCHASE_TABLE_COLUMNS = {
-    'purchase_tbl': ('model', 'value_raw', 'footprint', 'quantity', 'properties'),
-    'purch_part_tbl': ('field', 'value'),
-    'in_proj_tbl': ('project', 'quantity', 'reference'),
-}
-
 ORDER_TABLE_COLUMNS = {
     'cur_order_tbl': ('market_name', 'order_number', 'quantity', 'status', 'created_at'),
     'hist_order_tbl': ('market_name', 'order_number', 'quantity', 'status', 'created_at'),
@@ -150,25 +155,14 @@ ORDER_TABLE_STRETCH_FIELDS = {
 }
 
 
-# Columns that fill the remaining viewport width and are never persisted.
-PURCHASE_TABLE_STRETCH_FIELDS = {
-    'in_proj_tbl': 'project',
-    'purch_part_tbl': 'value',
-    'cur_order_tbl': 'order_number',
-}
-
-# Keep fixed order-table widths separate from earlier proportional preferences.
-PURCHASE_TABLE_FIXED_LAYOUTS = {
-    'cur_order_tbl': 'cur_order_tbl_fixed',
-}
+# Preserve the existing namespace for fixed order-table widths.
+ORDER_TABLE_FIXED_LAYOUTS = {'cur_order_tbl': 'cur_order_tbl_fixed'}
 
 # Qt logical pixels (points on macOS); proportional columns stop shrinking here.
 PROJECT_TABLE_MIN_CONTENT_WIDTH = 500
 # Unitless integer shares; the complete layout sums to this value.
 PROJECT_TABLE_PROPORTION_TOTAL = 1000000
 
-# Separate settings prevent proportional weights from being interpreted as pixel widths.
-PURCHASE_TABLE_ABSOLUTE_LAYOUT = 'purchase_tbl_absolute'
 
 # Persisted lifecycle key; user-facing captions are supplied by ElWindowTexts.
 ORDER_STATUS_IN_PROGRESS = 'in_progress'
@@ -193,8 +187,7 @@ CONFIG_BROWSER_PARAMS = 'browser_params'
 DEFAULT_BROWSER_PARAMS = '{url}'
 TEMPLATE_VARIABLE_PATTERN = r'[A-Za-z_][A-Za-z_0-9]*'
 
-# Main-window preference for the Purchases splitter; stored in the window section.
-CONFIG_PURCHASE_RIGHT_WIDTH = 'purchase_right_width'
+# Main-window preference for the Orders splitter.
 CONFIG_ORDER_RIGHT_WIDTH = 'order_right_width'
 
 # Original project value parsing for purchase drafts; preserve the selected SI prefix.

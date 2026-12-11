@@ -590,23 +590,30 @@ class _PartsTableModel(QtCore.QAbstractTableModel):
         @param order [Qt.SortOrder] order supplied by the caller.
         @return [object, None] Requested data or completion of the documented catalog operation.
         """
+        if not 0 <= column < PARTS_COLUMN_COUNT:
+            return
         columnName = DB_COLUMNS[column + 2]
         logger.debug("Sorting by field %s", columnName)
 
         def sort_func(Item):
+            """Produce a comparable key for the selected catalog field.
+
+            @param Item [Part] Catalog row to sort.
+            @return [str, int, float] Key in the field's display order.
+            """
             retval = Item[columnName]
             if ElDBScheme.PART_TBL_COLUMN_TYPES[columnName].strip() == "TEXT":
                 return "" if retval is None else str(retval)
             elif ElDBScheme.PART_TBL_COLUMN_TYPES[columnName].strip() == "INTEGER":
                 return 0 if retval is None or retval == '' else int(retval)
             elif ElDBScheme.PART_TBL_COLUMN_TYPES[columnName].strip() == "REAL":
-                return 0.0 if retval is None or retval == '' else float(str(retval).strip().replace(",", "."))
-            return retval
+                try:
+                    return float(str(retval).strip().replace(",", ".")) if retval else 0.0
+                except ValueError:
+                    return 0.0
+            return int(retval in (1, '1', 'True'))
 
-        if order == Qt.SortOrder.AscendingOrder:
-            self.parts.partsAr.sort(reverse=True, key=sort_func)
-        else:
-            self.parts.partsAr.sort(reverse=False, key=sort_func)
+        self.parts.partsAr.sort(reverse=order == Qt.SortOrder.DescendingOrder, key=sort_func)
 
         if logger.isEnabledFor(logging.DEBUG):
             logger.debug("Sorting result: %s", " | ".join(map(lambda p: str(p[columnName]), self.parts.partsAr)))
@@ -1015,6 +1022,7 @@ class TableView(QtCore.QObject):
         @param theType [Type] theType supplied by the caller.
         @return [object, None] Requested data or completion of the documented catalog operation.
         """
+        logger.debug('Loading catalog section: type_id=%s', theType.recId)
         self.searchMode = False
         self.timestamp = {}
         self.saveResize = False
@@ -1042,6 +1050,16 @@ class TableView(QtCore.QObject):
             # self.tableView.horizontalHeader().setSortIndicatorShown(True)
 
         self.applyColumnOrder()
+
+        sorted_column = next(
+            (column for column in range(PARTS_COLUMN_COUNT)
+             if self.headers[DB_COLUMNS[column + 2]]['sort']),
+            None,
+        )
+        if sorted_column is not None:
+            self.tableView.sortByColumn(sorted_column, Qt.SortOrder.AscendingOrder)
+        logger.debug('Catalog section loaded: type_id=%s rows=%s default_sort_column=%s',
+                     theType.recId, self.tableModel.rowCount(), sorted_column)
 
         #### Loop throw header section for set size
         # header.resizeSection(col, hdr_width)

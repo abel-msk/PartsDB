@@ -53,64 +53,67 @@ class ProjectReservationTests(unittest.TestCase):
                                       'FROM PROJECT_RESERVATIONS WHERE purchase_quantity>0 AND project_id=? ORDER BY component_id',
                                       (project_id,)).fetchall()
 
-    def test_create_purchase_card_links_every_project_and_normalizes_values(self):
-        """Create one absent card for all source positions while preserving reserved demand. @return [None] Verify expected failure handling."""
-        projects = [self.project([2], unmatched=True), self.project([3], unmatched=True)]
-        for project in projects:
-            self.scheme.setProjectReserved(project, True)
-        purchase = ElDBDataProj.groupedPurchases(self.factory)[0]
-        part_id = ElDBDataProj.createPurchasePart(self.factory, purchase, self.section.recId,
-            dict(part_num='Purchased', value='1,5', units='kR', quantity='', present=True))
-        part = self.factory.loadElementById(part_id)
-        self.assertEqual(part['value'], 1.5)
-        self.assertEqual(part['present'], 0)
-        self.assertEqual(part['quantity'], 0)
-        self.assertTrue(part['created_at'])
-        self.assertAlmostEqual(part['reduced_val'], 1500)
-        for project in projects:
-            self.assertTrue(self.scheme.projectReserved(project))
-            self.assertEqual({match['part_id'] for match in self.repo.matches(project).values()}, {part_id})
-        self.assertEqual(self.scheme.reservedQuantities(), {part_id: 5})
-        after = ElDBDataProj.groupedPurchases(self.factory)
-        self.assertEqual([(row['part_id'], row['quantity']) for row in after], [(part_id, 5)])
-        with self.assertLogs('ElData.ElDBScheme', level='ERROR'), \
-                self.assertRaisesRegex(ValueError, 'requirements changed'):
-            ElDBDataProj.createPurchasePart(self.factory, purchase, self.section.recId, {'part_num': 'duplicate', 'value': 1, 'units': 'kR'})
-        self.assertEqual(self.scheme.db.execute('SELECT COUNT(*) FROM PARTS').fetchone()[0], 2)
+    def test_project_release_includes_partial_manual_reservations_only_for_this_project(self):
+        """Release all selected-project rows regardless of how their reservations were created.
 
-    def test_purchase_card_creation_rolls_back_with_links_on_rebuild_failure(self):
-        """Keep no orphan card or partial links if recalculating a source project fails. @return [None] Verify expected failure handling."""
-        project = self.project([2], unmatched=True)
+        @return [None] Remove partial manual membership while retaining another project's stock reservation.
+        """
+        project = self.project([2, 3])
+        other = self.project([1])
+        first = self.repo.components(project)[0]['id']
+        self.scheme.setProjectComponentReserved(first, True)
+        self.scheme.setProjectReserved(other, True)
+        self.assertFalse(self.scheme.projectFullyReserved(project))
+        self.assertEqual(self.scheme.reservedQuantities(), {self.part.id: 3})
+        self.scheme.setProjectReserved(project, False)
+        self.assertEqual(self.scheme.reservedProjectComponents(project), set())
+        self.assertFalse(self.scheme.projectReserved(project))
+        self.assertEqual(self.scheme.reservedQuantities(), {self.part.id: 1})
+        self.assertTrue(self.scheme.projectReserved(other))
+
+    def test_manual_dnp_edit_reconciles_membership_without_reserving_on_clear(self):
+        """Apply DNP edits atomically and require explicit reservation after re-enabling a position.
+
+        @return [None] Preserve unrelated rows and confirmed stock links across flag changes.
+        """
+        project = self.project([2, 3])
+        first, second = [row['id'] for row in self.repo.components(project)]
         self.scheme.setProjectReserved(project, True)
-        purchase = ElDBDataProj.groupedPurchases(self.factory)[0]
+        self.scheme.setProjectComponentDnp(first, True)
+        self.assertEqual(self.scheme.reservedProjectComponents(project), {second})
+        self.assertEqual(self.scheme.reservedQuantities(), {self.part.id: 3})
+        self.scheme.setProjectComponentDnp(first, False)
+        self.assertEqual(self.scheme.reservedProjectComponents(project), {second})
+        self.assertIn(first, self.repo.matches(project))
+        self.scheme.setProjectComponentReserved(first, True)
+        self.assertEqual(self.scheme.reservedQuantities(), {self.part.id: 5})
+
+    def test_row_reservation_preserves_scope_and_rejects_unmatched_positions(self):
+        """Persist one row without reserving later links or changing another project's membership.
+
+        @return [None] Reopen partial membership and roll back invalid unmatched reservation attempts.
+        """
+        project = self.project([2, 3], unmatched=True)
+        ids = [row['id'] for row in self.repo.components(project)]
+        self.repo.set_match(ids[0], self.part.id)
+        self.scheme.setProjectComponentReserved(ids[0], True)
         before = list(self.scheme.db.conn.iterdump())
-        with mock.patch.object(self.scheme, '_storeProjectReservation', side_effect=RuntimeError('purchase rebuild failed')):
-            with self.assertLogs('ElData.ElDBScheme', level='ERROR'), \
-                    self.assertRaisesRegex(RuntimeError, 'purchase rebuild failed'):
-                ElDBDataProj.createPurchasePart(self.factory, purchase, self.section.recId, {'part_num': 'new', 'value': 1, 'units': 'kR'})
+        with self.assertLogs('ElData.ElDBScheme', level='ERROR'), self.assertRaises(ValueError):
+            self.scheme.setProjectComponentReserved(ids[1], True)
         self.assertEqual(list(self.scheme.db.conn.iterdump()), before)
-        self.assertFalse(self.repo.matches(project))
-
-    def test_purchase_creation_rejects_changed_or_ignored_sources_and_bad_values(self):
-        """Reject stale drafts and numeric errors before creating any stock card. @return [None] Verify expected failure handling."""
-        project = self.project([2], unmatched=True)
+        self.repo.set_match(ids[1], self.part.id)
+        self.assertEqual(self.scheme.reservedProjectComponents(project), {ids[0]})
+        self.assertEqual(self.scheme.reservedQuantities(), {self.part.id: 2})
+        self.assertFalse(self.scheme.projectFullyReserved(project))
+        reopened = DBFactory(self.path)
+        self.addCleanup(reopened.disconnect)
+        self.assertEqual(reopened.scheme.reservedProjectComponents(project), {ids[0]})
         self.scheme.setProjectReserved(project, True)
-        purchase = ElDBDataProj.groupedPurchases(self.factory)[0]
-        with self.assertRaises(ValueError):
-            ElDBDataProj.createPurchasePart(self.factory, purchase, self.section.recId,
-                                            {'part_num': 'bad', 'value': 'not a number'})
-        unit_header = self.section.refreshHeaders()['units']
-        unit_header['is_key'] = True
-        unit_header['hidden'] = False
-        unit_header.save()
-        with self.assertRaisesRegex(ValueError, 'Key field'):
-            ElDBDataProj.createPurchasePart(self.factory, purchase, self.section.recId,
-                                            {'part_num': 'blank units', 'value': 1, 'units': '   '})
-        self.scheme.setProjectComponentIgnored(self.repo.components(project)[0]['id'], True)
-        with self.assertLogs('ElData.ElDBScheme', level='ERROR'), \
-                self.assertRaisesRegex(ValueError, 'requirements changed'):
-            ElDBDataProj.createPurchasePart(self.factory, purchase, self.section.recId, {'part_num': 'stale', 'value': 1, 'units': 'kR'})
-        self.assertEqual(self.scheme.db.execute('SELECT COUNT(*) FROM PARTS').fetchone()[0], 1)
+        self.assertEqual(self.scheme.reservedProjectComponents(project), set(ids))
+        self.scheme.setProjectComponentReserved(ids[0], False)
+        self.assertEqual(self.scheme.reservedProjectComponents(project), {ids[1]})
+        self.assertEqual(self.scheme.reservedQuantities(), {self.part.id: 3})
+
 
     def test_unified_rows_include_covered_and_unmatched_demand(self):
         """Keep full demand and buy quantities independently, with NULL links for unmatched rows."""
@@ -355,6 +358,8 @@ class ProjectReservationTests(unittest.TestCase):
         self.scheme.setProjectReserved(project, True)
         self.repo.set_match(component, self.part.id)
         self.assertTrue(self.scheme.projectReserved(project))
+        self.assertEqual(self.scheme.reservedQuantities(), {})
+        self.scheme.setProjectComponentReserved(component, True)
         self.assertEqual(self.scheme.reservedQuantities(), {self.part.id: 3})
         self.assertEqual(self.purchases(project), [])
         other = self.factory.createPart(self.section, {'value': 2, 'quantity': 1})
@@ -375,9 +380,9 @@ class ProjectReservationTests(unittest.TestCase):
         before = self.purchases(project)
         store = self.scheme._storeProjectReservation
 
-        def fail_after_store(project_id, reserved):
+        def fail_after_store(project_id, reserved, component_ids=None):
             """Fail after rebuilding demand. @param project_id [int]; reserved [bool]. @raise [RuntimeError]."""
-            store(project_id, reserved)
+            store(project_id, reserved, component_ids=component_ids)
             raise RuntimeError('snapshot failure')
 
         with mock.patch.object(self.scheme, '_storeProjectReservation', side_effect=fail_after_store):

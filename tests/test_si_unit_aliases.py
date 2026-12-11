@@ -141,7 +141,7 @@ class SiUnitAliasesTests(unittest.TestCase):
         window = MainWindow(self.factory, config)
         self.addCleanup(window.close)
         self.addCleanup(window.languageManager.close)
-        self.assertEqual(window.projWindow.componentsModel.item(0, 0).text(), 'NO')
+        self.assertEqual(window.projWindow.componentsModel.item(0, 0).text(), 'Not Found')
 
         def save_alias(dialog):
             """Simulate confirming an edited alias through the real dialog save path.
@@ -166,7 +166,7 @@ class SiUnitAliasesTests(unittest.TestCase):
         self.assertEqual(window.projWindow.componentsModel.item(0, 0).text(), 'Candidates: 1')
         self.assertEqual(ProjectRepository(self.factory.scheme).matches(window.projWindow.project.id), {})
         window.projWindow.matchingLog.accept()
-        self.assertEqual(window.projWindow.componentsModel.item(0, 0).text(), 'YES')
+        self.assertEqual(window.projWindow.componentsModel.item(0, 0).text(), 'Not enough')
         self.assertEqual(window.projWindow.componentsModel.item(0, 0).data(MATCHING_LABEL_ROLE), '1.0')
 
     def test_v11_migration_rolls_back_table_seed_and_version_then_preserves_existing_units(self):

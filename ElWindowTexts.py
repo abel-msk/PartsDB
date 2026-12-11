@@ -47,21 +47,6 @@ def documentImportErrorText(message):
             'Unsupported document URL': translate('Documents', 'Unsupported document URL')}.get(message, message)
 
 
-def purchaseWindowTexts(window):
-    """Translate Purchases tab captions without changing pending input.
-
-    @param window [MainWindow] Form containing purchase widgets.
-    @return [None] Update labels only.
-    """
-    ui = window
-    ui.view.setTabText(ui.view.indexOf(ui.purchases_tab), translate("MainWindow", "Purchases"))
-    ui.label_9.setText(translate("MainWindow", "The parts need to be purchased"))
-    ui.save_part_cmd.setText(translate("MainWindow", "Save part to catalog"))
-    ui.start_order_cmd.setText(translate("Orders", "New order"))
-    ui.label_16.setText(translate("MainWindow", "Found in Projects"))
-    ui.label_14.setText(translate("MainWindow", "New part detail"))
-
-
 def orderWindowTexts(window):
     """Translate the separate Orders tab and its action buttons.
 
@@ -71,6 +56,7 @@ def orderWindowTexts(window):
     ui = window
     ui.view.setTabText(ui.view.indexOf(ui.orders_tab), translate("MainWindow", "Orders"))
     ui.view_order_cmd.setText(translate("MainWindow", "View order"))
+    ui.create_order_cmd.setText(translate("MainWindow", "Create Order"))
     ui.ord_proj_open_cmd.setText(translate('MainWindow', 'Open project'))
     ui.track_order_cmd.setText(translate("MainWindow", "Track delivery"))
     ui.order_complete_cmd.setText(translate("Orders", "Complete order"))
@@ -92,7 +78,7 @@ def projWindowTexts(window):
     ui.d_prj_open_cmd.setText(translate('MainWindow', 'Open App'))
     ui.order_part_cmd.setText(translate('MainWindow', 'Order part'))
     ui.d_prj_reload_cmd.setText(translate("MainWindow", "Reload Data"))
-    ui.label_15.setText(translate("MainWindow", "Project parts"))
+    # ui.label_15.setText(translate("MainWindow", "Project parts"))
     ui.label_13.setText(translate("MainWindow", "Reservation status"))
     ui.view.setTabText(ui.view.indexOf(ui.project_tab), translate("MainWindow", "Projects"))
     ui.label_2.setText(translate("MainWindow", "Last Import"))
@@ -221,8 +207,8 @@ def componentHeaders():
 
 
 def projectOrderedStatusText():
-    """Return the requested fixed project status. @return [str] Ordered in either UI language."""
-    return 'Ordered'
+    """Translate the ordered-position status. @return [str] Localized Ordered caption."""
+    return translate('ProjectParts', 'Ordered')
 
 
 def projectComponentHeaders():
@@ -488,47 +474,94 @@ def projectReservationStatusText(reserved):
             else translate('ProjectSelector', 'Not reserved'))
 
 
-def purchaseHeaders():
-    """Return localized purchase columns. @return [list[str]] Visible titles without IDs."""
-    return [translate('Purchases', 'Part / Model'), translate('Purchases', 'Value'),
-            translate('Purchases', 'Footprint'), translate('Purchases', 'Quantity to buy'),
-            translate('Purchases', 'Additional parameters')]
-
-
-def purchaseProjectHeaders():
-    """Return project breakdown titles. @return [list[str]] Project, quantity to buy and reference."""
-    return [translate('Purchases', 'Project'), translate('Purchases', 'Quantity to buy'),
-            translate('PluginWorkflow', 'Reference')]
-
-
 def orderedProjectPartHeaders():
     """Translate ordered project positions. @return [list[str]] Keys, quantity and designators."""
-    return [translate('Purchases', 'Part / Model'), translate('Purchases', 'Value'),
-            translate('Purchases', 'Footprint'), translate('PluginWorkflow', 'Quantity'),
+    return [translate('Orders', 'Part / Model'), translate('Orders', 'Value'),
+            translate('Orders', 'Footprint'), translate('PluginWorkflow', 'Quantity'),
             translate('PluginWorkflow', 'Reference')]
 
 
-def purchasePropertyHeaders():
-    """Return the purchase property table titles. @return [list[str]] Field name and value."""
-    return [translate('PartsDB', 'Field'), translate('Purchases', 'Value')]
+def projectStockStatusText(found, shortage):
+    """Translate stock matching states for the project component model.
 
-
-def purchaseSectionText():
-    """Name the editable section row. @return [str] Localized section label."""
-    return translate('Purchases', 'Section')
-
-
-def purchaseSaveErrorText(error):
-    """Translate expected draft validation errors, retaining unexpected failure details.
-
-    @param error [Exception] Save failure. @return [str] User-facing explanation.
+    @param found [bool] Confirmed catalog link; shortage [int, None] Current missing quantity.
+    @return [str] Found, Not Found or Not enough.
     """
-    messages = {
-        'Key field values are required.': translate('Purchases', 'Fill in all key fields.'),
-        'Select a catalog section': translate('Purchases', 'Select a catalog section.'),
-        'Purchase requirements changed; refresh the list': translate('Purchases', 'Purchase requirements changed; refresh the list.'),
-    }
-    return messages.get(str(error), translate('Purchases', 'Could not save the part: {}').format(str(error)))
+    return (translate('ProjectParts', 'Not Found') if not found else
+            translate('ProjectParts', 'Not enough') if shortage else translate('ProjectParts', 'Found'))
+
+
+def projectReservedStatusText():
+    """Translate the reserved-position status.
+
+    @return [str] Localized Reserved caption.
+    """
+    return translate('ProjectParts', 'Reserved')
+
+
+def projectComponentReservationText(reserved):
+    """Name the per-position context action. @param reserved [bool] Current row membership.
+
+    @return [str] Localized reserve/release command for one position.
+    """
+    return translate('ProjectSelector', 'Release reservation') if reserved else translate('ProjectSelector', 'Reserve part')
+
+
+def projectReservationErrorTexts(message):
+    """Format reservation failures. @param message [str] Diagnostic. @return [tuple[str, str]] Title and details."""
+    return translate('ProjectSelector', 'Reservation error'), str(message)
+
+
+def projectNotUsedStatusText():
+    """Translate unused positions. @return [str] Localized Not Used caption."""
+    return translate('ProjectParts', 'Not Used')
+
+
+def projectBooleanText(value):
+    """Translate a project-table boolean without changing its stored value.
+
+    @param value [bool] Raw flag. @return [str] Localized Yes or No.
+    """
+    return translate('ProjectParts', 'Yes') if value else translate('ProjectParts', 'No')
+
+
+def projectCandidateStatusText(count):
+    """Translate the unsaved-candidate count. @param count [int] Nonnegative count. @return [str] Caption."""
+    return translate('PluginWorkflow', 'Candidates: {}').format(count)
+
+
+def projectClearDnpText():
+    """Name the manual DNP removal command. @return [str] Localized menu caption."""
+    return translate('ProjectSelector', 'Clear DNP')
+
+
+def projectDnpErrorTexts(message):
+    """Format manual DNP failures. @param message [str]. @return [tuple[str, str]] Title and diagnostic."""
+    return translate('ProjectSelector', 'Could not change DNP'), str(message)
+
+
+def projectReleaseAllReservationsText():
+    """Name the project-wide release action. @return [str] Localized menu caption."""
+    return translate('ProjectSelector', 'Release project reservations')
+
+
+def orderStockWarningTexts():
+    """Warn before creating an order for a linked part already present in stock.
+
+    @return [tuple[str, str]] Localized warning title and confirmation question.
+    """
+    return (translate('Orders', 'Part already in stock'),
+            translate('Orders', 'This part is already in stock. Continue creating an order?'))
+
+
+def orderPropertyHeaders():
+    """Return the order property table titles. @return [list[str]] Field name and value."""
+    return [translate('PartsDB', 'Field'), translate('Orders', 'Value')]
+
+
+def orderSectionText():
+    """Name the editable section row. @return [str] Localized section label."""
+    return translate('Orders', 'Section')
 
 
 def marketsDialogTexts(window):
@@ -596,6 +629,26 @@ def orderDialogTexts(window):
     dialogButtonTexts(window.ui.buttons)
 
 
+def manualOrderDialogTexts(window):
+    """Translate the manual order form and its current catalog key labels.
+
+    @param window [ManualOrderDialog] Initialized section and order form.
+    @return [None] Preserve current selections and input.
+    """
+    from ElTranslations import defaultHeaderText
+    ui = window.ui
+    window.setWindowTitle(translate('Orders', 'New order'))
+    ui.label.setText(orderSectionText())
+    ui.label_4.setText(translate('Orders', 'Shop'))
+    ui.label_3.setText(translate('Orders', 'Order number'))
+    ui.shop_name.setToolTip(translate('Orders', 'Add a shop in Setup → Shops before creating an order.')
+                            if not ui.shop_name.count() else '')
+    dialogButtonTexts(ui.buttonBox)
+    for header in window.headers:
+        field = header['field_name']
+        window.labels[field].setText(defaultHeaderText(header, field))
+
+
 def orderHeaders():
     """Return every public order column, omitting internal record and shop IDs.
 
@@ -609,6 +662,14 @@ def orderHeaders():
 def orderQuantityText():
     """Name the total order quantity. @return [str] Localized quantity caption."""
     return translate('Orders', 'Order quantity')
+
+
+def orderTrackingNumberText():
+    """Return the localized tracking number caption.
+
+    @return [str] Caption for the editable order property.
+    """
+    return translate('Orders', 'Tracking number')
 
 
 def orderStatusText(status):
@@ -641,8 +702,8 @@ def orderErrorText(message):
             'Order is already closed': translate('Orders', 'Order is already closed'),
             'Order changed; refresh the list': translate('Orders', 'Order changed; refresh the list'),
             'Order no longer exists': translate('Orders', 'Order no longer exists'),
-            'Select a catalog section': translate('Purchases', 'Select a catalog section.'),
-            'Key field values are required.': translate('Purchases', 'Fill in all key fields.'),
+            'Select a catalog section': translate('Orders', 'Select a catalog section.'),
+            'Key field values are required.': translate('Orders', 'Fill in all key fields.'),
             'Order quantity must be a positive integer': translate('Orders', 'Order quantity must be a positive integer'),
             'Order number must not be empty': translate('Orders', 'Order number must not be empty')}.get(message, message)
 

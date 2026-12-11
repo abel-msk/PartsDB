@@ -326,14 +326,41 @@ in `Qt.UserRole`; all candidate IDs are stored in `MATCHING_CANDIDATES_ROLE`.
 Complete results are held in `ProjWindow.matchingCandidates`, keyed by the
 project component ID.
 
-In the sole `prj_parts_all` table, **Status** (the leftmost column) shows green `YES`
-for a confirmed link, amber `Candidates: N` for unsaved candidates, and red
-`NO` when neither exists. Ignored positions are disabled and have an **Ignored**
-status. Every position, including `NO` rows, stays in this table.
+In the sole `prj_parts_all` table, **Status** (the leftmost column) shows green `Found`
+for a confirmed link with sufficient stock, blue `Not enough` for a shortage, amber `Candidates: N` for unsaved candidates, and red
+`Not Found` when neither exists. Ignored positions are disabled and have an **Ignored**
+status. Every position, including `Not Found` rows, stays in this table.
 The tooltip contains the confirmed card's `key_text`, otherwise the first
 candidate's key text, also stored in `MATCHING_LABEL_ROLE`.
 Status is plain colored text. Selecting a row updates the right-panel selectors
 for that component without saving a link.
+
+The component table uses `ProjectPartsModel` in `ElProjectPartsModel.py` for loading,
+editing DNP, status colors and translations. DNP displays Yes/No or Да/Нет while
+keeping a raw boolean. [Model and translations](catalog-keys-and-layout.en.md#component-table-model-and-translations).
+
+
+After explicit reservation, sufficiently stocked confirmed links show dark-green
+`Reserved` (`#006400`). Matched shortages stay blue `Not enough`; unmatched positions
+do not enter stock reservations. [Reservation rules](project-reservations.en.md).
+
+DNP and unmounted positions show grey `Not Used`. Use the row menu's **Clear DNP**
+command to clear the local flag, then reserve the position explicitly.
+**Release project reservations** also clears individually created reservations.
+
+
+Matching remains available after full or partial reservation and processes only
+unreserved positions. Right-click a matched row to reserve/release just that position;
+the project button reserves all remaining matched positions. New matches are not
+reserved automatically. [Details](project-reservations.en.md#per-position-reservation-and-continued-matching).
+
+
+Stock quantity is compared during matching-result refresh. Confirmed links show
+green `Found` when available stock covers the position, or blue `Not enough`
+when there is a shortage. Other reservations reduce available stock; the position's own
+reservation is excluded. Red `Not Found` means no link or candidates. All status captions follow the selected interface language. Unsaved candidates retain their
+amber candidate count; Ordered and Ignored keep their existing precedence.
+
 
 Candidates remain in memory and are recalculated only by **Auto Link Part**.
 `ElLogWnd` shows progress and a result for every group. Searching does not

@@ -20,9 +20,9 @@ from ElConfig import ElConfig
 from ElData.ElDBDataMarkets import MarketsDataStore
 from ElData.ElDBDataOrders import OrdersDataStore
 from ElData.ElDBScheme import DBFactory, DB_VERSION, _migrate_to_17, _migrate_to_19, _migrate_to_20, _migrate_to_21
-from ElOrderDialog import OrderDialog
+from ElOrderDialog import ManualOrderDialog, OrderDialog
 from ElParts import Ui_MainWindow
-from ElPurchaseWindow import PurchaseWindow
+from ElOrderProcessing import OrderProcessing
 from ElTranslations import translate
 from tests.qt_support import application
 
@@ -52,9 +52,9 @@ class OrdersTests(unittest.TestCase):
         self.store = OrdersDataStore(self.factory.scheme)
 
     def controller(self):
-        """Build the order controller through the generated purchase page.
+        """Build the standalone order controller from the generated form.
 
-        @return [OrderProcessing] Order controller with its owning purchase window registered for cleanup.
+        @return [OrderProcessing] Independent order controller with window cleanup.
         """
         window = QMainWindow()
         ui = Ui_MainWindow()
@@ -62,23 +62,154 @@ class OrdersTests(unittest.TestCase):
         for name, widget in vars(ui).items():
             setattr(window, name, widget)
         self.addCleanup(window.close)
-        window.purchaseWindow = PurchaseWindow(self.factory, window)
-        return window.purchaseWindow.ordersUi
+        from types import SimpleNamespace
+        from PyQt6.QtGui import QStandardItem, QStandardItemModel
+        from ElPluginMgr.repository import ProjectRepository
+        from ElPartsPluginApi.importers import ImportedComponent, ImportedProject
+        repository = ProjectRepository(self.factory.scheme)
+        project_id = repository.save(ImportedProject('Order source', components=[
+            ImportedComponent('order-source', 'R1', value_raw='Order part')]),
+            'test', 'file:///tmp/order-source')
+        component_id = repository.components(project_id)[0]['id']
+        model = QStandardItemModel(window.prj_parts_all)
+        item = QStandardItem('Order part')
+        item.setData(component_id, Qt.ItemDataRole.UserRole)
+        model.appendRow(item)
+        window.prj_parts_all.setModel(model)
+        window.prj_parts_all.setCurrentIndex(model.index(0, 0))
+        window.projWindow = SimpleNamespace(project=SimpleNamespace(id=project_id),
+            sectionSelector=SimpleNamespace(currentTypeId=None))
+        return OrderProcessing(self.factory, window)
 
-    def test_saved_designer_form_initializes_purchase_and_order_controllers(self):
+    def test_icon_delegate_ignores_events_after_attributes_are_cleared(self):
+        """Keep late viewport notifications safe while Python collects an order controller.
+
+        @return [None] Ignore unrelated events when drop callback attributes are already gone.
+        """
+        from PyQt6.QtCore import QEvent
+        controller = self.controller()
+        delegate = controller.partDelegate
+        column, callback = delegate.dropColumn, delegate.onDrop
+        try:
+            del delegate.dropColumn
+            del delegate.onDrop
+            self.assertFalse(delegate.eventFilter(controller.ui.ordered_detail_tbl.viewport(),
+                QEvent(QEvent.Type.User)))
+        finally:
+            delegate.dropColumn, delegate.onDrop = column, callback
+
+    def test_zero_calculated_quantity_is_visible_and_requires_positive_input(self):
+        """Display zero shortage without silently replacing it with one orderable part.
+
+        @return [None] Enable saving after positive input only when a shop exists.
+        """
+        dialog = OrderDialog(self.factory.scheme, quantity=0)
+        self.addCleanup(dialog.close)
+        ok = dialog.ui.buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self.assertEqual(dialog.ui.quantity.value(), 0)
+        self.assertFalse(ok.isEnabled())
+        dialog.ui.quantity.setValue(3)
+        self.assertTrue(ok.isEnabled())
+        dialog.ui.quantity.setValue(0)
+        self.assertFalse(ok.isEnabled())
+
+    def test_saved_designer_form_initializes_order_controller(self):
         """Load the saved Designer source to catch renamed or missing controller widgets.
 
-        @return [None] Initialize both controllers from .ui independently of generated Python.
+        @return [None] Initialize the standalone order controller from .ui independently of generated Python.
         """
         from PyQt6 import uic
         window = uic.loadUi(str(Path(__file__).resolve().parents[1] / 'qt' / 'ElPartsMain.ui'))
         self.addCleanup(window.close)
-        controller = PurchaseWindow(self.factory, window)
-        self.assertIs(window.purchase_tbl.model(), controller.purchaseModel)
-        self.assertIs(window.cur_order_tbl.model(), controller.ordersUi.ordersModel)
-        self.assertNotIn('order_detail_tbl', controller.ordersUi.layouts)
-        self.assertTrue(window.purchases_tab.isAncestorOf(window.save_part_cmd))
+        controller = OrderProcessing(self.factory, window)
+        self.assertIs(window.cur_order_tbl.model(), controller.ordersModel)
+        self.assertNotIn('order_detail_tbl', controller.layouts)
         self.assertTrue(window.orders_tab.isAncestorOf(window.order_splitter))
+
+    def test_create_order_button_uses_nested_section_keys_and_si_units(self):
+        """Create a manual order through the Orders button using a dynamic SI key row."""
+        root = self.factory.appendType('Components', None)
+        section = self.factory.appendType('Resistors', root, 3)
+        headers = section.getHeaders()
+        for field, position, caption in (('value', 1, 'Resistance'), ('units', 2, 'Resistance unit')):
+            header = headers[field]
+            header['is_key'] = True
+            header['position'] = position
+            header['display'] = caption
+            header.save()
+        controller = self.controller()
+
+        def fill_order(dialog):
+            """Choose the nested section, enter its key and save the order.
+
+            @param dialog [ManualOrderDialog] Modal form opened by the button.
+            @return [int] Qt dialog result.
+            """
+            from ElCommonUI import SiUnitComboBox
+            combo = dialog.ui.part_type
+            index = combo.findText('Components/Resistors')
+            self.assertGreaterEqual(index, 0)
+            combo.setCurrentIndex(index)
+            self.assertEqual(dialog.ui.l1.text(), 'Resistance')
+            self.assertIs(dialog.editors['value'], dialog.ui.p1)
+            unit = dialog.editors['units']
+            self.assertIsInstance(unit, SiUnitComboBox)
+            self.assertEqual(dialog.labels['units'].text(), 'Resistance unit')
+            self.assertIs(dialog.ui.keyLayout.itemAtPosition(1, 1).widget(), unit)
+            self.assertEqual(unit.findData('F'), -1)
+            dialog.ui.p1.setText('470')
+            unit.selectValue('кОм')
+            dialog.ui.order_id.setText('MANUAL-470K')
+            dialog.accept()
+            return dialog.result()
+
+        with patch.object(ManualOrderDialog, 'exec', fill_order):
+            controller.ui.create_order_cmd.click()
+
+        order, = self.store.orders()
+        data = json.loads(order['part_data'])
+        self.assertEqual(order['order_number'], 'MANUAL-470K')
+        self.assertEqual(data['type_id'], section.recId)
+        self.assertEqual(data['value'], 470)
+        self.assertEqual(data['reduced_val'], 470000)
+        self.assertEqual(controller.selectedOrder['id'], order['id'])
+
+    def test_switching_manual_order_section_replaces_key_rows_and_editor_types(self):
+        """Switch between one text key and two keys with a first-row SI selector."""
+        from ElCommonUI import SiUnitComboBox
+
+        root = self.factory.appendType('Components', None)
+        root_header = root.getHeaders()['part_num']
+        root_header['display'] = 'Part identifier'
+        root_header.save()
+        section = self.factory.appendType('Resistors', None, 3)
+        headers = section.getHeaders()
+        for field, position, caption in (('units', 0, 'Unit'), ('value', 1, 'Resistance')):
+            header = headers[field]
+            header['is_key'] = True
+            header['position'] = position
+            header['display'] = caption
+            header.save()
+
+        dialog = ManualOrderDialog(self.factory)
+        self.addCleanup(dialog.close)
+        ui = dialog.ui
+        ui.p1.setText('ABC')
+        ui.order_id.setText('123')
+        ui.part_type.setCurrentIndex(ui.part_type.findData(section.recId))
+        self.assertEqual(list(dialog.editors), ['units', 'value'])
+        self.assertEqual(ui.l1.text(), 'Unit')
+        self.assertIsInstance(ui.keyLayout.itemAtPosition(0, 1).widget(), SiUnitComboBox)
+        self.assertEqual(dialog.labels['value'].text(), 'Resistance')
+        self.assertEqual(dialog.keyValues(), {'units': '', 'value': ''})
+
+        ui.part_type.setCurrentIndex(ui.part_type.findData(root.recId))
+        self.assertEqual(list(dialog.editors), ['part_num'])
+        self.assertEqual(ui.l1.text(), 'Part identifier')
+        self.assertIs(ui.keyLayout.itemAtPosition(0, 1).widget(), ui.p1)
+        self.assertIsNone(ui.keyLayout.itemAtPosition(1, 1))
+        self.assertEqual(ui.p1.text(), '')
+        self.assertEqual(ui.order_id.text(), '123')
 
     def test_order_controller_does_not_require_the_former_detail_table(self):
         """Allow the unused table to be renamed before either controller initializes.
@@ -92,7 +223,7 @@ class OrdersTests(unittest.TestCase):
             if name != 'order_detail_tbl':
                 setattr(window, name, widget)
         self.addCleanup(window.close)
-        controller = PurchaseWindow(self.factory, window).ordersUi
+        controller = OrderProcessing(self.factory, window)
         order_id = self.store.create(self.market_id, 'NO-DETAIL-TABLE')
         controller.refreshOrders(order_id)
         controller.retranslate()
@@ -159,16 +290,15 @@ class OrdersTests(unittest.TestCase):
         section = self.factory.appendType('Resistors', None, 3)
         part = self.factory.createPart(section, {'part_num': 'R-ORDER', 'value': 10, 'units': 'kR'})
         controller = self.controller()
-        purchase = controller.ui.purchaseWindow
-        purchase.purchaseDraftSource = {'part_id': part.id}
-        purchase.purchaseDraftType = section.recId
+        snapshot = {'type_id': section.recId, 'part_num': 'R-ORDER', 'value': 10, 'units': 'kR'}
         def accept_order():
             """Accept the real creation dialog. @return [None] Persist its captured purchase."""
             dialog = app.activeModalWidget()
             dialog.ui.number.setText('LINKED')
             dialog.accept()
-        QTimer.singleShot(0, accept_order)
-        controller.ui.start_order_cmd.click()
+        with patch('ElOrderProcessing.ElDBDataParts.projectOrderSnapshot', return_value=(part.id, snapshot)):
+            QTimer.singleShot(0, accept_order)
+            controller.ui.order_part_cmd.click()
         order = self.store.orders()[0]
         self.assertEqual(order['part_id'], part.id)
         self.assertEqual(json.loads(order['part_data'])['part_num'], 'R-ORDER')
@@ -253,7 +383,7 @@ class OrdersTests(unittest.TestCase):
         controller.partDelegate._applyDroppedMime(pending, mime)
         unchanged = next(item for item in self.store.orders() if item['id'] == order_id)
         self.assertEqual(json.loads(unchanged['part_data'])['icon'], path.name)
-        self.assertEqual(controller.orderedPartModel.rowCount(), 2)
+        self.assertEqual(set(self.partFields(controller)), {'type_id', 'order_quantity', 'tracking_number'})
         controller.refreshOrders(order_id)
         self.assertEqual(self.partFields(controller)['icon'].data(), path.name)
 
@@ -333,18 +463,16 @@ class OrdersTests(unittest.TestCase):
         """
         section = self.factory.appendType('Resistors', None, 3)
         controller = self.controller()
-        purchase = controller.ui.purchaseWindow
-        purchase.purchaseDraftSource = {'part_id': None, 'model': 'DRAFT', 'value_raw': '100k',
-                                        'footprint': '0603', 'properties': {'max_voltage': '50V'}}
-        purchase.purchaseDraftType = section.recId
+        snapshot = {'type_id': section.recId, 'part_num': 'DRAFT', 'value': 100,
+                    'units': 'kR', 'max_voltage': '50V'}
         def accept_order():
             """Save the live order dialog. @return [None] Capture its pending part snapshot."""
             dialog = app.activeModalWidget()
             dialog.ui.number.setText('DRAFT-ORDER')
             dialog.accept()
-        with patch.object(purchase, 'purchaseDraftValues', return_value={'value': 100, 'units': 'kR'}):
+        with patch('ElOrderProcessing.ElDBDataParts.projectOrderSnapshot', return_value=(None, snapshot)):
             QTimer.singleShot(0, accept_order)
-            controller.ui.start_order_cmd.click()
+            controller.ui.order_part_cmd.click()
         order = self.store.orders()[0]
         self.assertIsNone(order['part_id'])
         data = json.loads(order['part_data'])
@@ -500,6 +628,33 @@ class OrdersTests(unittest.TestCase):
         self.assertEqual(order['id'], order_id)
         self.assertEqual(order['quantity'], 1)
         self.assertEqual(json.loads(order['part_data']), {'part_num': 'Snapshot'})
+
+    def test_tracking_number_migration_and_order_property_edit(self):
+        """Upgrade a version 21 order, then edit and clear its tracking text through the table."""
+        order_id = self.store.create(self.market_id, 'TRACKED-ORDER', part_data={'part_num': 'Snapshot'})
+        scheme = self.factory.scheme
+        scheme.db.execute('ALTER TABLE orders DROP COLUMN tracking_number')
+        scheme.setEnvironment('db_version', 21)
+        scheme.db.commit()
+        scheme.migrate()
+        self.assertEqual(scheme.getDBVersion(), DB_VERSION)
+        controller = self.controller()
+        controller.refreshOrders(order_id)
+        index = self.partFields(controller)['tracking_number']
+        self.assertEqual(index.data(), '')
+        editor = controller.partDelegate.createEditor(controller.ui.ordered_detail_tbl, QStyleOptionViewItem(), index)
+        editor.setText('  0012ABC345  ')
+        controller.partDelegate.setModelData(editor, controller.orderedPartModel, index)
+        editor.deleteLater()
+
+        order, = self.store.orders()
+        self.assertEqual(order['order_number'], 'TRACKED-ORDER')
+        self.assertEqual(order['tracking_number'], '0012ABC345')
+        self.assertEqual(json.loads(order['part_data']), {'part_num': 'Snapshot'})
+        index = self.partFields(controller)['tracking_number']
+        self.assertEqual(index.data(), '0012ABC345')
+        self.assertTrue(controller.orderedPartModel.setData(index, ''))
+        self.assertEqual(self.store.orders()[0]['tracking_number'], '')
 
     def test_legacy_order_backfill_fills_missing_fields_and_preserves_order_values(self):
         """Run migration 21 on already-upgraded orders with empty or incomplete property snapshots.
@@ -832,7 +987,7 @@ class OrdersTests(unittest.TestCase):
             dialog.ui.number.setText('00123')
             dialog.accept()
         QTimer.singleShot(0, complete_dialog)
-        controller.ui.start_order_cmd.click()
+        controller.ui.order_part_cmd.click()
         self.assertIs(controller.ui.view.currentWidget(), controller.ui.orders_tab)
         self.assertIs(controller.ui.toolBox_3.currentWidget(), controller.ui.cur_order_tab)
         self.assertEqual(controller.ordersModel.rowCount(), 1)
@@ -857,21 +1012,19 @@ class OrdersTests(unittest.TestCase):
         self.assertEqual(controller.ordersModel.rowCount(), 0)
 
     def test_separate_order_tab_refreshes_and_preserves_selection(self):
-        """Refresh orders on tab activation while purchases stay in their own page.
+        """Refresh orders on tab activation while project widgets stay in their own page.
 
         @return [None] Retain order selection and details after revisiting the new tab.
         """
         controller = self.controller()
         window = controller.ui
-        window.view.setCurrentWidget(window.purchases_tab)
-        self.assertTrue(window.purchases_tab.isAncestorOf(window.purchase_tbl))
-        self.assertTrue(window.purchases_tab.isAncestorOf(window.purch_part_tbl))
+        window.view.setCurrentWidget(window.project_tab)
         self.assertTrue(window.orders_tab.isAncestorOf(window.cur_order_tbl))
         order_id = self.store.create(self.market_id, 'FIRST')
         window.view.setCurrentWidget(window.orders_tab)
         self.assertEqual(controller.ordersModel.rowCount(), 1)
         window.cur_order_tbl.setCurrentIndex(controller.ordersModel.index(0, 1))
-        window.view.setCurrentWidget(window.purchases_tab)
+        window.view.setCurrentWidget(window.project_tab)
         self.store.create(self.market_id, 'SECOND')
         window.view.setCurrentWidget(window.orders_tab)
         self.assertEqual(controller.ordersModel.rowCount(), 2)
@@ -879,8 +1032,8 @@ class OrdersTests(unittest.TestCase):
         self.assertEqual(selected['id'], order_id)
         self.assertEqual(selected['order_number'], 'FIRST')
 
-    def test_purchase_database_switch_clears_order_selection_with_reused_ids(self):
-        """Switch through the purchase owner when both databases reuse an order ID.
+    def test_database_switch_clears_order_selection_with_reused_ids(self):
+        """Switch the standalone order controller when both databases reuse an order ID.
 
         @return [None] Verify new persistence/layout owners and discard the old order details.
         """
@@ -893,7 +1046,7 @@ class OrdersTests(unittest.TestCase):
         market_id = MarketsDataStore(other.scheme).save(None, 'Other shop', '', '')
         other_id = OrdersDataStore(other.scheme).create(market_id, 'NEW')
         self.assertEqual(order_id, other_id)
-        controller.ui.purchaseWindow.setFactory(other)
+        controller.setFactory(other)
         self.assertIs(controller.factory, other)
         self.assertEqual(controller.ordersModel.item(0, 1).text(), 'NEW')
         self.assertFalse(controller.ui.cur_order_tbl.currentIndex().isValid())

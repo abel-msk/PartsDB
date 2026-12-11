@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import QDialogButtonBox, QTableView, QTreeView, QStyleOptio
 from PyQt6.QtGui import QStandardItemModel
 
 from ElConfig import ElConfig
-from ElConstants import PROJECT_TABLE_FIELDS, SUBTITLE_ROLE, PURCHASE_TABLE_COLUMNS
+from ElConstants import PROJECT_TABLE_FIELDS, SUBTITLE_ROLE
 from ElData.ElDBScheme import DBFactory, ELEMENT_FLD_NAMES, DB_VERSION
 from ElData import ElDBDataParts, ElDBDataProj
 from ElCommonUI import PartValuesDialog, ElTreeEditDlg
@@ -103,6 +103,30 @@ class CatalogKeysTests(unittest.TestCase):
             table.addRow()
         self.assertEqual(table.tableModel.rowCount(), 1)
         self.assertEqual(table.tableModel.parts[0]['value'], 47)
+
+    def test_opening_section_applies_saved_sort_column(self):
+        """Verify numeric ordering and restore the saved default after manual sorting."""
+        section = self.factory.appendType('Resistors', None, 3)
+        header = section.getHeaders()['reduced_val']
+        header['hidden'] = False
+        header['sort'] = True
+        header.save()
+        for value, units in ((51, 'kR'), (470, 'R'), (4.7, 'kR')):
+            self.factory.createPart(section, {'value': value, 'units': units})
+        view, docs = QTableView(), QListWidget()
+        self.addCleanup(view.close)
+        table = TableView(self.factory, view, docs)
+        value_column = ELEMENT_FLD_NAMES.index('value') - 2
+        reduced_column = ELEMENT_FLD_NAMES.index('reduced_val') - 2
+
+        table.loadData(section)
+        view.sortByColumn(value_column, Qt.SortOrder.DescendingOrder)
+        table.loadData(section)
+
+        self.assertEqual(view.horizontalHeader().sortIndicatorSection(), reduced_column)
+        self.assertEqual(view.horizontalHeader().sortIndicatorOrder(), Qt.SortOrder.AscendingOrder)
+        self.assertEqual([part['reduced_val'] for part in table.tableModel.parts.partsAr],
+                         [470, 4700, 51000])
 
     def test_added_part_keeps_sort_and_selects_visible_new_row(self):
         section = self.factory.appendType('Resistors', None, 3)
@@ -264,6 +288,36 @@ class CatalogKeysTests(unittest.TestCase):
                     self.assertTrue(view.isColumnHidden(PROJECT_TABLE_FIELDS.index('on_board')))
             view.close()
 
+    def test_project_absolute_widths_survive_resize_and_database_reload(self):
+        """Keep pixel widths independent of viewport width and legacy proportional settings.
+
+        @return [None] Persist manual widths and restore them without interpreting shares as pixels.
+        """
+        from ElConstants import PROJECT_TABLE_ALL, PROJECT_TABLE_ABSOLUTE_LAYOUT
+        old = {field: 125000 for field in PROJECT_TABLE_FIELDS}
+        ElDBDataProj.saveColumnWidths(self.factory, PROJECT_TABLE_ALL, old)
+        view = QTableView()
+        self.addCleanup(view.close)
+        view.setModel(QStandardItemModel(2, len(PROJECT_TABLE_FIELDS), view))
+        layout = SimpleTableLayout(view, self.factory, PROJECT_TABLE_ALL, scale_columns=False)
+        view.resize(1200, 200)
+        view.show()
+        events()
+        header = view.horizontalHeader()
+        self.assertEqual(header.sectionSize(0), 100)
+        header.resizeSection(0, 180)
+        self.assertTrue(layout.saveUserWidths())
+        expected = [header.sectionSize(column) for column in range(header.count())]
+        for width in (1600, 400):
+            view.resize(width, 200)
+            events()
+            self.assertEqual([header.sectionSize(column) for column in range(header.count())], expected)
+        layout.setFactory(self.factory)
+        events()
+        self.assertEqual(header.sectionSize(0), 180)
+        self.assertEqual(ElDBDataProj.columnWidths(self.factory, PROJECT_TABLE_ALL), old)
+        self.assertEqual(ElDBDataProj.columnWidths(self.factory, PROJECT_TABLE_ABSOLUTE_LAYOUT)['stock_part'], 180)
+
     def test_width_save_error_is_logged_and_a_later_save_can_succeed(self):
         """Keep a failed resize save inside the Qt handler and allow retry without losing the gesture."""
         view = QTableView()
@@ -296,75 +350,6 @@ class CatalogKeysTests(unittest.TestCase):
             # Restore the reference for any already scheduled geometry callback.
             layout.view = view
 
-    def test_purchase_project_boundary_drag_shrinks_right_neighbour(self):
-        """Drag the boundary before Reference and retain the smaller width after release. @return [None]."""
-        from PyQt6.QtCore import QPoint
-        from PyQt6.QtTest import QTest
-        fields = PURCHASE_TABLE_COLUMNS['in_proj_tbl']
-        view = QTableView()
-        self.addCleanup(view.close)
-        view.setModel(QStandardItemModel(2, len(fields), view))
-        layout = SimpleTableLayout(view, self.factory, 'in_proj_tbl', fields, scale_columns=True)
-        view.resize(700, 200)
-        view.show()
-        events()
-        header = view.horizontalHeader()
-        before = [header.sectionSize(column) for column in range(3)]
-        point = QPoint(header.sectionViewportPosition(1) + before[1] - 1, 10)
-        QTest.mousePress(header.viewport(), Qt.MouseButton.LeftButton, pos=point)
-        QTest.mouseMove(header.viewport(), point + QPoint(40, 0), delay=10)
-        QTest.mouseRelease(header.viewport(), Qt.MouseButton.LeftButton, pos=point + QPoint(40, 0))
-        events()
-        self.assertEqual(header.sectionSize(0), before[0])
-        self.assertEqual(header.sectionSize(1), before[1] + 40)
-        self.assertEqual(header.sectionSize(2), before[2] - 40)
-        self.assertEqual(ElDBDataProj.columnWidths(self.factory, 'in_proj_tbl'),
-                         {'quantity': before[1] + 40, 'reference': before[2] - 40})
-        layout.setFactory(self.factory)
-        events()
-        self.assertEqual(header.sectionSize(2), before[2] - 40)
-
-    def test_purchase_project_three_columns_save_user_resize_and_restore(self):
-        """Persist all fixed widths after gestures and restore them across model/database reloads. @return [None]."""
-        from PyQt6.QtCore import QPoint
-        from PyQt6.QtTest import QTest
-        fields = PURCHASE_TABLE_COLUMNS['in_proj_tbl']
-        view = QTableView()
-        self.addCleanup(view.close)
-        view.setModel(QStandardItemModel(2, len(fields), view))
-        layout = SimpleTableLayout(view, self.factory, 'in_proj_tbl', fields, scale_columns=True)
-        view.resize(700, 200)
-        view.show()
-        events()
-        header = view.horizontalHeader()
-        for column, target in ((1, 120), (2, 190), (0, 280)):
-            with self.subTest(column=column):
-                point = QPoint(header.sectionViewportPosition(column) + header.sectionSize(column) - 2, 10)
-                QTest.mousePress(header.viewport(), Qt.MouseButton.LeftButton, pos=point)
-                header.resizeSection(column, target)
-                self.assertTrue(layout.dirty)
-                expected = {field: header.sectionSize(index) for index, field in enumerate(fields)
-                            if field != 'project'}
-                QTest.mouseRelease(header.viewport(), Qt.MouseButton.LeftButton, pos=point)
-                events()
-                self.assertEqual(ElDBDataProj.columnWidths(self.factory, 'in_proj_tbl'), expected)
-                self.assertEqual(header.length(), view.viewport().width())
-        view.setModel(QStandardItemModel(0, len(fields), view))
-        events()
-        self.assertEqual({field: header.sectionSize(index) for index, field in enumerate(fields)
-                          if field != 'project'}, expected)
-        view.resize(180, 200)
-        events()
-        self.assertEqual(header.length(), view.viewport().width())
-        self.assertEqual(ElDBDataProj.columnWidths(self.factory, 'in_proj_tbl'), expected)
-        view.resize(700, 200)
-        events()
-        reopened = DBFactory(self.path)
-        self.addCleanup(reopened.disconnect)
-        layout.setFactory(reopened)
-        events()
-        self.assertEqual({field: header.sectionSize(index) for index, field in enumerate(fields)
-                          if field != 'project'}, expected)
 
     def test_widths_resize_proportionally_and_remain_separate(self):
         """Fill the viewport on growth and shrinkage, retaining saved proportions per database."""

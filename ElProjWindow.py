@@ -3,7 +3,7 @@ import ElCommon
 from PyQt6.QtCore import QObject, Qt, QProcess, QUrl, pyqtSignal, QTimer, QSignalBlocker
 from pathlib import Path
 import sys
-from PyQt6.QtGui import QStandardItem, QStandardItemModel, QColor, QPalette
+from PyQt6.QtGui import QStandardItem, QStandardItemModel
 from PyQt6.QtWidgets import QAbstractItemView, QMenu, QMessageBox, QHeaderView
 
 from ElData import ElDBDataProj, ElDBDataParts
@@ -12,16 +12,14 @@ from ElDefaultIcons import DefaultPartIcons
 from ElData.ElDBDataPlagins import PluginDataStore
 from ElProjList import ProjList
 from ElTableLayout import SimpleTableLayout
-from ElConstants import (PROJECT_TABLE_ALL, MATCHING_CANDIDATES_ROLE,
-                         PROJECT_MATCH_STATUS_COLUMN, MATCHING_STATUS_ROLE, MATCHING_LABEL_ROLE, MATCHING_CONFIRMED_ROLE,
-                         PROJECT_MATCHED_COLOR, PROJECT_UNMATCHED_COLOR, PROJECT_CANDIDATE_COLOR,
-                         PROJECT_TABLE_FIELDS, PROJECT_ON_BOARD_COLUMN, CATALOG_SORT_ROLE, PROJECT_IGNORED_ROLE,
-                         PROJECT_ORDERED_ROLE)
+from ElProjectPartsModel import ProjectPartsModel
+from ElConstants import PROJECT_TABLE_ALL, PROJECT_ON_BOARD_COLUMN, CATALOG_SORT_ROLE
 from ElPartsMatching import PartsMatching
 from ElMatchingLog import MatchingLogDialog
-from ElWindowTexts import (projWindowTexts, projectMatchTexts, projectComponentHeaders,
+from ElWindowTexts import (projWindowTexts, projectMatchTexts,
                            projectSelectorTexts, projectIgnoreTexts, projectIgnoreErrorTexts, projectImportDateText,
-                           projectReservationStatusText, projectOrderedStatusText)
+                           projectReservationStatusText, projectComponentReservationText, projectReservationErrorTexts,
+                           projectClearDnpText, projectDnpErrorTexts, projectReleaseAllReservationsText)
 from ElTemplates import templateArguments
 from ElTranslations import translate, defaultHeaderText
 from ElPluginMgr.repository import ProjectRepository
@@ -29,38 +27,19 @@ from ElPluginMgr.repository import ProjectRepository
 logger = ElCommon.setLogger(__name__)
 
 
-class ProjSelectableModel(QStandardItemModel):
-    """Allow copying editable-looking project cells while keeping imported model values unchanged."""
-    def __init__(self, parent):
-        """Create the model. @param parent [QObject] Owning project controller."""
-        super(ProjSelectableModel, self).__init__(parent)
-
-    def flags(self, index):
-        """Enable cell editors for copying. @param index [QModelIndex] Project cell."""
-        if index.data(PROJECT_IGNORED_ROLE):
-            return super().flags(index) & ~(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsEditable)
-        return ( super().flags(index)
-                | Qt.ItemFlag.ItemIsEditable
-        )
-    def setData(self, index, value, role):
-        """Ignore user edits and store metadata. @param index [QModelIndex]; value [object]; role [int]."""
-        if role == Qt.ItemDataRole.EditRole:
-            # self._data[index.row()][index.column()] = value
-            return True
-        return super().setData(index, value, role)
-
 class ProjWindow(QObject):
     """Manage the Projects tab, project actions and component tables.
 
     @attr ui [MainWindow] Main window containing the project widgets.
     @attr project [Project, None] Currently selected database project.
     @attr projList [ProjList] Loader and navigation controller.
-    @attr componentsModel [QStandardItemModel] All imported component rows.
+    @attr componentsModel [ProjectPartsModel] Component data, edits, localized values and status colors.
     @attr matchingRequested [pyqtBoundSignal] Selects a component in the matching sidebar.
     @attr reservationsChanged [pyqtBoundSignal] Notify purchase and catalog reservation views.
     @attr importerName [str] Cached name read from saved importer metadata.
     @attr reserved [bool] Cached reservation state for translated project controls.
-    @attr ignoreRevision [int] Exclusion edits invalidating a pending matching refresh.
+    @attr fullyReserved [bool] Whether all eligible matched rows are reserved, selecting the bulk action.
+    @attr ignoreRevision [int] Ignore/reservation edits invalidating a pending matching refresh.
     @attr matchingCandidates [dict[int, list[CatalogMatch]]] Automatic candidates keyed by hidden component ID.
     @attr tableLayouts [list[SimpleTableLayout]] Saved component table sizing preferences.
     @attr sectionSelector [SectionSelector] Shared catalog section combo controller.
@@ -85,19 +64,21 @@ class ProjWindow(QObject):
         self.project = None
         self.importerName = ''
         self.reserved = False
-        self.matchingCandidates = {}
+        self.fullyReserved = False
         self.matchingResults = {}
         self.matchingLog = None
-        # self.componentsModel = QStandardItemModel(self)
-        self.componentsModel = ProjSelectableModel(self)
+        self.componentsModel = ProjectPartsModel(factory, self)
+        self.matchingCandidates = self.componentsModel.candidates
+        self.ignoredComponentIds = self.componentsModel.ignoredIds
+        self.componentsModel.componentChanged.connect(self.onComponentTableChanged)
+        self.componentsModel.editFailed.connect(self.onComponentEditFailed)
         window.prj_parts_all.setModel(self.componentsModel)
         # window.prj_parts_all.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         window.prj_parts_all.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         window.prj_parts_all.customContextMenuRequested.connect(self.matchMenu)
-        self.tableLayouts = [SimpleTableLayout(window.prj_parts_all, factory, PROJECT_TABLE_ALL, scale_columns=True)]
+        self.tableLayouts = [SimpleTableLayout(window.prj_parts_all, factory, PROJECT_TABLE_ALL, scale_columns=False)]
         window.d_proj_link_cmd.clicked.connect(self.runMatching)
         self.selectedComponentId = None
-        self.ignoredComponentIds = set()
         self.ignoreRevision = 0
         self.sectionSelector = SectionSelector(factory, window.section_list)
         self.catalogModel = QStandardItemModel(self)
@@ -147,6 +128,7 @@ class ProjWindow(QObject):
         @param factory [DBFactory] Factory connected to the active database.
         @return [None] No value is returned."""
         self.matchingResults.clear()
+        self.componentsModel.setFactory(factory)
         self.sectionSelector.select(None, notify=False)
         self.sectionSelector.reload(factory)
         self.propertyDelegate.iconsDir = factory.getIconsDir()
@@ -176,9 +158,7 @@ class ProjWindow(QObject):
                 header, field = item.data(Qt.ItemDataRole.UserRole)
                 item.setText(defaultHeaderText(header, field))
         self.onProjectSelected(self.project, load_components=False)
-        headers = projectComponentHeaders()
-        self.componentsModel.setHorizontalHeaderLabels(headers)
-        self.updateMatchingStatuses()
+        self.componentsModel.retranslate()
 
     def onProjectSelected(self, project, load_components=True):
         """Display a selected project and update action availability.
@@ -206,17 +186,26 @@ class ProjWindow(QObject):
         self.ui.proj_remove_cmd.setEnabled(project is not None)
         self.ui.d_prj_reload_cmd.setEnabled(project is not None and bool(project.source_uri))
         self.ui.d_prj_open_cmd.setEnabled(project is not None and bool(project.source_uri))
-        if load_components:
-            self.reserved = bool(project and ElDBDataProj.projectReserved(self.projList.factory, project.id))
-        reserved = self.reserved
-        self.ui.d_reserv_status.setText(projectReservationStatusText(reserved) if project else '--')
-        self.ui.reserve_cmd.setEnabled(project is not None)
-        self.ui.reserve_cmd.setText(translate('ProjectSelector', 'Release reservations') if reserved
-                                   else translate('ProjectSelector', 'Reserve parts'))
-        self.ui.d_proj_link_cmd.setEnabled(project is not None and not reserved)
+        self.refreshReservationControls()
         self.ui.p_link_cmd.setEnabled(project is not None
                                       and self.selectedComponentId not in self.ignoredComponentIds)
         self.ui.d_prj_reload_cmd.setEnabled(project is not None and bool(project.source_uri))
+
+    def refreshReservationControls(self, reload=False):
+        """Refresh bulk reservation actions after full or partial membership changes.
+
+        @param reload [bool] True reads committed membership; False uses cached values during translation.
+        @return [None] Keep automatic matching enabled; reserve-all remains available after partial reservation.
+        """
+        if reload:
+            self.reserved = bool(self.project and ElDBDataProj.projectReserved(self.projList.factory, self.project.id))
+            self.fullyReserved = bool(self.project and ElDBDataProj.projectFullyReserved(self.projList.factory, self.project.id))
+        full = self.fullyReserved
+        self.ui.d_reserv_status.setText(projectReservationStatusText(self.reserved) if self.project else '--')
+        self.ui.reserve_cmd.setEnabled(self.project is not None)
+        self.ui.reserve_cmd.setText(translate('ProjectSelector', 'Release reservations') if full
+                                   else translate('ProjectSelector', 'Reserve parts'))
+        self.ui.d_proj_link_cmd.setEnabled(self.project is not None)
 
     def updateImporterName(self, *args):
         """Display the importer name from cached installation or saved database metadata.
@@ -296,61 +285,21 @@ class ProjWindow(QObject):
             QMessageBox.critical(self.ui, translate('PluginsDialog', 'Application launch error'), str(exc))
 
     def loadComponents(self, project):
-        """Populate the component table with plain matching statuses.
+        """Ask the component model to load project data; reset only the associated sidebar selection.
 
-        @param project [Project, None] Selected database card; None clears the details.
-        @return [None] No value is returned."""
+        @param project [Project, None] Selected project. @return [None] Preserve model-owned colors and translations.
+        """
         self.selectedComponentId = None
         self.populateCandidates([])
         self.sectionSelector.select(None, notify=False)
         self.loadSectionParts(None)
-        self.componentsModel.clear()
-        self.matchingCandidates.clear()
-        self.ignoredComponentIds.clear()
-        headers = projectComponentHeaders()
-        self.componentsModel.setHorizontalHeaderLabels(headers)
-        for view in (self.ui.prj_parts_all,):
-            view.setColumnHidden(PROJECT_ON_BOARD_COLUMN, True)
-        if project:
-            repository = ProjectRepository(self.projList.factory.scheme)
-            matches = repository.matches(project.id)
-            ordered = ElDBDataProj.orderedComponents(self.projList.factory, project.id)
-            matcher = PartsMatching(self.projList.factory)
-            for row in repository.components(project.id):
-                ignored = bool(row['ignored'])
-                if ignored:
-                    self.ignoredComponentIds.add(row['id'])
-                match = matches.get(row['id'])
-                saved = self.matchingResults.get((project.id, row['id']))
-                candidates = saved[1] if not ignored and saved and saved[0] == row else []
-                self.matchingCandidates[row['id']] = candidates
-                confirmed = next((candidate for candidate in candidates
-                                  if match and candidate.part_id == match['part_id']), None)
-                stock_text = ((confirmed.key_text if confirmed else matcher.keyText(match['part_id']))
-                              if match else candidates[0].key_text if candidates else '')
-                found = bool(match or candidates)
-                values = ['', row['reference'], row['kind'], row['value_raw'], row['footprint'] or '',
-                          str(row['quantity']), str(row['on_board']), str(row['dnp'])]
-                items = [QStandardItem(value) for value in values]
-                for item in items:
-                    item.setData(ignored, PROJECT_IGNORED_ROLE)
-                    if ignored:
-                        item.setForeground(self.ui.palette().color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text))
-                items[0].setData(row['id'], Qt.ItemDataRole.UserRole)
-                items[0].setData(tuple(candidate.part_id for candidate in candidates), MATCHING_CANDIDATES_ROLE)
-                status = items[PROJECT_MATCH_STATUS_COLUMN]
-                status.setData(row['id'] in ordered, PROJECT_ORDERED_ROLE)
-                status.setData(found, MATCHING_STATUS_ROLE)
-                status.setData(bool(match), MATCHING_CONFIRMED_ROLE)
-                status.setData(stock_text, MATCHING_LABEL_ROLE)
-                self.componentsModel.appendRow(items)
-                self.updateMatchingStatus(self.componentsModel, self.componentsModel.index(
-                    self.componentsModel.rowCount() - 1, PROJECT_MATCH_STATUS_COLUMN))
-        logger.debug('Project components loaded: project=%s rows=%s',
-                     project.id if project else None, self.componentsModel.rowCount())
-
+        self.componentsModel.loadProject(project.id if project else None, self.matchingResults)
+        self.ui.prj_parts_all.setColumnHidden(PROJECT_ON_BOARD_COLUMN, True)
+        self.refreshReservationControls(reload=True)
         for layout in self.tableLayouts:
             layout.schedule()
+        logger.debug('Project table loaded by its model: project=%s rows=%s',
+                     project.id if project else None, self.componentsModel.rowCount())
 
     def loadSectionParts(self, type_id):
         """Fill and sort catalog choices by visible key values joined by spaces.
@@ -411,12 +360,16 @@ class ProjWindow(QObject):
             return
         factory = self.projList.factory
         try:
-            reserved = ElDBDataProj.projectReserved(factory, self.project.id)
-            ElDBDataProj.setProjectReserved(factory, self.project.id, not reserved)
+            reserved = ElDBDataProj.projectFullyReserved(factory, self.project.id)
+            if reserved:
+                self.releaseProjectReservations()
+                return
+            ElDBDataProj.setProjectReserved(factory, self.project.id, True)
             self.reserved = not reserved
             self.onProjectSelected(self.project, load_components=False)
             self.reservationsChanged.emit()
             self.resetSelectors()
+            self.refreshOrderStatuses()
         except Exception as exc:
             logger.exception('Could not change project reservation: project=%s', self.project.id)
             QMessageBox.critical(self.ui, translate('ProjectSelector', 'Reservation error'), str(exc))
@@ -560,9 +513,7 @@ class ProjWindow(QObject):
                          self.project.id if self.project else None, component_id, part.id if part else None)
             QMessageBox.warning(self.ui, title, missing)
             return
-        repository = ProjectRepository(self.projList.factory.scheme)
-        matches = repository.matches(self.project.id)
-        if component_id in matches or self.matchingCandidates.get(component_id):
+        if self.componentsModel.hasMatch(component_id) or self.matchingCandidates.get(component_id):
             if QMessageBox.question(self.ui, title, replace,
                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                     QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
@@ -570,8 +521,7 @@ class ProjWindow(QObject):
                 return
         try:
             logger.debug('Saving stock link: component=%s part=%s', component_id, part.id)
-            repository.set_match(component_id, part.id)
-            self.reservationsChanged.emit()
+            self.componentsModel.setMatch(component_id, part.id)
             self.loadComponents(self.project)
             for row in range(self.componentsModel.rowCount()):
                 index = self.componentsModel.index(row, 0)
@@ -587,14 +537,14 @@ class ProjWindow(QObject):
     def runMatching(self):
         """Start an explicit matching pass, yielding to Qt between component rows.
 
-        @return [None] Show progress and one result per component; confirmed links are preserved.
+        @return [None] Show progress and one result per unreserved component; reserved links are preserved.
         """
         if self.project is None or (self.matchingLog is not None and self.matchingLog.running):
             return
         project = self.project
         factory = self.projList.factory
-        rows = [row for row in ProjectRepository(factory.scheme).components(project.id) if not row['ignored']]
-        logger.debug('Starting explicit matching: project=%s groups=%s', project.id, len(rows))
+        rows = self.componentsModel.matchingRows()
+        logger.debug('Starting explicit matching: project=%s unreserved_groups=%s', project.id, len(rows))
         results = []
 
         def save():
@@ -605,7 +555,7 @@ class ProjWindow(QObject):
             """
             if self.projList.factory is not factory:
                 raise ValueError('The active database changed since matching started')
-            saved = ElDBDataProj.saveAutomaticMatches(factory, project.id, results)
+            saved = self.componentsModel.saveMatches(project.id, results)
             if self.project and self.project.id == project.id:
                 self.loadComponents(self.project)
             return saved
@@ -649,105 +599,53 @@ class ProjWindow(QObject):
         dialog.open()
         QTimer.singleShot(0, advance)
 
-    def updateMatchingStatus(self, model, index):
-        """Render translated status as plain colored text.
-
-        @param model [QStandardItemModel]; index [QModelIndex] Status cell.
-        @return [None] Preserve all hidden component metadata.
-        """
-        found = bool(index.data(MATCHING_STATUS_ROLE))
-        confirmed = bool(index.data(MATCHING_CONFIRMED_ROLE))
-        candidates = len(index.siblingAtColumn(0).data(MATCHING_CANDIDATES_ROLE) or ())
-        ignored = bool(index.data(PROJECT_IGNORED_ROLE))
-        ordered = bool(index.data(PROJECT_ORDERED_ROLE))
-        text = (projectOrderedStatusText() if ordered else translate('PluginWorkflow', 'YES') if confirmed else
-                translate('PluginWorkflow', 'Candidates: {}').format(candidates) if found else
-                translate('PluginWorkflow', 'NO'))
-        color = PROJECT_MATCHED_COLOR if ordered or confirmed else PROJECT_CANDIDATE_COLOR if found else PROJECT_UNMATCHED_COLOR
-        if ignored:
-            text = projectIgnoreTexts(True)[1]
-            color = self.ui.palette().color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text).name()
-        model.setData(index, text, Qt.ItemDataRole.DisplayRole)
-        model.setData(index, QColor(color), Qt.ItemDataRole.ForegroundRole)
-        model.setData(index, index.data(MATCHING_LABEL_ROLE) or '', Qt.ItemDataRole.ToolTipRole)
 
     def refreshOrderStatuses(self):
-        """Refresh committed order status without resetting project selection or candidates.
+        """Ask the model to refresh committed row states without changing table selection.
 
-        @return [None] Apply green Ordered labels to covered positions; retain Ignore precedence.
+        @return [None] Update project-level controls after the model recalculates its cached presentation.
         """
-        ordered = ElDBDataProj.orderedComponents(self.projList.factory, self.project.id) if self.project else set()
-        for row in range(self.componentsModel.rowCount()):
-            index = self.componentsModel.index(row, PROJECT_MATCH_STATUS_COLUMN)
-            self.componentsModel.setData(index, index.data(Qt.ItemDataRole.UserRole) in ordered, PROJECT_ORDERED_ROLE)
-            self.updateMatchingStatus(self.componentsModel, index)
-        logger.debug('Project order statuses refreshed: project=%s ordered=%s',
-                     self.project.id if self.project else None, len(ordered))
+        self.componentsModel.refreshState()
+        self.refreshReservationControls(reload=True)
 
-    def updateMatchingStatuses(self):
-        """Retranslate plain status cells. @return [None] Preserve identities and selections."""
-        for model in (self.componentsModel,):
-            for row in range(model.rowCount()):
-                index = model.index(row, PROJECT_MATCH_STATUS_COLUMN)
-                self.updateMatchingStatus(model, index)
 
-    def setComponentIgnored(self, component_id, ignored):
-        """Save the context-menu exclusion and refresh the component table and reservation totals.
+    def onComponentTableChanged(self, component_id, field):
+        """Coordinate matching and other views after the model commits a row edit.
 
-        @param component_id [int] Clicked position, including a disabled ignored row.
-        @param ignored [bool] True excludes; False restores processing.
-        @return [None] Log errors with traceback and leave failed changes rolled back.
+        @param component_id [int] Changed position; field [str] dnp, ignored or reserved.
+        @return [None] Invalidate stale matching passes; keep table presentation inside the model.
         """
-        try:
-            ElDBDataProj.setComponentIgnored(self.projList.factory, component_id, ignored)
-            if self.matchingLog is not None and self.matchingLog.running:
-                self.matchingLog.finish(cancelled=True)
+        if self.matchingLog is not None and self.matchingLog.running:
+            self.matchingLog.finish(cancelled=True)
+        self.ignoreRevision += 1
+        if field in ('dnp', 'ignored'):
             self.matchingResults.pop((self.project.id, component_id), None)
-            self.ignoreRevision += 1
-            self.updateIgnoredRow(component_id, ignored)
-            self.reservationsChanged.emit()
-            logger.debug('Ignore UI refreshed: component=%s ignored=%s', component_id, ignored)
-        except Exception as exc:
-            logger.exception('Component ignore update failed: component=%s', component_id)
-            QMessageBox.critical(self.ui, *projectIgnoreErrorTexts(str(exc)))
-
-    def updateIgnoredRow(self, component_id, ignored):
-        """Update only the affected position, preserving table rows, cursor and scroll offsets.
-
-        @param component_id [int] Existing position ID; ignored [bool] Persisted exclusion state.
-        @return [None] Synchronize the status and disabled styling in the component table in place.
-        """
-        if ignored:
-            self.ignoredComponentIds.add(component_id)
-        else:
-            self.ignoredComponentIds.discard(component_id)
-        self.matchingCandidates[component_id] = []
-        for row in range(self.componentsModel.rowCount()):
-            first = self.componentsModel.item(row, 0)
-            if first.data(Qt.ItemDataRole.UserRole) != component_id:
-                continue
-            for column in range(self.componentsModel.columnCount()):
-                item = self.componentsModel.item(row, column)
-                item.setData(ignored, PROJECT_IGNORED_ROLE)
-                item.setData(self.ui.palette().color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text)
-                             if ignored else None, Qt.ItemDataRole.ForegroundRole)
-            first.setData((), MATCHING_CANDIDATES_ROLE)
-            status = self.componentsModel.index(row, PROJECT_MATCH_STATUS_COLUMN)
-            confirmed = bool(status.data(MATCHING_CONFIRMED_ROLE))
-            self.componentsModel.setData(status, confirmed, MATCHING_STATUS_ROLE)
-            if not confirmed:
-                self.componentsModel.setData(status, '', MATCHING_LABEL_ROLE)
-            self.updateMatchingStatus(self.componentsModel, status)
             if self.selectedComponentId == component_id:
                 self.selectComponentById(component_id)
-            logger.debug('Ignore row updated in place: component=%s row=%s ignored=%s', component_id, row, ignored)
-            return
-        logger.debug('Ignore row absent from current model: component=%s', component_id)
+        self.refreshReservationControls(reload=True)
+        self.reservationsChanged.emit()
+        logger.debug('Committed component edit coordinated: component=%s field=%s', component_id, field)
+
+    def onComponentEditFailed(self, message):
+        """Show a model editor failure. @param message [str] Database diagnostic. @return [None]."""
+        QMessageBox.critical(self.ui, *projectDnpErrorTexts(message))
+
+    def setComponentIgnored(self, component_id, ignored):
+        """Route a context-menu Ignore edit through the table model.
+
+        @param component_id [int] Clicked component; ignored [bool] Requested exclusion state.
+        @return [None] Display persistence failures and leave failed transactions rolled back.
+        """
+        try:
+            self.componentsModel.setIgnored(component_id, ignored)
+        except Exception as exc:
+            logger.exception('Ignore edit failed: component=%s', component_id)
+            QMessageBox.critical(self.ui, *projectIgnoreErrorTexts(str(exc)))
+
 
     def refreshMatching(self):
         """Reload project matching after an external catalog link change. @return [None]."""
         self.matchingResults.clear()
-        self.matchingCandidates.clear()
         self.onProjectSelected(self.project)
         logger.debug('Project matching refreshed after catalog link change')
 
@@ -781,8 +679,48 @@ class ProjWindow(QObject):
         self.showCatalogPart(part_id)
         logger.debug('Matching refreshed after receipt: part=%s component=%s', part_id, self.selectedComponentId)
 
+    def clearComponentDnp(self, component_id):
+        """Route manual DNP removal through the component model.
+
+        @param component_id [int] Clicked project position. @return [None] Let the model persist and redraw the flag.
+        """
+        try:
+            self.componentsModel.setDnp(component_id, False)
+        except Exception as exc:
+            logger.exception('Manual DNP removal failed: component=%s', component_id)
+            QMessageBox.critical(self.ui, *projectDnpErrorTexts(str(exc)))
+
+    def releaseProjectReservations(self):
+        """Release every reservation in the current project, including individual context-menu reservations.
+
+        @return [None] Preserve row selection and other projects; refresh all statuses and catalog totals.
+        """
+        if self.project is None:
+            return
+        logger.debug('Releasing all project reservations: project=%s', self.project.id)
+        try:
+            ElDBDataProj.setProjectReserved(self.projList.factory, self.project.id, False)
+            self.refreshOrderStatuses()
+            self.reservationsChanged.emit()
+            logger.debug('All project reservations released: project=%s', self.project.id)
+        except Exception as exc:
+            logger.exception('Project-wide reservation release failed: project=%s', self.project.id)
+            QMessageBox.critical(self.ui, *projectReservationErrorTexts(str(exc)))
+
+    def setComponentReservation(self, component_id, reserved):
+        """Route a per-row reservation action through the component model.
+
+        @param component_id [int] Clicked imported position; reserved [bool] Requested membership.
+        @return [None] Preserve table selection and display persistence failures.
+        """
+        try:
+            self.componentsModel.setReserved(component_id, reserved)
+        except Exception as exc:
+            logger.exception('Context reservation failed: component=%s', component_id)
+            QMessageBox.critical(self.ui, *projectReservationErrorTexts(str(exc)))
+
     def matchMenu(self, position):
-        """Offer stock matching actions for the component under the pointer.
+        """Offer matching, per-position reservation and ordering for the component under the pointer.
 
         @param position [QPoint] Context-menu position in the component table viewport.
         @return [None] No value is returned."""
@@ -794,13 +732,43 @@ class ProjWindow(QObject):
         link = menu.addAction('')
         clear = menu.addAction('')
         projectMatchTexts(link, clear)
-        ignored = bool(index.data(PROJECT_IGNORED_ROLE))
+        ignored = self.componentsModel.componentValue(component_id, 'ignored')
         ignore = menu.addAction(projectIgnoreTexts(ignored)[0])
+        dnp = self.componentsModel.componentValue(component_id, 'dnp')
+        clear_dnp = menu.addAction(projectClearDnpText())
+        clear_dnp.setEnabled(dnp)
+        menu.addSeparator()
+        reserved = self.componentsModel.isReserved(component_id)
+        reserve = menu.addAction(projectComponentReservationText(reserved))
+        reserve.setEnabled(self.componentsModel.canReserve(component_id))
+        order = menu.addAction(self.ui.order_part_cmd.text())
+        order.setEnabled(not ignored and self.ui.order_part_cmd.isEnabled())
+        menu.addSeparator()
+        release_all = menu.addAction(projectReleaseAllReservationsText())
+        release_all.setEnabled(self.reserved)
         stock = (self.ui.partsTable.getSelected()
                  if hasattr(self.ui, 'partsTable') and self.ui.partsTable.tableModel is not None else None)
         link.setEnabled(stock is not None and not ignored)
         clear.setEnabled(not ignored)
         action = menu.exec(self.ui.prj_parts_all.viewport().mapToGlobal(position))
+        if action is clear_dnp and clear_dnp.isEnabled():
+            self.clearComponentDnp(component_id)
+            return
+        if action is release_all and release_all.isEnabled():
+            self.releaseProjectReservations()
+            return
+        if action is reserve and reserve.isEnabled():
+            self.ui.prj_parts_all.setCurrentIndex(index)
+            self.ui.prj_parts_all.selectRow(index.row())
+            self.setComponentReservation(component_id, not reserved)
+            return
+        if action is order and order.isEnabled():
+            self.ui.prj_parts_all.setCurrentIndex(index)
+            self.ui.prj_parts_all.selectRow(index.row())
+            logger.debug('Order requested from project context menu: project=%s component=%s',
+                         self.project.id, component_id)
+            self.ui.order_part_cmd.click()
+            return
         if action is ignore:
             self.setComponentIgnored(component_id, not ignored)
             return
@@ -814,8 +782,7 @@ class ProjWindow(QObject):
                 QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
         try:
-            ProjectRepository(self.projList.factory.scheme).set_match(component_id, part_id)
-            self.reservationsChanged.emit()
+            self.componentsModel.setMatch(component_id, part_id)
             self.loadComponents(self.project)
         except Exception as exc:
             logger.exception('Context stock match failed: component=%s part=%s', component_id, part_id)

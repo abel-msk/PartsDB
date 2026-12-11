@@ -2,8 +2,8 @@
 
 [Русская версия](database-schema.md)
 
-Updated: December 3, 2026. Application version **3.0**, database
-schema **21**. This reference covers every application table, field, default,
+Updated: December 11, 2026. Application version **3.1**, database
+schema **22**. This reference covers every application table, field, default,
 constraint, seeded reference and storage convention. It was checked against
 `ElData/ElDBScheme.py`, `ElConstants.py` and a new disposable database; the personal
 stock database was not opened or changed for this update.
@@ -427,7 +427,7 @@ Unified full demand and purchase shortage snapshots for reserved projects.
 
 `idx_reservations_part(part_id)` supports catalog Reserved totals, summing quantity
 only for non-NULL stock links. Ignored, DNP and on_board=0 positions are excluded.
-The Purchases table groups rows with purchase_quantity > 0 across projects.
+Shortage calculations use rows with purchase_quantity > 0.
 PROJECT_PURCHASES is no longer created or used. Databases with the former layout
 are consolidated transactionally on opening without changing their version or
 recalculating saved shortages. The legacy table is then dropped.
@@ -454,13 +454,13 @@ Imported positions use PROJECT_COMPONENT_MATCHES and are not duplicated here.
 
 ## PROJECT_COLUMN_WIDTHS
 
-Saved widths for the project component table and all purchase-tab tables.
+Saved widths for the project component table and order tables.
 
 | Field | SQL type and constraints | Meaning |
 |---|---|---|
-| `table_name` | TEXT part of PRIMARY KEY NOT NULL | project_components, purchase_tbl, purchase_tbl_absolute, purch_part_tbl, in_proj_tbl, cur_order_tbl, hist_order_tbl or order_detail_tbl. |
+| `table_name` | TEXT part of PRIMARY KEY NOT NULL | project_components (legacy proportions), project_components_absolute, cur_order_tbl_fixed, hist_order_tbl, ordered_detail_tbl or parts_by_project. |
 | `field_name` | TEXT part of PRIMARY KEY NOT NULL | Stable model field; order tables currently use column_0, column_1, etc. |
-| `width` | INTEGER NOT NULL | Positive unitless share (complete layout total: 1,000,000); absolute logical pixels for purchase_tbl_absolute and the non-stretch column of in_proj_tbl and purch_part_tbl. |
+| `width` | INTEGER NOT NULL | Positive unitless share (complete layout total: 1,000,000); logical pixels for project_components_absolute and non-stretch order columns. |
 
 The composite primary key is `(table_name, field_name)`; SQL requires width > 0.
 Settings belong to the current database and are independent for every table.
@@ -693,15 +693,18 @@ Shop orders introduced in schema 17.
 | `part_id` | INTEGER, FK → PARTS.id, ON DELETE SET NULL | Original catalog card; later changes do not alter the order snapshot. |
 | `part_data` | TEXT NOT NULL DEFAULT '{}' | JSON part-property snapshot, including `type_id` and purchase source rows. |
 | `quantity` | INTEGER NOT NULL DEFAULT 1, CHECK(typeof(quantity)='integer' AND quantity>0) | Total number of parts in the order. |
+| `tracking_number` | TEXT NOT NULL DEFAULT '' | Optional shipment tracking number. Migration 21 → 22 leaves it empty on existing orders. |
 
-**New order** (`start_order_cmd`) accepts a shop, external number and positive
-whole quantity, defaulting to 1. **OK** saves atomically; **Cancel** writes
+**New order** (`order_part_cmd`) accepts a shop, external number and positive
+whole quantity for the selected `prj_parts_all` row. Confirmed matches prefill the current
+shortage after other reservations; own reservation is excluded. Unmatched rows start at 1.
+A calculated 0 remains visible and disables OK until positive input. **OK** saves atomically; **Cancel** writes
 nothing. An empty shop directory disables OK. The external number is text.
 `cur_order_tbl` displays shop, number, quantity, status and creation date.
-`ordered_detail_tbl` edits the saved section, quantity and part properties using
+`ordered_detail_tbl` edits the saved section, quantity, tracking number and part properties using
 the selected catalog section's headers. Hidden fields are omitted and key
 captions are bold. Total order quantity replaces the stock quantity field.
-Unmatched purchases supply their section and available properties. Edits,
+The selected project position supplies its section and available properties. Edits,
 including icons, update only the order. Internal IDs remain hidden. Renaming or
 deleting a shop preserves its original order name. Creating an order does not
 change stock quantities. Source purchase positions are hidden for active and

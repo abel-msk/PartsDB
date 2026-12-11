@@ -82,13 +82,16 @@ class OrdersDataStore:
     def updatePartField(self, order_id, field, value):
         """Validate and save one editable order detail.
 
-        @param order_id [int] Existing order; field [str] Catalog property or order_quantity.
+        @param order_id [int] Existing order.
+        @param field [str] Catalog property, order_quantity or tracking_number.
         @param value [object] New editor value.
         @return [None] Persist only in the order snapshot, preserving catalog stock data.
         """
         from .ElDBDataParts import catalogFieldValue
         if field == 'order_quantity':
             value = self.validateQuantity(value)
+        elif field == 'tracking_number':
+            value = '' if value is None else str(value).strip()
         elif field == 'type_id':
             if isinstance(value, bool) or not str(value).strip().isdigit():
                 raise ValueError('Select a catalog section')

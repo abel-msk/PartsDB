@@ -1,4 +1,4 @@
-"""Shared proportional and fixed-column sizing for project and purchase tables."""
+"""Shared proportional and fixed-column sizing for project and order tables."""
 from PyQt6 import sip
 from PyQt6.QtCore import QObject, QTimer, QEvent
 from PyQt6.QtWidgets import QHeaderView, QAbstractItemView
@@ -6,8 +6,8 @@ from PyQt6.QtWidgets import QHeaderView, QAbstractItemView
 import ElCommon
 from ElData import ElDBDataProj
 from ElConstants import (PROJECT_TABLE_FIELDS, PROJECT_TABLE_DEFAULT_WIDTH, PROJECT_TABLE_MIN_CONTENT_WIDTH,
-                         PURCHASE_TABLE_STRETCH_FIELDS, ORDER_TABLE_STRETCH_FIELDS,
-                         PURCHASE_TABLE_ABSOLUTE_LAYOUT, PURCHASE_TABLE_FIXED_LAYOUTS)
+                         ORDER_TABLE_STRETCH_FIELDS, ORDER_TABLE_FIXED_LAYOUTS,
+                         PROJECT_TABLE_ALL, PROJECT_TABLE_ABSOLUTE_LAYOUT)
 
 logger = ElCommon.setLogger(__name__)
 
@@ -37,9 +37,9 @@ class SimpleTableLayout(QObject):
         self.view, self.factory, self.table_name = view, factory, table_name
         self.fields = fields
         self.scaleColumns = scale_columns
-        self.stretchField = ORDER_TABLE_STRETCH_FIELDS.get(table_name, PURCHASE_TABLE_STRETCH_FIELDS.get(table_name))
-        self.settingsKey = (PURCHASE_TABLE_ABSOLUTE_LAYOUT if table_name == 'purchase_tbl' and not scale_columns
-                            else PURCHASE_TABLE_FIXED_LAYOUTS.get(table_name, table_name))
+        self.stretchField = ORDER_TABLE_STRETCH_FIELDS.get(table_name)
+        self.settingsKey = (PROJECT_TABLE_ABSOLUTE_LAYOUT if table_name == PROJECT_TABLE_ALL and not scale_columns
+                            else ORDER_TABLE_FIXED_LAYOUTS.get(table_name, table_name))
         self.minimums = {}
         self.appliedWidths = {}
         self.applying = False

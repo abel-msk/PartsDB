@@ -100,6 +100,59 @@ class ExplicitMatchingTests(unittest.TestCase):
             app.processEvents()
         return dialog
 
+    def test_reserved_project_matches_only_unreserved_rows_and_does_not_expand_reserve(self):
+        """Keep matching enabled and exclude reserved identities from search and Save validation.
+
+        @return [None] Preserve reserved links, save new links without reserving them, then reserve all explicitly.
+        """
+        scheme = self.factory.scheme
+        rows = self.repo.components(self.project_id)
+        first = next(row for row in rows if row['reference'] == 'R1')['id']
+        second = next(row for row in rows if row['reference'] == 'R2')['id']
+        self.repo.set_match(first, self.stock.id)
+        scheme.setProjectComponentReserved(first, True)
+        candidate = self.factory.createPart(self.section, {'value': 7, 'units': 'кОм'})
+        self.window.projWindow.refreshMatching()
+        self.assertTrue(self.window.d_proj_link_cmd.isEnabled())
+        original = PartsMatching.findCandidates
+        with mock.patch.object(PartsMatching, 'findCandidates', autospec=True, side_effect=original) as search:
+            dialog = self.runPass()
+            self.assertEqual([call.args[1]['id'] for call in search.call_args_list], [second])
+        dialog.accept()
+        self.assertTrue(dialog.saved)
+        self.assertEqual(self.repo.matches(self.project_id)[first]['part_id'], self.stock.id)
+        self.assertEqual(self.repo.matches(self.project_id)[second]['part_id'], candidate.id)
+        self.assertEqual(scheme.reservedProjectComponents(self.project_id), {first})
+        self.assertFalse(scheme.projectFullyReserved(self.project_id))
+        self.assertEqual(self.window.reserve_cmd.text(), 'Reserve parts')
+        self.window.reserve_cmd.click()
+        self.assertEqual(scheme.reservedProjectComponents(self.project_id), {first, second})
+        with mock.patch.object(PartsMatching, 'findCandidates') as search:
+            empty = self.runPass()
+            search.assert_not_called()
+        empty.accept()
+        self.assertTrue(empty.saved)
+
+    def test_new_reservation_rejects_a_completed_matching_pass(self):
+        """Protect rows reserved after candidate search but before its Save action.
+
+        @return [None] Preserve the new reservation and avoid committing a stale subset of links.
+        """
+        first = self.repo.components(self.project_id)[0]['id']
+        self.repo.set_match(first, self.stock.id)
+        self.factory.createPart(self.section, {'value': 7, 'units': 'кОм'})
+        dialog = self.runPass()
+        self.factory.scheme.setProjectComponentReserved(first, True)
+        with mock.patch('ElMatchingLog.QMessageBox.critical') as error, \
+                self.assertLogs('ElMatchingLog', level='ERROR') as logs:
+            dialog.accept()
+        self.assertEqual(len(logs.records), 1)
+        self.assertIsInstance(logs.records[0].exc_info[1], ValueError)
+        error.assert_called_once()
+        self.assertFalse(dialog.saved)
+        self.assertEqual(set(self.repo.matches(self.project_id)), {first})
+        self.assertEqual(self.factory.scheme.reservedProjectComponents(self.project_id), {first})
+
     def test_save_persists_unique_matches_and_closes(self):
         """Save unique results only after completion and retain them when reopening the database."""
         import sqlite3
@@ -221,9 +274,9 @@ class ExplicitMatchingTests(unittest.TestCase):
         statuses = {controller.componentsModel.index(row, 1).data():
                     controller.componentsModel.index(row, PROJECT_MATCH_STATUS_COLUMN)
                     for row in range(controller.componentsModel.rowCount())}
-        self.assertEqual(statuses['R1'].data(), 'YES')
+        self.assertEqual(statuses['R1'].data(), 'Not enough')
         self.assertTrue(statuses['R1'].data(MATCHING_CONFIRMED_ROLE))
-        self.assertEqual(statuses['R2'].data(), 'NO')
+        self.assertEqual(statuses['R2'].data(), 'Not Found')
         self.assertFalse(statuses['R2'].data(MATCHING_CONFIRMED_ROLE))
         for view in (fresh.prj_parts_all,):
             self.assertTrue(view.isColumnHidden(PROJECT_ON_BOARD_COLUMN))

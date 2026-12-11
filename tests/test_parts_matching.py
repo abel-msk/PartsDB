@@ -7,7 +7,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QMainWindow
 
 from ElConstants import (MATCHING_CANDIDATES_ROLE, MATCHING_LABEL_ROLE, MATCHING_STATUS_ROLE,
-                         PROJECT_MATCHED_COLOR, PROJECT_UNMATCHED_COLOR, PROJECT_CANDIDATE_COLOR, MATCHING_CONFIRMED_ROLE)
+                         PROJECT_MATCHED_COLOR, PROJECT_SHORTAGE_COLOR, PROJECT_UNMATCHED_COLOR, PROJECT_CANDIDATE_COLOR, MATCHING_CONFIRMED_ROLE)
 from ElData.ElDBScheme import DBFactory
 from ElParts import Ui_MainWindow
 from ElPartsMatching import PartsMatching
@@ -309,7 +309,7 @@ class PartsMatchingTests(unittest.TestCase):
         self.assertEqual(repo.matches(project_id), {})
         repo.set_match(component_id, second.id)
         controller.refresh()
-        self.assertEqual(model.item(0, 0).text(), 'YES')
+        self.assertEqual(model.item(0, 0).text(), 'Not enough')
         self.assertEqual(model.item(0, 0).data(MATCHING_LABEL_ROLE), '100.0')
 
     def test_status_cells_preserve_all_rows_and_component_identity(self):
@@ -346,20 +346,20 @@ class PartsMatchingTests(unittest.TestCase):
             index = model.index(row, 0)
             self.assertIsNone(window.prj_parts_all.indexWidget(index))
             confirmed = reference == 'R3'
-            self.assertEqual(index.data(), 'YES' if confirmed else 'Candidates: 1' if found else 'NO')
+            self.assertEqual(index.data(), 'Not enough' if confirmed else 'Candidates: 1' if found else 'Not Found')
             self.assertEqual(index.data(MATCHING_CONFIRMED_ROLE), confirmed)
             self.assertEqual(index.data(MATCHING_STATUS_ROLE), found)
-            self.assertEqual(index.data(Qt.ItemDataRole.ForegroundRole).name(), PROJECT_MATCHED_COLOR if confirmed else PROJECT_CANDIDATE_COLOR if found else PROJECT_UNMATCHED_COLOR)
+            self.assertEqual(index.data(Qt.ItemDataRole.ForegroundRole).name(), PROJECT_SHORTAGE_COLOR if confirmed else PROJECT_CANDIDATE_COLOR if found else PROJECT_UNMATCHED_COLOR)
             window.prj_parts_all.setCurrentIndex(index)
             self.assertEqual(controller.selectedComponentId, identities[reference])
         index = controller.componentsModel.index(1, 0)
         self.assertIsNone(window.prj_parts_all.indexWidget(index))
-        self.assertEqual(index.data(), 'NO')
+        self.assertEqual(index.data(), 'Not Found')
         self.assertEqual(index.data(Qt.ItemDataRole.ForegroundRole).name(), PROJECT_UNMATCHED_COLOR)
         window.prj_parts_all.setCurrentIndex(index)
         self.assertEqual(controller.selectedComponentId, identities['R2'])
         controller.retranslate()
-        self.assertEqual(index.data(), 'NO')
+        self.assertEqual(index.data(), 'Not Found')
         self.assertEqual(list(self.conn.iterdump()), before)
         controller.onProjectSelected(None)
         self.assertEqual(controller.componentsModel.rowCount(), 0)

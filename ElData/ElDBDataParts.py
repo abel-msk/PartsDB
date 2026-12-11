@@ -272,3 +272,72 @@ def orderPartSnapshot(factory, purchase, type_id, pending):
     logger.debug('Captured ordered purchase: part=%s type=%s fields=%s projects=%s',
                  part_id, type_id, len(data), len(data['_purchase_sources']))
     return part_id, data
+
+
+def projectOrderQuantity(factory, project_id, component_id):
+    """Read the selected matched position's shortage for the order dialog.
+
+    @param factory [DBFactory] Active catalog; project_id [int] Selected project.
+    @param component_id [int] Selected imported position.
+    @return [int, None] Calculated nonnegative quantity; None leaves unmatched orders at their default.
+    """
+    return factory.scheme.projectOrderQuantity(project_id, component_id)
+
+
+def projectOrderQuantities(factory, project_id):
+    """Read current shortages for all confirmed project links in one batch.
+
+    @param factory [DBFactory] Active catalog; project_id [int] Imported project.
+    @return [dict[int, int]] Nonnegative shortage per confirmed component identity.
+    """
+    return factory.scheme.projectOrderQuantities(project_id)
+
+
+def orderPartInStock(factory, part_id):
+    """Check whether an order's linked card already has stock before opening creation.
+
+    @param factory [DBFactory] Active catalog; part_id [int, None] Confirmed catalog identity.
+    @return [bool] Positive stock, or presence marked with an unknown count.
+    """
+    if part_id is None:
+        return False
+    part = factory.loadElementById(part_id)
+    stock = part['quantity']
+    result = (part['present'] in (1, 'True') if stock is None or str(stock).strip() == ''
+              else float(stock) > 0)
+    logger.debug('Order stock presence checked: part=%s stock=%r present=%r result=%s',
+                 part_id, stock, part['present'], result)
+    return result
+
+
+def projectOrderSnapshot(factory, project_id, component_id, type_id):
+    """Capture the selected project position for order creation without changing catalog data.
+
+    @param factory [DBFactory] Active catalog; project_id [int, None] Selected project.
+    @param component_id [int, None] Selected imported position; type_id [int, None] Selected section.
+    @return [tuple[int, dict]] Optional stock identity and durable properties with source requirements.
+    """
+    from ElPluginMgr.repository import ProjectRepository
+    from . import ElDBDataProj
+    if project_id is None or component_id is None:
+        logger.debug('Order snapshot skipped: no project position selected')
+        return None, {}
+    repository = ProjectRepository(factory.scheme)
+    component = next((row for row in repository.components(project_id) if row['id'] == component_id), None)
+    if component is None or component.get('ignored'):
+        logger.debug('Order snapshot skipped: missing or ignored component=%s', component_id)
+        return None, {}
+    # Use the current shortage, keeping only the explicitly selected project position.
+    source = next((source for row in ElDBDataProj.groupedPurchases(factory)
+                   for source in row['sources'] if source['component_id'] == component_id), None)
+    if source is None:
+        source = dict(component, project_id=project_id, component_id=component_id)
+        project = ElDBDataProj.projectById(factory, project_id)
+        source['project_name'] = project.name if project is not None else ''
+    match = repository.matches(project_id).get(component_id)
+    requirement = dict(component, part_id=match['part_id'] if match else None, sources=[source])
+    import json
+    requirement['properties'] = json.loads(component.get('properties_json') or '{}')
+    logger.debug('Capturing project order: project=%s component=%s part=%s type=%s',
+                 project_id, component_id, requirement['part_id'], type_id)
+    return orderPartSnapshot(factory, requirement, type_id, {})

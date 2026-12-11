@@ -3,7 +3,7 @@ from PyQt6.QtCore import QT_TRANSLATE_NOOP
 from ElTranslations import TranslatedAction as QAction
 from ElTranslations import LanguageManager
 from ElWindowTexts import mainWindowTexts
-from ElConstants import (PROJECT_RIGHT_DEFAULT_WIDTH, CONFIG_PURCHASE_RIGHT_WIDTH, CONFIG_ORDER_RIGHT_WIDTH,
+from ElConstants import (PROJECT_RIGHT_DEFAULT_WIDTH, CONFIG_ORDER_RIGHT_WIDTH,
                          CONFIG_BROWSER_PATH, CONFIG_BROWSER_PARAMS, DEFAULT_BROWSER_PARAMS)
 from ElBrowserLaunch import browserCommand
 from PyQt6.QtGui import QActionGroup
@@ -28,7 +28,7 @@ from ElData.ElDBScheme import DBFactory, Type, Part, Document
 from ElFileDialog import FileListW
 from ElHdrEditDialog import HeaderEditDialog
 from ElProjWindow import ProjWindow
-from ElPurchaseWindow import PurchaseWindow
+from ElOrderProcessing import OrderProcessing
 from ElDocumentImport import DocumentImportController
 from ElUnitsDialog import UnitsDialog
 from ElMarketsDialog import MarketsDialog
@@ -84,7 +84,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
     @attr typesTree [TypesTree] Catalog section navigation.
     @attr partsTable [TableView] Catalog part and document views.
     @attr projWindow [ProjWindow] Project tab controller.
-    @attr purchaseWindow [PurchaseWindow] Purchases tab controller.
+    @attr ordersUi [OrderProcessing] Independent Orders tab controller.
     @attr documentImporter [DocumentImportController] Document zone drops, clipboard and managed file storage.
     @attr languageManager [LanguageManager] Application language and translation state."""
     def __init__(self, dbFactory: DBFactory, config: ElConfig, *args, **kwargs):
@@ -102,7 +102,6 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.setObjectName("Electronic parts workbench")
         self.config: ElConfig = config
         self._project_width_restored = False
-        self._purchase_width_restored = False
         self._order_width_restored = False
         self.factory: DBFactory = dbFactory
 
@@ -140,12 +139,13 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.DelPartBtn.clicked.connect(self.partsTable.deleteRow)
 
         self.projWindow = ProjWindow(self.factory, self)
-        self.purchaseWindow = PurchaseWindow(self.factory, self)
-        self.projWindow.reservationsChanged.connect(self.purchaseWindow.refreshReservationTotals)
-        self.purchaseWindow.partSaved.connect(self.projWindow.refreshMatching)
-        self.purchaseWindow.ordersUi.partReceived.connect(self.projWindow.rematchReceivedPart)
-        self.purchaseWindow.ordersUi.ordersChanged.connect(self.projWindow.refreshOrderStatuses)
-        self.purchaseWindow.ordersUi.catalogSelectionRequested.connect(self.selectReceivedCatalogPart)
+        self.ordersUi = OrderProcessing(self.factory, self)
+        self.projWindow.reservationsChanged.connect(self.refreshReservationTotals)
+        self.ordersUi.partReceived.connect(self.projWindow.rematchReceivedPart)
+        self.ordersUi.ordersChanged.connect(self.projWindow.refreshOrderStatuses)
+        self.ordersUi.ordersChanged.connect(self.refreshReservationTotals)
+        self.ordersUi.catalogSelectionRequested.connect(self.selectReceivedCatalogPart)
+        self.refreshReservationTotals()
         self.projectImports = ProjectImports(self)
 
         self._defineMenu_()
@@ -156,7 +156,6 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         if type(active_tab) is int and 0 <= active_tab < self.view.count():
             self.view.setCurrentIndex(active_tab)
         self.view.currentChanged.connect(self.restoreProjectWidth)
-        self.view.currentChanged.connect(lambda _index: QtCore.QTimer.singleShot(0, self.restorePurchaseWidth))
         self.view.currentChanged.connect(lambda _index: QtCore.QTimer.singleShot(0, self.restoreOrderWidth))
 
     def changeEvent(self, event):
@@ -170,7 +169,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         @return [None] No value is returned."""
         mainWindowTexts(self)
         self.projWindow.retranslate()
-        self.purchaseWindow.retranslate()
+        self.ordersUi.retranslate()
         for language, action in self.languageActions.items():
             action.setChecked(language == self.languageManager.preference)
         for action in self.findChildren(QAction):
@@ -639,10 +638,6 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             if self._project_width_restored:
                 self.config.set_value("project_list_width", self.project_split.sizes()[0], "window")
                 self.config.set_value("project_right_width", self.project_split.sizes()[2], "window")
-            if self._purchase_width_restored:
-                right = self.purchase_spliter.sizes()[1]
-                self.config.set_value(CONFIG_PURCHASE_RIGHT_WIDTH, right, "window")
-                logger.debug('Purchase splitter width saved: right=%s', right)
             if self._order_width_restored:
                 right = self.order_splitter.sizes()[1]
                 self.config.set_value(CONFIG_ORDER_RIGHT_WIDTH, right, "window")
@@ -693,7 +688,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         previous = self.factory
         self.partsTable.setFactory(factory, iconsDir)
         self.factory = factory
-        self.purchaseWindow.setFactory(factory)
+        self.ordersUi.setFactory(factory)
         self.projWindow.setFactory(factory)
         self.projectImports.refresh_plugins()
         ElDBScheme.DB_FACTORY = factory
@@ -758,10 +753,21 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         dlg.exec()
         self.statusbar.showMessage(translate("PartsDB", 'Configure applications for opening documents'))
 
+    def refreshReservationTotals(self):
+        """Refresh catalog reservation totals after project or order changes.
+
+        @return [None] Notify the loaded catalog model without changing its selection.
+        """
+        model = self.partsTable.tableModel
+        if model is not None:
+            model.reservations = ElDBDataParts.reservedQuantities(self.factory)
+            model.layoutChanged.emit()
+        logger.debug('Catalog reservation totals refreshed: loaded=%s', model is not None)
+
     def resize_contents(self):
         """Restore catalog and visible tab splitters after window geometry is applied.
 
-        @return [None] Retain saved purchase/project widths until their tab becomes visible.
+        @return [None] Retain saved project widths until their tab becomes visible.
         """
         available_width = self.selector_split.width() - self.selector_split.handleWidth()
         tree_width = self.config.get_value("tree_width", "window") if self.config is not None else None
@@ -772,7 +778,6 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.selector_split.setStretchFactor(1, 1)
         self.selector_split.setSizes([tree_width, available_width - tree_width])
         self.restoreProjectWidth()
-        self.restorePurchaseWidth()
 
     def showEvent(self, event):
         """Restore matching sidebar geometry after the initial visible layout is ready.
@@ -781,34 +786,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         """
         super().showEvent(event)
         QtCore.QTimer.singleShot(0, self.restoreProjectWidth)
-        QtCore.QTimer.singleShot(0, self.restorePurchaseWidth)
         QtCore.QTimer.singleShot(0, self.restoreOrderWidth)
 
-    def restorePurchaseWidth(self, index=None):
-        """Restore the saved purchase-detail width when Purchases first becomes visible.
-
-        @param index [int, None] Optional tab index supplied by Qt; visibility decides whether to restore.
-        @return [None] Preserve hidden-tab preferences and let the left pane absorb later window resizing.
-        """
-        if self._purchase_width_restored or not self.purchases_tab.isVisible():
-            return
-        # A newly selected tab may still have the old page geometry, including its margins.
-        self.purchases_tab.layout().activate()
-        available = max(0, self.purchase_spliter.width() - self.purchase_spliter.handleWidth())
-        if available == 0:
-            return
-        right = self.config.get_value(CONFIG_PURCHASE_RIGHT_WIDTH, "window") if self.config is not None else None
-        if type(right) is not int or right < 0:
-            right = self.purchase_spliter.sizes()[1]
-        right = min(right, available)
-        self.purchase_spliter.setStretchFactor(0, 1)
-        self.purchase_spliter.setStretchFactor(1, 0)
-        self.purchase_spliter.setSizes([available - right, right])
-        self.frame_6.layout().activate()
-        if self.purchase_spliter.sizes()[1] != right:
-            self.purchase_spliter.setSizes([available - right, right])
-        self._purchase_width_restored = True
-        logger.debug('Purchase splitter width restored: sizes=%s', self.purchase_spliter.sizes())
 
     def restoreOrderWidth(self, index=None):
         """Restore the independent order-detail width after the Orders tab becomes visible.
@@ -860,7 +839,5 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         ###  Load Tree
         self.typesTree.load()
         # pass
-
-
 
 

@@ -8,7 +8,7 @@ from PyQt6.QtCore import Qt, QRect
 from PyQt6.QtGui import QImage, QPainter, QColor
 from PyQt6.QtWidgets import QMessageBox, QStyleOptionViewItem, QComboBox
 from ElConfig import ElConfig
-from ElConstants import PROJECT_MATCH_STATUS_COLUMN, PROJECT_ORDERED_ROLE, PROJECT_MATCHED_COLOR
+from ElConstants import PROJECT_MATCH_STATUS_COLUMN, PROJECT_ORDERED_ROLE, PROJECT_MATCHED_COLOR, PROJECT_ORDERED_COLOR
 from ElData.ElDBScheme import DBFactory, ELEMENT_FLD_NAMES
 from ElHdrEditDialog import HeaderEditDialog
 from ElMainWindow import MainWindow
@@ -55,7 +55,6 @@ class ProjectSelectorTests(unittest.TestCase):
         self.addCleanup(self.window.languageManager.close)
         self.addCleanup(self.window.close)
         self.controller = self.window.projWindow
-        self.purchase = self.window.purchaseWindow
 
     def choose(self, part):
         """Select a stock card. @param part [Part] Card in the child section."""
@@ -66,6 +65,445 @@ class ProjectSelectorTests(unittest.TestCase):
                 self.window.parts_list.setCurrentIndex(index)
                 return
         self.fail('Catalog card missing')
+
+    def test_component_model_localizes_dnp_without_changing_raw_flags_or_resetting_rows(self):
+        """Keep DNP input and presentation inside the model, with language-independent stored flags.
+
+        @return [None] Preserve stable indices and perform no SQL when rendering cached translations.
+        """
+        from PyQt6.QtCore import QPersistentModelIndex
+        from PyQt6.QtTest import QSignalSpy
+        from ElConstants import PROJECT_DNP_COLUMN, PROJECT_FIELD_VALUE_ROLE
+        from ElProjectPartsModel import ProjectPartsModel
+        model = self.controller.componentsModel
+        self.assertIsInstance(model, ProjectPartsModel)
+        dnp = model.indexForComponent(self.component_id, PROJECT_DNP_COLUMN)
+        status = model.indexForComponent(self.component_id, PROJECT_MATCH_STATUS_COLUMN)
+        persistent = QPersistentModelIndex(dnp)
+        resets = QSignalSpy(model.modelReset)
+        self.assertEqual(dnp.data(), 'No')
+        self.assertIs(dnp.data(PROJECT_FIELD_VALUE_ROLE), False)
+        self.window.languageManager.setLanguage('ru')
+        self.assertEqual(dnp.data(), 'Нет')
+        self.assertEqual(status.data(), 'Не найдено')
+        before = list(self.factory.scheme.db.conn.iterdump())
+        with mock.patch.object(self.factory.scheme.db, 'execute', side_effect=AssertionError('SQL while translating')):
+            model.retranslate()
+        self.assertEqual(list(self.factory.scheme.db.conn.iterdump()), before)
+        self.assertTrue(model.setData(dnp, 'Да', Qt.ItemDataRole.EditRole))
+        self.assertEqual(dnp.data(), 'Да')
+        self.assertIs(dnp.data(PROJECT_FIELD_VALUE_ROLE), True)
+        self.assertEqual(status.data(), 'Не используется')
+        self.assertTrue(self.repo.components(self.project_id)[0]['dnp'])
+        before = list(self.factory.scheme.db.conn.iterdump())
+        self.window.languageManager.setLanguage('en')
+        self.assertEqual(dnp.data(), 'Yes')
+        self.assertEqual(status.data(), 'Not Used')
+        self.assertEqual(list(self.factory.scheme.db.conn.iterdump()), before)
+        self.assertTrue(model.setData(dnp, 'No', Qt.ItemDataRole.EditRole))
+        self.assertEqual(dnp.data(), 'No')
+        self.assertFalse(self.repo.components(self.project_id)[0]['dnp'])
+        self.assertTrue(persistent.isValid())
+        self.assertEqual(len(resets), 0)
+        self.assertFalse(model.setData(dnp, 'invalid', Qt.ItemDataRole.EditRole))
+        self.assertFalse(model.componentValue(self.component_id, 'dnp'))
+
+    def test_component_model_reports_failed_dnp_edit_without_changing_display(self):
+        """Keep editor, raw cache and database consistent when the data layer rejects a DNP change.
+
+        @return [None] Emit a diagnostic with traceback and preserve the original flag.
+        """
+        from ElConstants import PROJECT_DNP_COLUMN, PROJECT_FIELD_VALUE_ROLE
+        model = self.controller.componentsModel
+        dnp = model.indexForComponent(self.component_id, PROJECT_DNP_COLUMN)
+        before = list(self.factory.scheme.db.conn.iterdump())
+        with mock.patch('ElProjectPartsModel.ElDBDataProj.setComponentDnp', side_effect=ValueError('Rejected')), \
+                mock.patch('ElProjWindow.QMessageBox.critical') as error, \
+                self.assertLogs('ElProjectPartsModel', level='ERROR') as logs:
+            self.assertFalse(model.setData(dnp, 'Yes', Qt.ItemDataRole.EditRole))
+        error.assert_called_once()
+        self.assertIsNotNone(logs.records[0].exc_info)
+        self.assertEqual(dnp.data(), 'No')
+        self.assertIs(dnp.data(PROJECT_FIELD_VALUE_ROLE), False)
+        self.assertEqual(list(self.factory.scheme.db.conn.iterdump()), before)
+
+    def test_order_snapshot_keeps_only_selected_project_source(self):
+        """Capture a confirmed card and only its selected project requirement.
+
+        @return [None] Preserve unrelated demand for the same card and ignore unconfirmed candidates.
+        """
+        from ElData import ElDBDataParts
+        self.repo.set_match(self.component_id, self.first.id)
+        other_id = self.repo.save(ImportedProject('Other', components=[
+            ImportedComponent('other', 'R2', kind='resistor', value_raw='missing')]),
+            'test', 'file:///tmp/order-other')
+        self.repo.set_match(self.repo.components(other_id)[0]['id'], self.first.id)
+        for project_id in (self.project_id, other_id):
+            self.factory.scheme.setProjectReserved(project_id, True)
+        part_id, snapshot = ElDBDataParts.projectOrderSnapshot(
+            self.factory, self.project_id, self.component_id, self.child.recId)
+        self.assertEqual(part_id, self.first.id)
+        self.assertEqual(snapshot['part_num'], 'First')
+        self.assertEqual([source['component_id'] for source in snapshot['_purchase_sources']],
+                         [self.component_id])
+        self.assertEqual(self.window.view.count(), 3)
+
+    def test_not_used_status_and_manual_dnp_removal_enable_explicit_reservation(self):
+        """Clear DNP through the clicked row without reserving it or losing another row's reservation.
+
+        @return [None] Persist the edit, show grey Not Used before it, and release all manual reservations.
+        """
+        from ElConstants import PROJECT_NOT_USED_COLOR
+        from ElData import ElDBDataProj
+        from ElWindowTexts import (projectClearDnpText, projectComponentReservationText,
+                                   projectReleaseAllReservationsText)
+        self.repo.save(ImportedProject('Test', components=[
+            ImportedComponent('d1', 'D1', kind='diode', value_raw='LED', dnp=True),
+            ImportedComponent('d2', 'D2', kind='diode', value_raw='1N4007')]),
+            'test', 'file:///tmp/sidebar', self.project_id)
+        ids = {row['reference']: row['id'] for row in self.repo.components(self.project_id)}
+        for reference, part in (('D1', self.first), ('D2', self.second)):
+            self.repo.set_match(ids[reference], part.id)
+            part['quantity'] = 5
+            part.save()
+        self.controller.refreshMatching()
+        self.controller.setComponentReservation(ids['D2'], True)
+        self.window.view.setCurrentWidget(self.window.project_tab)
+        self.window.show()
+        app.processEvents()
+        row = next(row for row in range(self.controller.componentsModel.rowCount())
+                   if self.controller.componentsModel.index(row, 1).data() == 'D1')
+        status = self.controller.componentsModel.index(row, PROJECT_MATCH_STATUS_COLUMN)
+        point = self.window.prj_parts_all.visualRect(status.siblingAtColumn(1)).center()
+        self.assertEqual(status.data(), 'Not Used')
+        self.assertEqual(status.data(Qt.ItemDataRole.ForegroundRole).name(), PROJECT_NOT_USED_COLOR)
+
+        def choose(text):
+            """Choose a translated action. @param text [str]. @return [callable] Menu selector."""
+            def execute(menu, position):
+                """Pick an enabled action. @param menu [QMenu]; position [QPoint]. @return [QAction]."""
+                action = next(action for action in menu.actions() if action.text() == text)
+                self.assertTrue(action.isEnabled())
+                return action
+            return execute
+
+        self.window.languageManager.setLanguage('ru')
+        self.assertEqual(status.data(), 'Не используется')
+        with mock.patch('ElProjWindow.QMenu.exec', new=choose(projectClearDnpText())):
+            self.controller.matchMenu(point)
+        self.assertEqual(status.data(), 'Найдено')
+        self.assertFalse(next(row for row in self.repo.components(self.project_id) if row['id'] == ids['D1'])['dnp'])
+        self.assertEqual(ElDBDataProj.reservedComponents(self.factory, self.project_id), {ids['D2']})
+        with mock.patch('ElProjWindow.QMenu.exec', new=choose(projectComponentReservationText(False))):
+            self.controller.matchMenu(point)
+        self.assertEqual(ElDBDataProj.reservedComponents(self.factory, self.project_id), set(ids.values()))
+        with mock.patch('ElProjWindow.QMenu.exec', new=choose(projectReleaseAllReservationsText())):
+            self.controller.matchMenu(point)
+        self.assertEqual(ElDBDataProj.reservedComponents(self.factory, self.project_id), set())
+        self.assertEqual(self.factory.scheme.reservedQuantities(), {})
+        self.assertEqual(status.data(), 'Найдено')
+        reopened = DBFactory(self.factory.db_file)
+        self.addCleanup(reopened.disconnect)
+        self.assertFalse(next(row for row in ProjectRepository(reopened.scheme).components(self.project_id)
+                              if row['id'] == ids['D1'])['dnp'])
+
+    def test_context_reservation_targets_one_row_and_bulk_button_reserves_remaining_rows(self):
+        """Reserve/release the clicked position independently and retain the whole-project command.
+
+        @return [None] Preserve other row memberships and support translated context-menu actions.
+        """
+        from ElData import ElDBDataProj
+        from ElWindowTexts import projectComponentReservationText
+        self.repo.save(ImportedProject('Test', components=[
+            ImportedComponent('a', 'R1', kind='resistor', value_raw='one'),
+            ImportedComponent('b', 'R2', kind='resistor', value_raw='two')]),
+            'test', 'file:///tmp/sidebar', self.project_id)
+        ids = [row['id'] for row in self.repo.components(self.project_id)]
+        for component_id, part in zip(ids, (self.first, self.second)):
+            self.repo.set_match(component_id, part.id)
+            part['quantity'] = 5
+            part.save()
+        self.controller.refreshMatching()
+        self.window.view.setCurrentWidget(self.window.project_tab)
+        self.window.show()
+        app.processEvents()
+        index = self.controller.componentsModel.index(0, 1)
+        point = self.window.prj_parts_all.visualRect(index).center()
+
+        def reserve(menu, position):
+            """Choose row reservation. @param menu [QMenu]; position [QPoint]. @return [QAction]."""
+            return next(action for action in menu.actions() if action.text() == projectComponentReservationText(False))
+
+        def release(menu, position):
+            """Choose row release. @param menu [QMenu]; position [QPoint]. @return [QAction]."""
+            return next(action for action in menu.actions() if action.text() == projectComponentReservationText(True))
+
+        self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(1, 0))
+        with mock.patch('ElProjWindow.QMenu.exec', new=reserve):
+            self.controller.matchMenu(point)
+        self.assertEqual(ElDBDataProj.reservedComponents(self.factory, self.project_id), {ids[0]})
+        self.assertEqual(self.window.reserve_cmd.text(), 'Reserve parts')
+        self.assertTrue(self.window.d_proj_link_cmd.isEnabled())
+        self.window.languageManager.setLanguage('ru')
+        with mock.patch('ElProjWindow.QMenu.exec', new=release):
+            self.controller.matchMenu(point)
+        self.assertEqual(ElDBDataProj.reservedComponents(self.factory, self.project_id), set())
+        with mock.patch('ElProjWindow.QMenu.exec', new=reserve):
+            self.controller.matchMenu(point)
+        self.window.reserve_cmd.click()
+        self.assertEqual(ElDBDataProj.reservedComponents(self.factory, self.project_id), set(ids))
+        self.window.reserve_cmd.click()
+        self.assertEqual(ElDBDataProj.reservedComponents(self.factory, self.project_id), set())
+
+    def test_reserved_status_requires_button_confirmed_link_and_sufficient_stock(self):
+        """Show Reserved only for sufficiently stocked confirmed links after explicit reservation.
+
+        @return [None] Preserve missing/shortage statuses and restore reservations after reload and release.
+        """
+        from ElConstants import PROJECT_RESERVED_COLOR, PROJECT_SHORTAGE_COLOR
+        from ElData import ElDBDataProj
+        self.repo.save(ImportedProject('Test', components=[
+            ImportedComponent('a', 'R1', kind='resistor', value_raw='enough'),
+            ImportedComponent('b', 'R2', kind='resistor', value_raw='shortage'),
+            ImportedComponent('c', 'R3', kind='resistor', value_raw='unmatched')]),
+            'test', 'file:///tmp/sidebar', self.project_id)
+        components = {row['reference']: row['id'] for row in self.repo.components(self.project_id)}
+        self.first['quantity'] = 5
+        self.first.save()
+        self.second['quantity'] = 0
+        self.second.save()
+        self.repo.set_match(components['R1'], self.first.id)
+        self.repo.set_match(components['R2'], self.second.id)
+        self.controller.refreshMatching()
+
+        def statuses():
+            """Read visible status cells by project reference. @return [dict[str, QModelIndex]]."""
+            return {self.controller.componentsModel.index(row, 1).data():
+                    self.controller.componentsModel.index(row, PROJECT_MATCH_STATUS_COLUMN)
+                    for row in range(self.controller.componentsModel.rowCount())}
+
+        self.assertEqual(statuses()['R1'].data(), 'Found')
+        self.assertEqual(ElDBDataProj.reservedComponents(self.factory, self.project_id), set())
+        self.window.reserve_cmd.click()
+        self.assertEqual(ElDBDataProj.reservedComponents(self.factory, self.project_id),
+                         {components['R1'], components['R2']})
+        for language in ('en', 'ru'):
+            self.window.languageManager.setLanguage(language)
+            self.controller.loadComponents(self.controller.project)
+            state = statuses()
+            self.assertEqual(state['R1'].data(), 'Зарезервировано' if language == 'ru' else 'Reserved')
+            self.assertEqual(state['R1'].data(Qt.ItemDataRole.ForegroundRole).name(), PROJECT_RESERVED_COLOR)
+            self.assertEqual(state['R2'].data(), 'Недостаточно' if language == 'ru' else 'Not enough')
+            self.assertEqual(state['R2'].data(Qt.ItemDataRole.ForegroundRole).name(), PROJECT_SHORTAGE_COLOR)
+            self.assertEqual(state['R3'].data(), 'Не найдено' if language == 'ru' else 'Not Found')
+        reopened = DBFactory(self.factory.db_file)
+        self.addCleanup(reopened.disconnect)
+        self.assertEqual(ElDBDataProj.reservedComponents(reopened, self.project_id),
+                         {components['R1'], components['R2']})
+        self.window.reserve_cmd.click()
+        self.assertEqual(statuses()['R1'].data(), 'Найдено')
+        self.assertEqual(statuses()['R2'].data(), 'Недостаточно')
+        self.assertEqual(statuses()['R3'].data(), 'Не найдено')
+        self.assertEqual(ElDBDataProj.reservedComponents(self.factory, self.project_id), set())
+
+    def test_context_order_uses_clicked_row_and_shared_creation_path(self):
+        """Order the right-clicked row even while another project row is selected.
+
+        @return [None] Preserve shared shortage/warning behavior and localized menu captions.
+        """
+        from PyQt6.QtWidgets import QDialog
+        self.repo.save(ImportedProject('Test', components=[
+            ImportedComponent('a', 'R1', kind='resistor', value_raw='missing'),
+            ImportedComponent('b', 'R2', kind='resistor', value_raw='other')]),
+            'test', 'file:///tmp/sidebar', self.project_id)
+        rows = self.repo.components(self.project_id)
+        target = next(row for row in rows if row['reference'] == 'R2')
+        self.repo.set_match(target['id'], self.second.id)
+        self.second['quantity'] = 5
+        self.second.save()
+        self.controller.refreshMatching()
+        self.window.view.setCurrentWidget(self.window.project_tab)
+        self.window.show()
+        app.processEvents()
+        target_index = next(self.controller.componentsModel.index(row, 1)
+            for row in range(self.controller.componentsModel.rowCount())
+            if self.controller.componentsModel.index(row, 0).data(Qt.ItemDataRole.UserRole) == target['id'])
+        point = self.window.prj_parts_all.visualRect(target_index).center()
+
+        def choose_order(menu, position):
+            """Choose the translated shared order command. @param menu [QMenu]; position [QPoint]."""
+            return next(action for action in menu.actions()
+                        if action.text() == self.window.order_part_cmd.text())
+
+        for language in ('en', 'ru'):
+            self.window.languageManager.setLanguage(language)
+            self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 0))
+            with mock.patch('ElProjWindow.QMenu.exec', new=choose_order), \
+                    mock.patch('ElOrderProcessing.QMessageBox.warning',
+                               return_value=QMessageBox.StandardButton.Yes) as warning, \
+                    mock.patch('ElOrderProcessing.OrderDialog') as dialog:
+                dialog.return_value.exec.return_value = QDialog.DialogCode.Rejected
+                self.controller.matchMenu(point)
+                warning.assert_called_once()
+                self.assertEqual(dialog.call_args.kwargs['part_id'], self.second.id)
+                self.assertEqual(dialog.call_args.kwargs['quantity'], 0)
+                self.assertEqual(self.controller.selectedComponentId, target['id'])
+
+    def test_confirmed_match_status_compares_current_stock_and_uses_requested_colors(self):
+        """Refresh stock-sensitive captions while preserving matches and both language variants.
+
+        @return [None] Show green Found, blue Not enough and red Not Found without writing data.
+        """
+        from ElConstants import PROJECT_SHORTAGE_COLOR, PROJECT_UNMATCHED_COLOR
+        self.repo.set_match(self.component_id, self.first.id)
+        for stock, expected, color in ((0, 'Not enough', PROJECT_SHORTAGE_COLOR),
+                                       (2, 'Found', PROJECT_MATCHED_COLOR)):
+            self.first['quantity'] = stock
+            self.first.save()
+            before = list(self.factory.scheme.db.conn.iterdump())
+            self.controller.refreshMatching()
+            status = self.controller.componentsModel.index(0, PROJECT_MATCH_STATUS_COLUMN)
+            self.assertEqual(status.data(), expected)
+            self.assertEqual(status.data(Qt.ItemDataRole.ForegroundRole).name(), color)
+            self.window.languageManager.setLanguage('ru')
+            self.assertEqual(status.data(), {'Found': 'Найдено', 'Not enough': 'Недостаточно'}[expected])
+            self.window.languageManager.setLanguage('en')
+            self.assertEqual(list(self.factory.scheme.db.conn.iterdump()), before)
+        self.repo.set_match(self.component_id, None)
+        self.controller.refreshMatching()
+        status = self.controller.componentsModel.index(0, PROJECT_MATCH_STATUS_COLUMN)
+        self.assertEqual(status.data(), 'Not Found')
+        self.assertEqual(status.data(Qt.ItemDataRole.ForegroundRole).name(), PROJECT_UNMATCHED_COLOR)
+
+    def test_existing_stock_warning_can_cancel_before_order_dialog(self):
+        """Require confirmation before opening creation for a part already on the shelf.
+
+        @return [None] Default to cancellation and open creation only after explicit Yes.
+        """
+        from PyQt6.QtWidgets import QDialog
+        self.first['quantity'] = 6
+        self.first.save()
+        self.repo.set_match(self.component_id, self.first.id)
+        self.controller.refreshMatching()
+        self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 0))
+        with mock.patch('ElOrderProcessing.QMessageBox.warning',
+                        return_value=QMessageBox.StandardButton.No) as warning, \
+                mock.patch('ElOrderProcessing.OrderDialog') as dialog:
+            self.window.order_part_cmd.click()
+            dialog.assert_not_called()
+            self.assertEqual(warning.call_args.args[-1], QMessageBox.StandardButton.No)
+            warning.return_value = QMessageBox.StandardButton.Yes
+            dialog.return_value.exec.return_value = QDialog.DialogCode.Rejected
+            self.window.order_part_cmd.click()
+            dialog.assert_called_once()
+            self.assertEqual(dialog.call_args.kwargs['quantity'], 0)
+        self.assertEqual(self.factory.scheme.orderedProjectComponents(self.project_id), set())
+
+    def test_selected_matched_row_prefills_and_saves_current_shortage(self):
+        """Use the selected table row and save its calculated shortage through the real dialog.
+
+        @return [None] Ignore stale sidebar selection and persist the displayed quantity.
+        """
+        from PyQt6.QtCore import QTimer
+        from ElData.ElDBDataMarkets import MarketsDataStore
+        from ElData.ElDBDataOrders import OrdersDataStore
+        self.repo.save(ImportedProject('Test', components=[ImportedComponent(
+            str(index), 'R' + str(index), kind='resistor', value_raw='missing')
+            for index in range(10)]),
+            'test', 'file:///tmp/sidebar', self.project_id)
+        self.repo.set_match(self.component_id, self.first.id)
+        self.first['quantity'] = 6
+        self.first['present'] = True
+        self.first.save()
+        self.controller.loadComponents(self.controller.project)
+        self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 0))
+        self.controller.selectedComponentId = None
+        MarketsDataStore(self.factory.scheme).save(None, 'Shop', '', '')
+        observed = []
+
+        def accept_order():
+            """Record the displayed quantity and accept the modal order. @return [None]."""
+            dialog = app.activeModalWidget()
+            observed.append(dialog.ui.quantity.value())
+            dialog.ui.number.setText('CALCULATED')
+            dialog.accept()
+
+        QTimer.singleShot(0, accept_order)
+        with mock.patch('ElOrderProcessing.QMessageBox.warning', return_value=QMessageBox.StandardButton.Yes) as warning:
+            self.window.order_part_cmd.click()
+        warning.assert_called_once()
+        order = OrdersDataStore(self.factory.scheme).orders()[0]
+        self.assertEqual(observed, [4])
+        self.assertEqual((order['part_id'], order['quantity']), (self.first.id, 4))
+
+    def test_order_shortage_accounts_for_other_reserves_and_excludes_own(self):
+        """Calculate fresh shortages before and after reservation without counting own demand twice.
+
+        @return [None] Retain other positions' reserves and apply stock changes immediately.
+        """
+        from ElData import ElDBDataParts
+        self.repo.save(ImportedProject('Test', components=[ImportedComponent(
+            str(index), 'R' + str(index), kind='resistor', value_raw='missing')
+            for index in range(10)]),
+            'test', 'file:///tmp/sidebar', self.project_id)
+        self.repo.set_match(self.component_id, self.first.id)
+        self.first['quantity'] = 6
+        self.first['present'] = True
+        self.first.save()
+        other_id = self.repo.save(ImportedProject('Other', components=[ImportedComponent(
+            str(index), 'R' + str(index), kind='resistor', value_raw='other')
+            for index in range(3)]), 'test', 'file:///tmp/other-order')
+        self.repo.set_match(self.repo.components(other_id)[0]['id'], self.first.id)
+        self.factory.scheme.setProjectReserved(other_id, True)
+        for reserved in (False, True):
+            with self.subTest(reserved=reserved):
+                self.factory.scheme.setProjectReserved(self.project_id, reserved)
+                self.assertEqual(ElDBDataParts.projectOrderQuantity(
+                    self.factory, self.project_id, self.component_id), 7)
+        for stock, present, expected in ((20, True, 0), (0, True, 10),
+                                         ('', True, 0), ('', False, 10),
+                                         (None, True, 0), (None, False, 10)):
+            with self.subTest(stock=stock, present=present):
+                with self.factory.scheme.db.conn:
+                    self.factory.scheme.db.conn.execute(
+                        'UPDATE PARTS SET quantity=?,present=? WHERE id=?',
+                        (stock, present, self.first.id))
+                self.assertEqual(ElDBDataParts.projectOrderQuantity(
+                    self.factory, self.project_id, self.component_id), expected)
+
+    def test_unmatched_order_stays_manual_and_empty_selection_opens_nothing(self):
+        """Skip stock arithmetic for unmatched rows and require a selected prj_parts_all row.
+
+        @return [None] Open with quantity 1 and never reuse a stale sidebar selection.
+        """
+        from PyQt6.QtWidgets import QDialog
+        self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 0))
+        with mock.patch('ElOrderProcessing.OrderDialog') as dialog:
+            dialog.return_value.exec.return_value = QDialog.DialogCode.Rejected
+            self.window.order_part_cmd.click()
+            self.assertIsNone(dialog.call_args.kwargs['part_id'])
+            self.assertEqual(dialog.call_args.kwargs['quantity'], 1)
+            self.window.prj_parts_all.clearSelection()
+            self.window.order_part_cmd.click()
+            self.assertEqual(dialog.call_count, 1)
+
+    def test_unreserved_project_position_supplies_order_snapshot(self):
+        """Capture imported properties without requiring reservation or a catalog card.
+
+        @return [None] Retain source identity and skip missing or ignored project positions.
+        """
+        from ElData import ElDBDataParts
+        part_id, snapshot = ElDBDataParts.projectOrderSnapshot(
+            self.factory, self.project_id, self.component_id, self.child.recId)
+        self.assertIsNone(part_id)
+        self.assertEqual(snapshot['part_num'], 'missing')
+        self.assertEqual(snapshot['type_id'], self.child.recId)
+        self.assertEqual(snapshot['_purchase_sources'][0]['project_id'], self.project_id)
+        self.assertEqual(ElDBDataParts.projectOrderSnapshot(
+            self.factory, self.project_id, None, self.child.recId), (None, {}))
+        self.factory.scheme.setProjectComponentIgnored(self.component_id, True)
+        self.assertEqual(ElDBDataParts.projectOrderSnapshot(
+            self.factory, self.project_id, self.component_id, self.child.recId), (None, {}))
 
     def test_order_project_button_uses_selected_projects_plugin_without_switching_tabs(self):
         """Open the ordered project using its own plugin and preserve project-tab selection.
@@ -88,7 +526,7 @@ class ProjectSelectorTests(unittest.TestCase):
         order_id = OrdersDataStore(self.factory.scheme).create(market_id, 'PROJECT', part_data={
             '_purchase_sources': [dict(project_id=project_id, project_name='Ordered project',
                                        model='Part', quantity=2, reference='R1, R2')]})
-        orders = self.purchase.ordersUi
+        orders = self.window.ordersUi
         original = self.controller.project
         orders.refreshOrders(order_id)
         self.assertTrue(self.window.ord_proj_open_cmd.isEnabled())
@@ -123,7 +561,7 @@ class ProjectSelectorTests(unittest.TestCase):
         store = OrdersDataStore(self.factory.scheme)
         order_id = store.create(market_id, 'RECEIVED-SIGNALS', quantity=4, part_data={
             'type_id': self.child.recId, 'part_num': 'missing', 'value': 3, 'units': 'kR', 'package': '0603'})
-        orders = self.purchase.ordersUi
+        orders = self.window.ordersUi
         matching_signal = QSignalSpy(orders.partReceived)
         catalog_signal = QSignalSpy(orders.catalogSelectionRequested)
         committed = []
@@ -196,11 +634,11 @@ class ProjectSelectorTests(unittest.TestCase):
         from ElData.ElDBDataOrders import OrdersDataStore
         MarketsDataStore(self.factory.scheme).save(None, 'Order shop', '', '')
         self.window.reserve_cmd.click()
-        self.assertEqual(self.purchase.purchaseModel.rowCount(), 1)
-        self.window.purchase_tbl.setCurrentIndex(self.purchase.purchaseModel.index(0, 0))
+        self.assertEqual(len(self.factory.scheme.loadPurchaseRows()), 1)
+        self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 0))
         QTimer.singleShot(0, lambda: QApplication.activeModalWidget().reject())
-        self.window.start_order_cmd.click()
-        self.assertEqual(self.purchase.purchaseModel.rowCount(), 1)
+        self.window.order_part_cmd.click()
+        self.assertEqual(len(self.factory.scheme.loadPurchaseRows()), 1)
         self.assertEqual(OrdersDataStore(self.factory.scheme).orders(), [])
 
         def create_order():
@@ -210,20 +648,18 @@ class ProjectSelectorTests(unittest.TestCase):
             dialog.accept()
 
         QTimer.singleShot(0, create_order)
-        self.window.start_order_cmd.click()
-        self.assertEqual(self.purchase.purchaseModel.rowCount(), 0)
-        self.assertIsNone(self.purchase.purchaseDraftSource)
+        self.window.order_part_cmd.click()
+        self.assertEqual(len(self.factory.scheme.loadPurchaseRows()), 0)
         status = self.controller.componentsModel.index(0, PROJECT_MATCH_STATUS_COLUMN)
         self.assertEqual(status.data(), 'Ordered')
         self.assertTrue(status.data(PROJECT_ORDERED_ROLE))
-        self.assertEqual(status.data(Qt.ItemDataRole.ForegroundRole).name(), PROJECT_MATCHED_COLOR)
+        self.assertEqual(status.data(Qt.ItemDataRole.ForegroundRole).name(), PROJECT_ORDERED_COLOR.lower())
         self.controller.loadComponents(self.controller.project)
         self.assertEqual(self.controller.componentsModel.index(0, PROJECT_MATCH_STATUS_COLUMN).data(), 'Ordered')
         self.window.languageManager.setLanguage('ru')
-        self.assertEqual(self.controller.componentsModel.index(0, PROJECT_MATCH_STATUS_COLUMN).data(), 'Ordered')
+        self.assertEqual(self.controller.componentsModel.index(0, PROJECT_MATCH_STATUS_COLUMN).data(), 'Заказано')
         self.window.languageManager.setLanguage('en')
-        self.purchase.refreshPurchases()
-        self.assertEqual(self.purchase.purchaseModel.rowCount(), 0)
+        self.assertEqual(len(self.factory.scheme.loadPurchaseRows()), 0)
         other = DBFactory(self.factory.db_file)
         self.addCleanup(other.disconnect)
         self.assertEqual(other.scheme.loadPurchaseRows(), [])
@@ -237,11 +673,11 @@ class ProjectSelectorTests(unittest.TestCase):
 
         QTimer.singleShot(0, cancel_order)
         self.window.order_complete_cmd.click()
-        self.assertEqual(self.purchase.purchaseModel.rowCount(), 1)
-        self.assertEqual(self.purchase.purchaseModel.index(0, 3).data(), 1)
+        self.assertEqual(len(self.factory.scheme.loadPurchaseRows()), 1)
+        self.assertEqual(self.factory.scheme.loadPurchaseRows()[0]['quantity'], 1)
         self.assertEqual(OrdersDataStore(self.factory.scheme).orders()[0]['status'], 'Cancel')
         status = self.controller.componentsModel.index(0, PROJECT_MATCH_STATUS_COLUMN)
-        self.assertEqual(status.data(), 'NO')
+        self.assertEqual(status.data(), 'Not Found')
         self.assertFalse(status.data(PROJECT_ORDERED_ROLE))
         self.assertEqual(other.scheme.orderedProjectComponents(self.project_id), set())
 
@@ -254,11 +690,9 @@ class ProjectSelectorTests(unittest.TestCase):
         from ElData.ElDBDataMarkets import MarketsDataStore
         from ElData.ElDBDataOrders import OrdersDataStore
         self.factory.scheme.setProjectReserved(self.project_id, True)
-        self.purchase.refreshPurchases()
-        self.window.purchase_tbl.setCurrentIndex(self.purchase.purchaseModel.index(0, 0))
-        source = self.purchase.purchaseDraftSource
-        part_id, snapshot = ElDBDataParts.orderPartSnapshot(self.factory, source,
-            self.purchase.purchaseDraftType, self.purchase.purchaseDraftValues())
+        self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 0))
+        part_id, snapshot = ElDBDataParts.projectOrderSnapshot(self.factory, self.project_id,
+            self.component_id, self.child.recId)
         market_id = MarketsDataStore(self.factory.scheme).save(None, 'Source shop', '', '')
         store = OrdersDataStore(self.factory.scheme)
         order_id = store.create(market_id, 'COVERED', part_id=part_id, part_data=snapshot)
@@ -281,571 +715,27 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertEqual({row['project_id'] for row in rows}, {self.project_id, other_id})
         self.assertEqual(next(row['value_raw'] for row in rows if row['project_id'] == self.project_id), 'changed')
 
-    def test_manual_link_refreshes_reserved_catalog_and_purchase_views(self):
+    def test_manual_link_refreshes_reserved_catalog_and_shortages(self):
         """Link a reserved row and refresh purchases immediately without a release. @return [None]."""
         self.first['quantity'] = 5
         self.first.save()
         self.window.reserve_cmd.click()
-        self.assertEqual(self.purchase.purchaseModel.rowCount(), 1)
+        self.assertEqual(len(self.factory.scheme.loadPurchaseRows()), 1)
         self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 2))
         self.choose(self.first)
         self.assertTrue(self.window.p_link_cmd.isEnabled())
         self.window.p_link_cmd.click()
         self.assertEqual(self.repo.matches(self.project_id)[self.component_id]['part_id'], self.first.id)
         self.assertTrue(self.factory.scheme.projectReserved(self.project_id))
+        self.assertEqual(self.factory.scheme.reservedQuantities(), {})
+        self.assertEqual(self.window.reserve_cmd.text(), 'Reserve parts')
+        self.window.reserve_cmd.click()
         self.assertEqual(self.factory.scheme.reservedQuantities(), {self.first.id: 1})
-        self.assertEqual(self.purchase.purchaseModel.rowCount(), 0)
+        self.assertEqual(len(self.factory.scheme.loadPurchaseRows()), 0)
         self.assertEqual(self.controller.selectedComponentId, self.component_id)
         self.controller.refresh()
         self.assertTrue(self.window.p_link_cmd.isEnabled())
 
-    def test_purchase_table_refresh_and_translation(self):
-        """Show global purchase demand, hidden provenance, localized headers and release updates."""
-        self.assertEqual(self.purchase.purchaseModel.rowCount(), 0)
-        self.window.reserve_cmd.click()
-        model = self.purchase.purchaseModel
-        self.assertEqual(model.rowCount(), 1)
-        self.assertEqual(model.index(0, 3).data(), 1)
-        self.assertEqual(model.columnCount(), 5)
-        self.window.purchase_tbl.setCurrentIndex(model.index(0, 3))
-        self.assertEqual(self.purchase.purchaseProjectsModel.index(0, 0).data(), 'Test')
-        self.assertEqual(self.purchase.purchaseProjectsModel.index(0, 1).data(), 1)
-        self.assertEqual(model.index(0, 0).data(Qt.ItemDataRole.UserRole)['sources'][0]['project_id'],
-                         self.project_id)
-        self.assertFalse(model.flags(model.index(0, 3)) & Qt.ItemFlag.ItemIsEditable)
-        self.window.languageManager.setLanguage('ru')
-        self.assertEqual(model.headerData(3, Qt.Orientation.Horizontal), 'К закупке')
-        self.window.reserve_cmd.click()
-        self.assertEqual(model.rowCount(), 0)
-        self.assertEqual(self.purchase.purchaseProjectsModel.rowCount(), 0)
-        self.window.view.setCurrentWidget(self.window.catalog_tab)
-        self.factory.scheme.setProjectReserved(self.project_id, True)
-        self.window.view.setCurrentWidget(self.window.purchases_tab)
-        self.assertEqual(model.rowCount(), 1)
-
-    def test_purchase_project_breakdown_aggregates_by_project_identity(self):
-        """Aggregate project quantities and references across sorted purchases. @return [None]."""
-        self.repo.set_match(self.component_id, self.first.id)
-        second = self.repo.save(ImportedProject('Test', components=[
-            ImportedComponent('b', 'R2', kind='resistor', value_raw='different'),
-            ImportedComponent('c', 'R3', kind='resistor', value_raw='another'),
-            ImportedComponent('e', 'R4', kind='resistor', value_raw='another')]),
-            'test', '/tmp/breakdown-second')
-        for component in self.repo.components(second):
-            self.repo.set_match(component['id'], self.first.id)
-        other = self.repo.save(ImportedProject('Unmatched', components=[
-            ImportedComponent('d', 'U1', kind='ic', value_raw='INA')]),
-            'test', '/tmp/breakdown-other')
-        for project in (self.project_id, second, other):
-            self.factory.scheme.setProjectReserved(project, True)
-        self.purchase.refreshPurchases()
-        self.window.purchase_tbl.sortByColumn(3, Qt.SortOrder.DescendingOrder)
-        model = self.purchase.purchaseModel
-        self.assertEqual(model.rowCount(), 2)
-        self.window.purchase_tbl.setCurrentIndex(model.index(0, 3))
-        self.assertEqual(model.index(0, 3).data(), 4)
-        detail = self.purchase.purchaseProjectsModel
-        self.assertEqual(detail.rowCount(), 2)
-        self.assertEqual([detail.index(row, 0).data() for row in range(2)], ['Test', 'Test'])
-        self.assertEqual({detail.index(row, 0).data(Qt.ItemDataRole.UserRole): detail.index(row, 1).data()
-                          for row in range(2)}, {self.project_id: 1, second: 3})
-        self.assertEqual(detail.columnCount(), 3)
-        self.assertEqual({detail.index(row, 0).data(Qt.ItemDataRole.UserRole): detail.index(row, 2).data()
-                          for row in range(2)}, {self.project_id: 'R1', second: 'R2, R3, R4'})
-        self.purchase.refreshPurchases()
-        self.assertEqual(detail.rowCount(), 2)
-        self.window.purchase_tbl.setCurrentIndex(model.index(1, 2))
-        self.assertEqual(detail.rowCount(), 1)
-        self.assertEqual(detail.index(0, 2).data(), 'U1')
-        self.assertFalse(detail.flags(detail.index(0, 2)) & Qt.ItemFlag.ItemIsEditable)
-        self.assertEqual(detail.index(0, 0).data(), 'Unmatched')
-        self.assertEqual(detail.index(0, 1).data(), 1)
-        self.factory.scheme.setProjectReserved(other, False)
-        self.purchase.refreshPurchases()
-        self.assertEqual(detail.rowCount(), 0)
-        self.window.languageManager.setLanguage('ru')
-        self.assertEqual(detail.headerData(0, Qt.Orientation.Horizontal), 'Проект')
-        self.assertEqual(detail.headerData(2, Qt.Orientation.Horizontal), 'Обозначение')
-
-    def purchaseProperties(self):
-        """Read selected purchase property metadata. @return [dict[str,str]] Visible raw values."""
-        result = {}
-        for row in range(self.purchase.purchasePropertiesModel.rowCount()):
-            header, field, value = self.purchase.purchasePropertiesModel.item(row).data(Qt.ItemDataRole.UserRole)
-            if field != 'type_id':
-                result[field] = value
-        return result
-
-    def test_matched_purchase_properties_use_visible_stock_fields(self):
-        """Use the exact linked section, ordered headers and current stock values; clear stale details."""
-        self.repo.set_match(self.component_id, self.first.id)
-        self.factory.scheme.setProjectReserved(self.project_id, True)
-        self.purchase.refreshPurchases()
-        self.window.purchase_tbl.setCurrentIndex(self.purchase.purchaseModel.index(0, 2))
-        values = self.purchaseProperties()
-        self.assertEqual(values['part_num'], 'First')
-        self.assertEqual(values['units'], 'kR')
-        self.assertNotIn('description', values)
-        self.assertNotIn('id', values)
-        self.assertNotIn('type_id', values)
-        from ElData.ElDBDataParts import visibleHeaders
-        self.assertEqual(list(values), [h['field_name'] for h in visibleHeaders(self.factory, self.child.recId)])
-        self.assertEqual(self.purchase.purchasePropertiesModel.item(0, 1).text(), 'Root/Child')
-        for row in range(1, self.purchase.purchasePropertiesModel.rowCount()):
-            item = self.purchase.purchasePropertiesModel.item(row)
-            header, field, value = item.data(Qt.ItemDataRole.UserRole)
-            self.assertEqual(self.purchase.purchasePropertiesModel.columnCount(), 2)
-            value_item = self.purchase.purchasePropertiesModel.item(row, 1)
-            if value_item.isCheckable():
-                self.assertEqual(value_item.checkState(), Qt.CheckState.Checked if value in ('True', '1')
-                                 else Qt.CheckState.Unchecked)
-            else:
-                self.assertEqual(value_item.text(), value)
-            self.assertNotIn(' — ', item.text())
-            from ElConstants import CATALOG_READONLY_FIELDS
-            if field in CATALOG_READONLY_FIELDS:
-                self.assertFalse(self.purchase.purchasePropertiesModel.item(row, 1).isEditable())
-            self.assertFalse(item.isEditable())
-        self.window.languageManager.setLanguage('ru')
-        self.assertEqual(self.purchaseProperties(), values)
-        self.assertEqual(self.purchase.purchasePropertiesModel.headerData(1, Qt.Orientation.Horizontal), 'Значение')
-        self.factory.scheme.setProjectReserved(self.project_id, False)
-        self.purchase.refreshPurchases()
-        self.assertEqual(self.purchaseProperties(), {})
-
-    def test_unmatched_purchase_properties_fill_only_visible_keys_for_kind(self):
-        """Map imported nominal, units, footprint and extra keys while keeping non-keys blank."""
-        fields = ('part_num', 'value', 'units', 'package', 'max_voltage', 'description')
-        headers = self.section.refreshHeaders()
-        for field in ELEMENT_FLD_NAMES[2:]:
-            header = headers[field]
-            header['hidden'] = field not in fields
-            header['is_key'] = field in fields[:-1]
-            if field in fields:
-                header['position'] = fields.index(field)
-            if field == 'max_voltage':
-                header['display'] = 'Rated voltage'
-            header.save()
-        project = self.repo.save(ImportedProject('Purchase', components=[
-            ImportedComponent('x', 'R2', kind='resistor', value_raw='10k', nominal=Nominal('10', 'kR'), model='Resistor model', footprint='0603',
-                              description='Source description', properties={'Rated voltage': '25V'})]),
-            'test', '/tmp/purchase-properties')
-        self.factory.scheme.setProjectReserved(project, True)
-        self.purchase.refreshPurchases()
-        self.window.purchase_tbl.setCurrentIndex(self.purchase.purchaseModel.index(0, 0))
-        self.assertEqual(self.purchaseProperties(), dict(part_num='Resistor model', value='10', units='kR',
-                                                       package='0603', max_voltage='25V', description=''))
-        self.assertEqual(self.window.search_pattern.text(), '')
-        self.assertIsNone(self.controller.sectionSelector.currentTypeId)
-        self.window.languageManager.setLanguage('ru')
-        self.assertEqual(self.purchaseProperties()['max_voltage'], '25V')
-        self.assertTrue(any(self.purchase.purchasePropertiesModel.item(row).text() == 'Rated voltage'
-                            and self.purchase.purchasePropertiesModel.item(row, 1).text() == '25V'
-                            for row in range(self.purchase.purchasePropertiesModel.rowCount())))
-        self.purchase.showPurchaseProperties(dict(part_id=None, kind='no-such-kind'))
-        self.assertEqual(self.purchaseProperties(), {})
-        self.assertEqual(self.purchase.purchasePropertiesModel.rowCount(), 1)
-        self.assertFalse(self.window.save_part_cmd.isEnabled())
-        self.purchase.setPurchaseSection(self.section.recId)
-        self.assertTrue(self.window.save_part_cmd.isEnabled())
-
-    def test_purchase_controller_works_without_a_project_controller(self):
-        """Initialize and switch purchase databases using only the generated form and active factory."""
-        from PyQt6.QtWidgets import QMainWindow
-        from ElParts import Ui_MainWindow
-        from ElPurchaseWindow import PurchaseWindow
-        window = QMainWindow()
-        self.addCleanup(window.close)
-        # setupUi stores widgets on its instance; use the generated form as the owner surface.
-        ui = Ui_MainWindow()
-        ui.setupUi(window)
-        for name, widget in vars(ui).items():
-            setattr(window, name, widget)
-        purchase = PurchaseWindow(self.factory, window)
-        self.assertFalse(hasattr(window, 'projWindow'))
-        self.assertEqual(purchase.purchaseModel.rowCount(), 0)
-        self.factory.scheme.setProjectReserved(self.project_id, True)
-        purchase.refreshPurchases()
-        self.assertEqual(purchase.purchaseModel.rowCount(), 1)
-        window.purchase_tbl.setCurrentIndex(purchase.purchaseModel.index(0, 0))
-        self.assertIsNotNone(purchase.purchaseDraftType)
-        other = DBFactory(str(self.root / 'purchase-only.sqlite'))
-        self.addCleanup(other.disconnect)
-        purchase.setFactory(other)
-        self.assertIs(purchase.factory, other)
-        self.assertEqual(purchase.purchaseModel.rowCount(), 0)
-        self.assertIsNone(purchase.purchaseDraftSource)
-
-    def test_purchase_controller_owns_models_and_refreshes_after_project_changes(self):
-        """Keep purchase state in its own controller and connect reservation and saved-card signals.
-
-        @return [None] Verify purchase/order model ownership and reservation refreshes.
-        """
-        from ElPurchaseWindow import PurchaseWindow
-        from PyQt6.QtTest import QSignalSpy
-        self.assertIsInstance(self.purchase, PurchaseWindow)
-        self.assertIs(self.window.purchase_tbl.model(), self.purchase.purchaseModel)
-        self.assertIs(self.window.purch_part_tbl.model(), self.purchase.purchasePropertiesModel)
-        self.assertIs(self.window.in_proj_tbl.model(), self.purchase.purchaseProjectsModel)
-        self.assertFalse(hasattr(self.controller, 'purchaseModel'))
-        self.assertFalse(hasattr(self.purchase, 'projList'))
-        self.assertEqual(len(self.controller.tableLayouts), 1)
-        self.assertEqual(len(self.purchase.purchaseLayouts), 3)
-        self.assertEqual(len(self.purchase.ordersUi.layouts), 4)
-        self.assertIs(self.window.parts_by_project.model(), self.purchase.ordersUi.projectPartsModel)
-        self.assertIs(self.window.cur_order_tbl.model(), self.purchase.ordersUi.ordersModel)
-        self.assertNotIn('order_detail_tbl', self.purchase.ordersUi.layouts)
-        changed = QSignalSpy(self.controller.reservationsChanged)
-        self.window.reserve_cmd.click()
-        self.assertEqual(len(changed), 1)
-        self.assertEqual(self.purchase.purchaseModel.rowCount(), 1)
-        self.window.reserve_cmd.click()
-        self.assertEqual(len(changed), 2)
-        self.assertEqual(self.purchase.purchaseModel.rowCount(), 0)
-
-    def test_purchase_draft_section_editor_validation_and_atomic_save(self):
-        """Edit a draft with full section paths, numeric rules and checkboxes, then save one absent card."""
-        self.window.reserve_cmd.click()
-        self.window.purchase_tbl.setCurrentIndex(self.purchase.purchaseModel.index(0, 0))
-        model = self.purchase.purchasePropertiesModel
-        delegate = self.purchase.purchasePropertyDelegate
-        editor = delegate.createEditor(self.window.purch_part_tbl, QStyleOptionViewItem(), model.index(0, 1))
-        self.assertIsInstance(editor, QComboBox)
-        self.assertEqual(editor.itemText(editor.findData(self.child.recId)), 'Root/Child')
-        delegate.setEditorData(editor, model.index(0, 1))
-        editor.setCurrentIndex(editor.findData(self.child.recId))
-        delegate.setModelData(editor, model, model.index(0, 1))
-        self.assertEqual(model.index(0, 1).data(), 'Root/Child')
-        editor.deleteLater()
-        fields = {model.item(row).data(Qt.ItemDataRole.UserRole)[1]: row for row in range(1, model.rowCount())}
-        numeric = delegate.createEditor(self.window.purch_part_tbl, QStyleOptionViewItem(),
-                                        model.index(fields['value'], 1))
-        self.assertEqual(numeric.validator().validate('3,3', 0)[0].name, 'Acceptable')
-        self.assertEqual(numeric.validator().validate('', 0)[0].name, 'Acceptable')
-        self.assertEqual(numeric.validator().validate('invalid', 0)[0].name, 'Invalid')
-        numeric.deleteLater()
-        self.assertFalse(model.setData(model.index(fields['value'], 1), 'bad', Qt.ItemDataRole.EditRole))
-        self.assertTrue(model.setData(model.index(fields['value'], 1), '3,3', Qt.ItemDataRole.EditRole))
-        self.assertFalse(model.setData(model.index(fields['value'], 0), 'bad', Qt.ItemDataRole.EditRole))
-        self.assertTrue(model.setData(model.index(fields['part_num'], 1), 'Purchased resistor', Qt.ItemDataRole.EditRole))
-        if 'units' in fields:
-            model.setData(model.index(fields['units'], 1), 'kR', Qt.ItemDataRole.EditRole)
-        if 'present' in fields:
-            self.assertTrue(model.setData(model.index(fields['present'], 1), Qt.CheckState.Checked,
-                                          Qt.ItemDataRole.CheckStateRole))
-        if 'created_at' in fields:
-            self.assertFalse(model.setData(model.index(fields['created_at'], 1), 'overwrite'))
-        self.window.save_part_cmd.click()
-        match = self.repo.matches(self.project_id)[self.component_id]
-        part = self.factory.loadElementById(match['part_id'])
-        self.assertEqual(part['part_num'], 'Purchased resistor')
-        self.assertEqual(part['type_id'], self.child.recId)
-        self.assertEqual(part['value'], 3.3)
-        self.assertEqual(part['present'], 0)
-        self.assertTrue(self.controller.reserved)
-        self.assertEqual(self.purchase.purchaseModel.rowCount(), 1)
-        self.assertEqual(self.purchase.purchaseDraftSource['part_id'], part.id)
-
-    def test_purchase_auto_si_editor_and_hidden_values_survive_language_change(self):
-        """Reuse the catalog SI selector and preserve pending field edits across translation changes."""
-        headers = self.section.refreshHeaders()
-        headers['units']['auto_si'] = True
-        headers['units']['hidden'] = False
-        headers['units'].save()
-        self.window.reserve_cmd.click()
-        self.window.purchase_tbl.setCurrentIndex(self.purchase.purchaseModel.index(0, 0))
-        model = self.purchase.purchasePropertiesModel
-        fields = {model.item(row).data(Qt.ItemDataRole.UserRole)[1]: row for row in range(1, model.rowCount())}
-        editor = self.purchase.purchasePropertyDelegate.createEditor(self.window.purch_part_tbl,
-            QStyleOptionViewItem(), model.index(fields['units'], 1))
-        from ElCommonUI import SiUnitComboBox
-        self.assertIsInstance(editor, SiUnitComboBox)
-        model.setData(model.index(fields['part_num'], 1), 'Draft')
-        self.window.languageManager.setLanguage('ru')
-        self.assertEqual(model.index(0, 0).data(), 'Раздел')
-        self.assertEqual(model.index(fields['part_num'], 1).data(), 'Draft')
-        editor.deleteLater()
-
-    def test_all_purchase_table_widths_restore_after_refresh_and_restart(self):
-        """Keep six independent layouts across model resets, language changes and a new window."""
-        from PyQt6.QtGui import QStandardItemModel
-        from ElData import ElDBDataProj
-        self.window.reserve_cmd.click()
-        self.window.purchase_tbl.setCurrentIndex(self.purchase.purchaseModel.index(0, 0))
-        layouts = {**self.purchase.purchaseLayouts, **self.purchase.ordersUi.layouts}
-        expected = {}
-        saved_layouts = {}
-        for number, (name, layout) in enumerate(layouts.items()):
-            view = getattr(self.window, name)
-            if view.model() is None:
-                view.setModel(QStandardItemModel(1, 3, view))
-            app.processEvents()
-            header = view.horizontalHeader()
-            layout.dragging = True
-            for column in range(header.count()):
-                header.resizeSection(column, 130 + number * 19 + column * 23)
-            layout.dragging = False
-            self.assertTrue(layout.saveUserWidths())
-            expected[name] = [header.sectionSize(column) for column in range(header.count())]
-            saved_layouts[name] = ElDBDataProj.columnWidths(self.factory, layout.settingsKey)
-            if layout.scaleColumns and layout.stretchField is None:
-                self.assertEqual(sum(saved_layouts[name].values()), 1000000)
-                total = sum(expected[name])
-                for field, width in zip(layout.fieldNames(), expected[name]):
-                    self.assertAlmostEqual(saved_layouts[name][field], 1000000 * width / total, delta=1)
-            else:
-                self.assertEqual(saved_layouts[name],
-                                 {field: width for field, width in zip(layout.fieldNames(), expected[name])
-                                  if field != layout.stretchField})
-        self.purchase.refreshPurchases()
-        self.window.languageManager.setLanguage('ru')
-        app.processEvents()
-        for name, widths in expected.items():
-            header = getattr(self.window, name).horizontalHeader()
-            layout = layouts[name]
-            if layout.scaleColumns and layout.stretchField is None:
-                self.assertEqual(header.length(), max(500, header.parent().viewport().width()))
-                self.assertEqual(ElDBDataProj.columnWidths(self.factory, layout.settingsKey),
-                                 saved_layouts[name])
-                continue
-            for column, field in enumerate(layout.fieldNames()):
-                if field != layout.stretchField:
-                    expected_width = widths[column]
-                    if layout.stretchField is not None:
-                        expected_width = max(header.minimumSectionSize(), min(expected_width,
-                                             header.parent().viewport().width() - header.minimumSectionSize()))
-                    self.assertEqual(header.sectionSize(column), expected_width)
-        other = MainWindow(self.factory, self.config)
-        self.addCleanup(other.languageManager.close)
-        self.addCleanup(other.close)
-        other_layouts = {**other.purchaseWindow.purchaseLayouts, **other.purchaseWindow.ordersUi.layouts}
-        for name, widths in expected.items():
-            view = getattr(other, name)
-            if view.model() is None:
-                view.setModel(QStandardItemModel(1, len(widths), view))
-        app.processEvents()
-        for name, widths in expected.items():
-            header = getattr(other, name).horizontalHeader()
-            layout = other_layouts[name]
-            if layout.scaleColumns and layout.stretchField is None:
-                self.assertEqual(header.length(), max(500, header.parent().viewport().width()))
-                self.assertEqual(ElDBDataProj.columnWidths(self.factory, layout.settingsKey),
-                                 saved_layouts[name])
-                continue
-            for column, field in enumerate(layout.fieldNames()):
-                if field != layout.stretchField:
-                    expected_width = widths[column]
-                    if layout.stretchField is not None:
-                        expected_width = max(header.minimumSectionSize(), min(expected_width,
-                                             header.parent().viewport().width() - header.minimumSectionSize()))
-                    self.assertEqual(header.sectionSize(column), expected_width)
-
-    def test_purchase_detail_tables_fill_viewport_and_save_only_fixed_column(self):
-        """Resize detail and current-order tables and restore only their fixed column after model replacement."""
-        from PyQt6.QtGui import QStandardItemModel
-        from PyQt6.QtWidgets import QTableView
-        from ElTableLayout import SimpleTableLayout
-        from PyQt6.QtTest import QTest
-        from ElData import ElDBDataProj
-        for name, fields, stretch in (('in_proj_tbl', ('project', 'quantity'), 'project'),
-                                      ('purch_part_tbl', ('field', 'value'), 'value')):
-            with self.subTest(table=name):
-                view = QTableView()
-                self.addCleanup(view.close)
-                view.setModel(QStandardItemModel(30, 2, view))
-                layout = SimpleTableLayout(view, self.factory, name, fields, scale_columns=True)
-                self.assertEqual(layout.stretchField, stretch)
-                expected_key = name
-                self.assertEqual(layout.settingsKey, expected_key)
-                view.resize(600, 240)
-                view.show()
-                app.processEvents()
-                fixed = 1 if stretch == fields[0] else 0
-                header = view.horizontalHeader()
-                header.resizeSection(fixed, 170)
-                self.assertTrue(layout.saveUserWidths())
-                app.processEvents()
-                self.assertEqual(ElDBDataProj.columnWidths(self.factory, layout.settingsKey), {fields[fixed]: 170})
-                for width in (800, 450, 650):
-                    view.resize(width, 240)
-                    app.processEvents()
-                    app.processEvents()
-                    self.assertEqual(header.sectionSize(fixed), 170)
-                    self.assertEqual(header.length(), view.viewport().width())
-                    self.assertEqual(view.horizontalScrollBar().maximum(), 0)
-                layout.dragging = True
-                header.resizeSection(0, header.sectionSize(0) + 20)
-                layout.dragging = False
-                self.assertEqual(header.length(), view.viewport().width())
-                self.assertTrue(layout.saveUserWidths())
-                app.processEvents()
-                saved = header.sectionSize(fixed)
-                self.assertEqual(ElDBDataProj.columnWidths(self.factory, layout.settingsKey), {fields[fixed]: saved})
-                view.setModel(QStandardItemModel(0, 2, view))
-                QTest.qWait(30)
-                self.assertEqual(header.sectionSize(fixed), saved)
-                self.assertEqual(header.length(), view.viewport().width())
-
-    def test_remaining_purchase_tables_resize_in_saved_proportions(self):
-        """Grow and shrink purchase/order tables without changing saved proportions, including hidden columns."""
-        from PyQt6.QtGui import QStandardItemModel
-        from PyQt6.QtWidgets import QTableView
-        from PyQt6.QtTest import QTest
-        from ElTableLayout import SimpleTableLayout
-        from ElConstants import PURCHASE_TABLE_COLUMNS, ORDER_TABLE_COLUMNS
-        from ElData import ElDBDataProj
-        for name in ('purchase_tbl', 'hist_order_tbl'):
-            with self.subTest(table=name):
-                fields = {**PURCHASE_TABLE_COLUMNS, **ORDER_TABLE_COLUMNS}[name]
-                count = len(fields) if fields else 3
-                keys = fields or tuple('column_' + str(i) for i in range(count))
-                weights = {field: 100 * (index + 1) for index, field in enumerate(keys)}
-                ElDBDataProj.saveColumnWidths(self.factory, name, weights)
-                view = QTableView()
-                self.addCleanup(view.close)
-                view.setModel(QStandardItemModel(40, count, view))
-                layout = SimpleTableLayout(view, self.factory, name, fields, scale_columns=True)
-                view.show()
-                for hidden in (False, True):
-                    view.setColumnHidden(1, hidden)
-                    for width in (1200, 700, 170, 950):
-                        view.resize(width, 240)
-                        QTest.qWait(20)
-                        header = view.horizontalHeader()
-                        visible = [i for i in range(count) if not view.isColumnHidden(i)]
-                        self.assertEqual(header.length(), max(500, view.viewport().width()))
-                        self.assertEqual(view.horizontalScrollBar().maximum() > 0, view.viewport().width() < 500)
-                        if width > 500:
-                            total = sum(weights[keys[i]] for i in visible)
-                            for index in visible:
-                                self.assertAlmostEqual(header.sectionSize(index),
-                                    view.viewport().width() * weights[keys[index]] / total, delta=1)
-                        self.assertEqual(ElDBDataProj.columnWidths(self.factory, name), weights)
-                view.setModel(QStandardItemModel(0, count, view))
-                QTest.qWait(30)
-                self.assertEqual(view.horizontalHeader().length(), view.viewport().width())
-                self.assertEqual(layout.minimums, weights)
-
-    def test_proportions_are_saved_only_on_change_and_scroll_below_500(self):
-        """Persist normalized shares once; window resize, clicks and unchanged ratios never write."""
-        from PyQt6.QtGui import QStandardItemModel
-        from PyQt6.QtWidgets import QTableView
-        from PyQt6.QtTest import QTest
-        from ElTableLayout import SimpleTableLayout
-        from ElData import ElDBDataProj
-        self.assertEqual(ElDBDataProj.columnProportions({'a': 200, 'b': 300}, {}, ('a', 'b')),
-                         {'a': 400000, 'b': 600000})
-        view = QTableView()
-        self.addCleanup(view.close)
-        view.setModel(QStandardItemModel(20, 2, view))
-        layout = SimpleTableLayout(view, self.factory, 'ratio-test', ('a', 'b'), scale_columns=True)
-        view.resize(900, 240)
-        view.show()
-        QTest.qWait(30)
-        header = view.horizontalHeader()
-        header.resizeSection(0, 200)
-        header.resizeSection(1, 300)
-        self.assertTrue(layout.saveUserWidths())
-        saved = ElDBDataProj.columnWidths(self.factory, 'ratio-test')
-        self.assertEqual(saved, {'a': 400000, 'b': 600000})
-        with mock.patch('ElTableLayout.ElDBDataProj.saveColumnWidths') as writer:
-            for width in (1000, 700, 502, 450, 300, 800):
-                view.resize(width, 240)
-                QTest.qWait(30)
-                self.assertEqual(header.length(), max(500, view.viewport().width()))
-                self.assertEqual(view.horizontalScrollBar().maximum() > 0, view.viewport().width() < 500)
-                self.assertTrue(layout.saveUserWidths())
-            # A drag returned to its starting point must also be a no-op.
-            before = header.sectionSize(0)
-            layout.dragging = True
-            header.resizeSection(0, before + 10)
-            header.resizeSection(0, before)
-            layout.dragging = False
-            self.assertTrue(layout.saveUserWidths())
-            writer.assert_not_called()
-        self.assertEqual(ElDBDataProj.columnWidths(self.factory, 'ratio-test'), saved)
-
-    def test_purchase_absolute_widths_survive_resize_without_writes(self):
-        """Keep purchase widths absolute through resize, refresh and no-op saves; scroll when needed."""
-        from ElData import ElDBDataProj
-        from ElConstants import PURCHASE_TABLE_ABSOLUTE_LAYOUT
-        from PyQt6.QtTest import QTest
-        layout = self.purchase.purchaseLayouts['purchase_tbl']
-        self.assertFalse(layout.scaleColumns)
-        view = self.window.purchase_tbl
-        header = view.horizontalHeader()
-        widths = [180, 140, 160, 110, 220]
-        for index, width in enumerate(widths):
-            header.resizeSection(index, width)
-        self.assertTrue(layout.saveUserWidths())
-        self.assertEqual(ElDBDataProj.columnWidths(self.factory, PURCHASE_TABLE_ABSOLUTE_LAYOUT),
-                         dict(zip(layout.fieldNames(), widths)))
-        self.window.view.setCurrentWidget(self.window.purchases_tab)
-        self.window.show()
-        with mock.patch('ElTableLayout.ElDBDataProj.saveColumnWidths') as writer:
-            for size in (1600, 900, 1200):
-                self.window.resize(size, 700)
-                QTest.qWait(30)
-                self.assertEqual([header.sectionSize(i) for i in range(header.count())], widths)
-                self.assertEqual(header.length(), sum(widths))
-                self.assertEqual(view.horizontalScrollBar().maximum() > 0,
-                                 view.viewport().width() < sum(widths))
-                self.assertTrue(layout.saveUserWidths())
-            self.purchase.refreshPurchases()
-            QTest.qWait(30)
-            self.assertEqual([header.sectionSize(i) for i in range(header.count())], widths)
-            writer.assert_not_called()
-
-    def test_purchase_explicit_scaling_keeps_mode_settings_separate(self):
-        """Load old proportions when scaling is enabled without overwriting saved absolute widths."""
-        from ElConstants import PURCHASE_TABLE_ABSOLUTE_LAYOUT
-        from ElData import ElDBDataProj
-        from PyQt6.QtTest import QTest
-        fields = self.purchase.purchaseLayouts['purchase_tbl'].fieldNames()
-        absolute = dict(zip(fields, (150, 170, 190, 210, 230)))
-        shares = dict(zip(fields, (100000, 150000, 200000, 250000, 300000)))
-        ElDBDataProj.saveColumnWidths(self.factory, PURCHASE_TABLE_ABSOLUTE_LAYOUT, absolute)
-        ElDBDataProj.saveColumnWidths(self.factory, 'purchase_tbl', shares)
-        from PyQt6.QtGui import QStandardItemModel
-        from PyQt6.QtWidgets import QTableView
-        from ElTableLayout import SimpleTableLayout
-        view = QTableView()
-        self.addCleanup(view.close)
-        view.setModel(QStandardItemModel(0, len(fields), view))
-        layout = SimpleTableLayout(view, self.factory, 'purchase_tbl', fields, scale_columns=True)
-        view.show()
-        QTest.qWait(30)
-        self.assertTrue(layout.scaleColumns)
-        self.assertEqual(layout.minimums, shares)
-        self.assertEqual(view.horizontalHeader().length(), max(500, view.viewport().width()))
-        self.assertEqual(ElDBDataProj.columnWidths(self.factory, PURCHASE_TABLE_ABSOLUTE_LAYOUT), absolute)
-        self.purchase.purchaseLayouts['purchase_tbl'].setFactory(self.factory)
-        QTest.qWait(30)
-        header = self.window.purchase_tbl.horizontalHeader()
-        self.assertEqual([header.sectionSize(i) for i in range(header.count())], list(absolute.values()))
-
-    def test_purchase_widths_follow_the_selected_database(self):
-        """Read widths independently for each catalog and restore the previous database's settings."""
-        layout = self.purchase.purchaseLayouts['purchase_tbl']
-        header = self.window.purchase_tbl.horizontalHeader()
-        header.resizeSection(0, 237)
-        self.assertTrue(layout.saveUserWidths())
-        first_saved = dict(layout.minimums)
-        self.assertEqual(first_saved['model'], 237)
-        other = DBFactory(str(self.root / 'other-widths.sqlite'))
-        self.addCleanup(other.disconnect)
-        try:
-            self.purchase.setFactory(other)
-            app.processEvents()
-            self.assertEqual(layout.minimums, {})
-            self.assertEqual([header.sectionSize(i) for i in range(header.count())], [100] * header.count())
-            header.resizeSection(0, 319)
-            self.assertTrue(layout.saveUserWidths())
-        finally:
-            self.purchase.setFactory(self.factory)
-        app.processEvents()
-        self.assertEqual(layout.minimums, first_saved)
-        self.assertEqual(header.length(), sum(first_saved.values()))
 
     def test_keys_properties_link_and_row_synchronization(self):
         """Join keys, hide private fields and persist a link from the component table."""
@@ -878,7 +768,7 @@ class ProjectSelectorTests(unittest.TestCase):
         """
         self.assertIs(self.window.prj_parts_all.model(), self.controller.componentsModel)
         self.assertEqual(self.controller.componentsModel.rowCount(), 1)
-        self.assertEqual(self.controller.componentsModel.index(0, 0).data(), 'NO')
+        self.assertEqual(self.controller.componentsModel.index(0, 0).data(), 'Not Found')
 
     def propertyIndex(self, field):
         """Find a property's value cell. @param field [str] Catalog field name. @return [QModelIndex]."""
@@ -1021,7 +911,7 @@ class ProjectSelectorTests(unittest.TestCase):
         other = DBFactory(str(self.root / 'other.sqlite'))
         self.addCleanup(other.disconnect)
         other.appendType('Other', None, 3)
-        self.purchase.setFactory(other)
+        self.window.ordersUi.setFactory(other)
         self.controller.setFactory(other)
         self.assertEqual(self.window.section_list.count(), 1)
         self.assertEqual(self.window.section_list.itemText(0), 'Other')
@@ -1032,41 +922,6 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertTrue(self.window.candidats_list.isHidden())
         self.assertTrue(self.window.candidat_lbl.isHidden())
 
-    def test_purchase_splitter_width_survives_restart(self):
-        """Persist the order-panel width to disk and restore it in a newly created window.
-
-        @return [None] Retain a narrow order panel without resetting it on tab switches.
-        """
-        self.window.show()
-        self.window.view.setCurrentWidget(self.window.purchases_tab)
-        app.processEvents()
-        app.processEvents()
-        previous = self.config.get_value('purchase_right_width', 'window')
-        with mock.patch.object(self.config, 'save') as writer, \
-                mock.patch.object(self.config, 'set_value', wraps=self.config.set_value) as updates:
-            self.window.purchase_spliter.setSizes([900, 240])
-            app.processEvents()
-            expected = self.window.purchase_spliter.sizes()[1]
-            self.assertEqual(self.config.get_value('purchase_right_width', 'window'), previous)
-            self.window.close()
-            self.assertEqual(sum(call.args[0] == 'purchase_right_width' for call in updates.call_args_list), 1)
-            writer.assert_not_called()
-        self.assertEqual(self.config.get_value('purchase_right_width', 'window'), expected)
-        self.config.save()
-        restored = ElConfig()
-        restored.load(self.config.filename)
-        reopened = MainWindow(self.factory, restored)
-        self.addCleanup(reopened.languageManager.close)
-        self.addCleanup(reopened.close)
-        reopened.resize(self.window.size())
-        reopened.show()
-        app.processEvents()
-        app.processEvents()
-        self.assertAlmostEqual(reopened.purchase_spliter.sizes()[1], expected, delta=1)
-        reopened.view.setCurrentWidget(reopened.catalog_tab)
-        reopened.view.setCurrentWidget(reopened.purchases_tab)
-        app.processEvents()
-        self.assertAlmostEqual(reopened.purchase_spliter.sizes()[1], expected, delta=1)
 
     def test_all_order_columns_translate_without_reloading_the_database(self):
         """Localize status and creation date in the order row while retaining selection.
@@ -1078,7 +933,7 @@ class ProjectSelectorTests(unittest.TestCase):
         self.window.languageManager.setLanguage('en')
         market_id = MarketsDataStore(self.factory.scheme).save(None, 'Shop', '', '')
         order_id = OrdersDataStore(self.factory.scheme).create(market_id, '00123')
-        orders = self.purchase.ordersUi
+        orders = self.window.ordersUi
         orders.refreshOrders(order_id)
         model = orders.ordersModel
         self.assertEqual(model.columnCount(), 5)
@@ -1092,15 +947,14 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertNotEqual(model.item(0, 4).text(), english_date)
         selected = self.window.cur_order_tbl.currentIndex().siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
         self.assertEqual(selected['id'], order_id)
-        self.assertNotIn('order_detail_tbl', self.purchase.ordersUi.layouts)
+        self.assertNotIn('order_detail_tbl', self.window.ordersUi.layouts)
 
-    def test_order_splitter_and_translations_are_independent_of_purchases(self):
+    def test_order_splitter_and_translations_restore(self):
         """Restore each page independently, translate moved controls and save order width on exit.
 
         @return [None] Persist only initialized splitters, without writing during dragging.
         """
         self.config.set_value('order_right_width', 245, 'window')
-        self.config.set_value('purchase_right_width', 235, 'window')
         self.window.view.setCurrentWidget(self.window.catalog_tab)
         self.window.show()
         app.processEvents()
@@ -1123,7 +977,6 @@ class ProjectSelectorTests(unittest.TestCase):
             self.assertEqual(self.config.get_value('order_right_width', 'window'), 245)
             self.window.close()
             self.assertEqual(sum(call.args[0] == 'order_right_width' for call in updates.call_args_list), 1)
-        self.assertEqual(self.config.get_value('purchase_right_width', 'window'), 235)
         reopened = MainWindow(self.factory, self.config)
         self.addCleanup(reopened.languageManager.close)
         self.addCleanup(reopened.close)
@@ -1134,23 +987,6 @@ class ProjectSelectorTests(unittest.TestCase):
         app.processEvents()
         self.assertAlmostEqual(reopened.order_splitter.sizes()[1], expected, delta=1)
 
-    def test_unvisited_purchases_keep_saved_splitter_width(self):
-        """Do not replace a saved width with geometry from a hidden Purchases tab.
-
-        @return [None] Keep the preference until the tab has actually been laid out.
-        """
-        self.config.set_value('purchase_right_width', 235, 'window')
-        self.window.view.setCurrentWidget(self.window.catalog_tab)
-        self.window.show()
-        app.processEvents()
-        self.assertFalse(self.window._purchase_width_restored)
-        self.window.close()
-        self.assertEqual(self.config.get_value('purchase_right_width', 'window'), 235)
-        self.window.show()
-        self.window.view.setCurrentWidget(self.window.purchases_tab)
-        app.processEvents()
-        app.processEvents()
-        self.assertAlmostEqual(self.window.purchase_spliter.sizes()[1], 235, delta=1)
 
     def test_right_width_is_saved_and_restored(self):
         """Persist the actual right panel width and use it when the project tab first appears."""

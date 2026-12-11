@@ -676,7 +676,8 @@ class IconCellDelegate(QStyledItemDelegate):
         @return [bool] True consumes a handled drag event; unrelated events remain unchanged.
         """
         view = self.parent()
-        if (self.dropColumn is None or self.onDrop is None or not isinstance(view, QAbstractItemView)
+        if (not isinstance(view, QAbstractItemView) or getattr(self, 'dropColumn', None) is None
+                or getattr(self, 'onDrop', None) is None
                 or sip.isdeleted(view) or watched is not view.viewport()):
             return super().eventFilter(watched, event)
         kind = event.type()

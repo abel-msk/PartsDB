@@ -1,4 +1,4 @@
-# PartsDB 3.0
+# PartsDB 3.1
 
 [Русская версия](README.ru.md)
 
@@ -14,10 +14,9 @@ received parts to the catalog.
 
 ![Catalog: Main window.](docs/images/main_win.png)
 
-Version **3.0** adds shops and delivery services, order creation and details,
-order-page opening in a configured browser, and shared variable templates with
-regex modifiers. Browser command preparation supports macOS, Linux and Windows.
-The database schema is **18**. See the [3.0 changelog](CHANGELOG.md#30--2026-12-01),
+Version **3.1** supports creating orders from project positions or directly from
+catalog section keys. Active orders support shipment tracking numbers. The database
+schema is **22**. See the [3.1 changelog](CHANGELOG.md#31--2026-12-11),
 [reservation guide](docs/project-reservations.en.md) and
 [variable templates and browser setup](docs/string-templates.en.md).
 
@@ -76,7 +75,7 @@ The database schema is **18**. See the [3.0 changelog](CHANGELOG.md#30--2026-12-
   Toggling the flag preserves the current table position. Ignored positions are excluded from matching and demand.
 - **Reservations and purchases.** **Reserve parts** saves project demand; the button becomes
   **Release reservations**. The catalog shows each card's total **Reserved** quantity.
-  Shortages and unmatched requirements create purchase records; there is no purchase UI yet.
+  Shortages and unmatched requirements create purchase records. Create orders with **Order part** on the Projects tab.
   Ignored, DNP and unmounted positions are excluded. Stock quantities do not decrease.
   [Rules and examples](docs/project-reservations.en.md).
 - **Plugin management.** Install and update from wheel, replace an importer for the same external system,

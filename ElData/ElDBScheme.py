@@ -24,7 +24,6 @@ class PartInProjectsError(RuntimeError):
     """Deleting a part referenced by a project is not allowed."""
 
 
-
 logger = ElCommon.setLogger(__name__)
 # logger = logging.getLogger(__name__)
 # logger.setLevel(level=logging.DEBUG)
@@ -519,13 +518,14 @@ ORDERS_TABLE_SQL = """CREATE TABLE IF NOT EXISTS orders (
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     part_id INTEGER REFERENCES PARTS(id) ON DELETE SET NULL,
     part_data TEXT NOT NULL DEFAULT '{}',
-    quantity INTEGER NOT NULL DEFAULT 1 CHECK(typeof(quantity)='integer' AND quantity>0)
+    quantity INTEGER NOT NULL DEFAULT 1 CHECK(typeof(quantity)='integer' AND quantity>0),
+    tracking_number TEXT NOT NULL DEFAULT ''
 );"""
 
 # Current DB structure version, stored in ENVIRONMENT under ENV_DB_VERSION.
 # On every scheme change: bump DB_VERSION and add a step for the new number to MIGRATIONS
 # (see the end of this class section). Steps run one by one from the DB's version up to DB_VERSION.
-DB_VERSION = 21
+DB_VERSION = 22
 BASE_DB_VERSION = 1  # Version of a DB that has no ENV_DB_VERSION row (made before versioning)
 
 ENV_DB_VERSION = "db_version"
@@ -1106,6 +1106,45 @@ class DBScheme:
         row = self.db.execute('SELECT reserved FROM PROJECTS WHERE id=?', (project_id,)).fetchone()
         return bool(row and row[0])
 
+    def projectOrderQuantity(self, project_id, component_id):
+        """Read the selected matched position's shortage from current project stock calculations.
+
+        @param project_id [int] Selected project; component_id [int] Its imported position.
+        @return [int, None] Nonnegative shortage, or None for a missing/unmatched position.
+        """
+        return self.projectOrderQuantities(project_id).get(component_id)
+
+    def projectOrderQuantities(self, project_id):
+        """Calculate matched positions' shortages together without changing reservations or links.
+
+        @param project_id [int] Imported project identity.
+        @return [dict[int, int]] Component identities mapped to nonnegative current shortages.
+        """
+        rows = self.db.execute("""SELECT c.id,c.quantity,m.part_id,p.quantity,p.present,
+            COALESCE(r.quantity,0),COALESCE(t.quantity,0)
+            FROM PROJECT_COMPONENTS c
+            JOIN PROJECT_COMPONENT_MATCHES m ON m.component_id=c.id
+            JOIN PARTS p ON p.id=m.part_id
+            LEFT JOIN PROJECT_RESERVATIONS r ON r.component_id=c.id AND r.part_id=m.part_id
+            LEFT JOIN (SELECT part_id,SUM(quantity) AS quantity FROM PROJECT_RESERVATIONS
+                       GROUP BY part_id) t ON t.part_id=m.part_id
+            WHERE c.project_id=?""", (project_id,)).fetchall()
+        result = {}
+        for component_id, demand, part_id, stock, present, own, reserved in rows:
+            other_reserved = max(0, reserved - own)
+            unknown_stock = stock is None or str(stock).strip() == ''
+            if unknown_stock and present in (1, 'True'):
+                shortage = 0
+            else:
+                available = max(0, float(0 if unknown_stock else stock) - other_reserved)
+                shortage = max(0, demand - int(available))
+            result[component_id] = shortage
+            logger.debug('Project stock compared: project=%s component=%s part=%s demand=%s '
+                         'stock=%r other_reserved=%s own_reserved=%s shortage=%s',
+                         project_id, component_id, part_id, demand, stock, other_reserved, own, shortage)
+        logger.debug('Project stock comparison completed: project=%s matched=%s', project_id, len(result))
+        return result
+
     def loadPurchaseRows(self):
         """Read purchase snapshots with source and optional catalog details.
 
@@ -1172,48 +1211,80 @@ class DBScheme:
         logger.debug('Resolved ordered project components: project=%s count=%s', project_id, len(result))
         return result
 
-    def createPurchasePart(self, type_id, values, sources):
-        """Create an absent stock card and rebind all selected purchase sources atomically.
-
-        @param type_id [int] Existing section; values [dict] Validated and normalized draft fields.
-        @param sources [list[dict]] Purchase snapshots originally displayed to the user.
-        @return [int] New stock identity. @raise [ValueError] Missing, stale or repeated source snapshot.
-        """
-        logger.debug('Creating stock from purchase: section=%s sources=%s', type_id, len(sources))
-        try:
-            with self.db.transaction(require_idle=True, foreign_keys=True, immediate=True):
-                if not sources or len({row['component_id'] for row in sources}) != len(sources):
-                    raise ValueError('Purchase requirements changed; refresh the list')
-                current = {row['component_id']: row for row in self.loadPurchaseRows()}
-                fields = ('project_id', 'part_id', 'quantity', 'kind', 'value_raw', 'footprint',
-                          'properties_json', 'model', 'description', 'nominal_value', 'nominal_unit')
-                for source in sources:
-                    row = current.get(source['component_id'])
-                    if row is None or any(row[field] != source[field] for field in fields):
-                        raise ValueError('Purchase requirements changed; refresh the list')
-                if self.db.execute('SELECT 1 FROM TYPES WHERE id=?', (type_id,)).fetchone() is None:
-                    raise ValueError('Select a catalog section')
-                values = {field: value for field, value in values.items()
-                          if field not in ('id', 'created_at', 'modified_at')}
-                values['present'] = False
-                part_id = self.addPart(type_id, values, commit=False)
-                projects = set()
-                for source in sources:
-                    self.db.execute('INSERT INTO PROJECT_COMPONENT_MATCHES(component_id,part_id,needs_review) '
-                        'VALUES(?,?,0) ON CONFLICT(component_id) DO UPDATE SET part_id=excluded.part_id,needs_review=0,'
-                        "matched_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')", (source['component_id'], part_id))
-                    projects.add(source['project_id'])
-                for project_id in sorted(projects):
-                    self._storeProjectReservation(project_id, True)
-        except Exception:
-            logger.exception('Could not create and link stock from purchase: section=%s', type_id)
-            raise
-        logger.debug('Stock created from purchase: part=%s projects=%s', part_id, sorted(projects))
-        return part_id
 
     def reservedQuantities(self):
         """Read aggregate catalog demand. @return [dict[int,int]] Stock IDs and reserved totals."""
         return dict(self.db.execute('SELECT part_id,SUM(quantity) FROM PROJECT_RESERVATIONS WHERE part_id IS NOT NULL GROUP BY part_id'))
+
+    def reservedProjectComponents(self, project_id):
+        """Read confirmed stock links reserved by the project's explicit reservation action.
+
+        @param project_id [int] Imported project identity.
+        @return [set[int]] Active matched component identities; unmatched purchase snapshots are excluded.
+        """
+        rows = self.db.execute('''SELECT r.component_id FROM PROJECT_RESERVATIONS r
+            JOIN PROJECTS p ON p.id=r.project_id
+            JOIN PROJECT_COMPONENTS c ON c.id=r.component_id
+            JOIN PROJECT_COMPONENT_MATCHES m ON m.component_id=r.component_id AND m.part_id=r.part_id
+            WHERE r.project_id=? AND p.reserved=1 AND r.part_id IS NOT NULL
+                  AND c.ignored=0 AND c.dnp=0 AND c.on_board=1''', (project_id,)).fetchall()
+        result = {row[0] for row in rows}
+        logger.debug('Reserved matched project positions read: project=%s count=%s', project_id, len(result))
+        return result
+
+    def projectFullyReserved(self, project_id):
+        """Check whether every eligible confirmed link is included in the project's reservation.
+
+        @param project_id [int] Imported project identity.
+        @return [bool] False for unreserved/partially reserved projects; True permits bulk release.
+        """
+        if not self.projectReserved(project_id):
+            return False
+        matches = self.loadProjectMatches(project_id)
+        required = {row['id'] for row in self.loadProjectComponents(project_id).values()
+                    if row['id'] in matches and not row['ignored'] and not row['dnp'] and row['on_board']}
+        return required.issubset(self.reservedProjectComponents(project_id))
+
+    def setProjectComponentReserved(self, component_id, reserved):
+        """Reserve or release one confirmed position while preserving every other row's membership.
+
+        @param component_id [int] Imported position; reserved [bool] True reserves, False releases.
+        @return [None] Commit row membership and recalculated stock totals atomically.
+        @raise [ValueError] Position is missing, unmatched, ignored or not assembled.
+        """
+        logger.debug('Changing component reservation: component=%s reserved=%s', component_id, reserved)
+        try:
+            with self.db.transaction(require_idle=True, foreign_keys=True, immediate=True):
+                row = self.db.execute('SELECT project_id,ignored,dnp,on_board FROM PROJECT_COMPONENTS WHERE id=?',
+                                      (component_id,)).fetchone()
+                if row is None:
+                    raise ValueError('Project component no longer exists')
+                project_id, ignored, dnp, on_board = row
+                if reserved and (ignored or dnp or not on_board or
+                                 component_id not in self.loadProjectMatches(project_id)):
+                    raise ValueError('Only matched active components can be reserved')
+                selected = self.reservedProjectComponents(project_id)
+                if reserved:
+                    selected.add(component_id)
+                else:
+                    selected.discard(component_id)
+                self._storeProjectReservation(project_id, bool(selected), component_ids=selected)
+        except Exception:
+            logger.exception('Component reservation failed: component=%s reserved=%s', component_id, reserved)
+            raise
+        logger.debug('Component reservation committed: project=%s component=%s reserved=%s',
+                     project_id, component_id, reserved)
+
+    def _refreshProjectReservation(self, project_id):
+        """Reconcile current demand without adding newly matched positions to an existing reservation.
+
+        @param project_id [int] Already reserved project in the caller's transaction.
+        @return [None] Preserve matched reservation membership; retain unmatched purchase snapshots.
+        """
+        selected = {row[0] for row in self.db.execute(
+            'SELECT component_id FROM PROJECT_RESERVATIONS WHERE project_id=? AND part_id IS NOT NULL',
+            (project_id,)).fetchall()}
+        self._storeProjectReservation(project_id, True, component_ids=selected)
 
     def setProjectReserved(self, project_id, reserved):
         """Reserve current assembly requirements or release all project snapshots atomically.
@@ -1228,19 +1299,17 @@ class DBScheme:
                 row = self.db.execute('SELECT reserved FROM PROJECTS WHERE id=?', (project_id,)).fetchone()
                 if row is None:
                     raise ValueError('Project no longer exists')
-                if bool(row[0]) == bool(reserved):
-                    logger.debug('Reservation unchanged: project=%s', project_id)
-                    return
                 self._storeProjectReservation(project_id, reserved)
         except Exception:
             logger.exception('Project reservation failed: project=%s', project_id)
             raise
         logger.debug('Project reservation committed: project=%s reserved=%s', project_id, reserved)
 
-    def _storeProjectReservation(self, project_id, reserved):
-        """Rebuild reservation and purchase snapshots in the caller's transaction.
+    def _storeProjectReservation(self, project_id, reserved, component_ids=None):
+        """Rebuild matched stock reservations and purchase-demand snapshots in the caller's transaction.
 
         @param project_id [int] Existing project; reserved [bool] True rebuilds, False releases.
+        @param component_ids [set[int], None] Explicit matched positions; None reserves all eligible links.
         @return [None] Update state together with active component demand.
         """
         self.db.execute('DELETE FROM PROJECT_RESERVATIONS WHERE project_id=?', (project_id,))
@@ -1253,6 +1322,9 @@ class DBScheme:
                     continue
                 match = matches.get(component['id'])
                 part_id = match['part_id'] if match else None
+                if part_id is not None and component_ids is not None and component['id'] not in component_ids:
+                    logger.debug('Skipping unreserved matched position: component=%s', component['id'])
+                    continue
                 quantity = component['quantity']
                 shortage = quantity
                 if part_id is not None:
@@ -1273,9 +1345,38 @@ class DBScheme:
                     (project_id, component['id'], part_id, quantity, shortage, component['value_raw'],
                      component['footprint'], component['properties_json'], component['model'],
                      component['description'], component['nominal_value'], component['nominal_unit']))
-                logger.debug('Reserved component: component=%s part=%s demand=%s purchase=%s',
-                             component['id'], part_id, quantity, shortage)
+                if part_id is not None:
+                    logger.debug('Reserved matched component: component=%s part=%s demand=%s purchase=%s',
+                                 component['id'], part_id, quantity, shortage)
+                else:
+                    logger.debug('Recorded unmatched purchase demand without stock reservation: component=%s quantity=%s',
+                                 component['id'], quantity)
         self.db.execute('UPDATE PROJECTS SET reserved=? WHERE id=?', (int(reserved), project_id))
+
+    def setProjectComponentDnp(self, component_id, dnp):
+        """Change a position's local DNP field without creating a reservation for a newly used position.
+
+        @param component_id [int] Existing imported position; dnp [bool] Do-not-populate flag.
+        @return [None] Persist the flag and reconcile existing reservations atomically.
+        @raise [ValueError] The position no longer exists.
+        """
+        logger.debug('Changing component DNP: component=%s dnp=%s', component_id, dnp)
+        try:
+            with self.db.transaction(require_idle=True, foreign_keys=True, immediate=True):
+                row = self.db.execute('SELECT project_id,dnp FROM PROJECT_COMPONENTS WHERE id=?',
+                                      (component_id,)).fetchone()
+                if row is None:
+                    raise ValueError('Project component no longer exists')
+                if bool(row[1]) == bool(dnp):
+                    logger.debug('Component DNP unchanged: component=%s', component_id)
+                    return
+                self.db.execute('UPDATE PROJECT_COMPONENTS SET dnp=? WHERE id=?', (int(dnp), component_id))
+                if self.projectReserved(row[0]):
+                    self._refreshProjectReservation(row[0])
+        except Exception:
+            logger.exception('Component DNP update failed: component=%s dnp=%s', component_id, dnp)
+            raise
+        logger.debug('Component DNP committed: component=%s dnp=%s', component_id, dnp)
 
     def setProjectComponentIgnored(self, component_id, ignored):
         """Persist local ignore state and refresh an already reserved project's demand atomically.
@@ -1295,16 +1396,12 @@ class DBScheme:
                     return
                 self.db.execute('UPDATE PROJECT_COMPONENTS SET ignored=? WHERE id=?', (int(ignored), component_id))
                 if self.projectReserved(row[0]):
-                    self._storeProjectReservation(row[0], True)
+                    self._refreshProjectReservation(row[0])
         except Exception:
             logger.exception('Could not change component ignore state: component=%s', component_id)
             raise
         logger.debug('Component ignore state saved: component=%s ignored=%s', component_id, ignored)
 
-    def _ensureProjectUnreserved(self, project_id):
-        """Protect reserved snapshots from requirement changes. @param project_id [int,None] Project ID."""
-        if project_id is not None and self.projectReserved(project_id):
-            raise ValueError('Release project reservations before changing requirements or stock links')
 
     def loadProjectRows(self) -> list:
         """Return project tuples ordered by name/id; no parameters or writes."""
@@ -1409,7 +1506,7 @@ class DBScheme:
                                  project_id, removed['id'], removed['reference'])
                     conn.execute('DELETE FROM PROJECT_COMPONENTS WHERE id=?', (removed['id'],))
                 if reserved:
-                    self._storeProjectReservation(project_id, True)
+                    self._refreshProjectReservation(project_id)
         except Exception:
             logger.exception('Project import failed and rolled back: project=%s plugin=%s', project_id, plugin_id)
             raise
@@ -1456,7 +1553,7 @@ class DBScheme:
                         'ON CONFLICT(component_id) DO UPDATE SET part_id=excluded.part_id,needs_review=0,'
                         "matched_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')", (component_id, part_id))
                 if reserved:
-                    self._storeProjectReservation(project[0], True)
+                    self._refreshProjectReservation(project[0])
                 else:
                     logger.debug('Reservation refresh skipped for unreserved project: project=%s', project[0])
         except Exception:
@@ -1468,7 +1565,7 @@ class DBScheme:
     def saveAutomaticMatches(self, project_id, results):
         """Atomically confirm unique candidates for unchanged component rows, preserving existing links.
 
-        @param project_id [int] Project whose complete matching pass is being saved.
+        @param project_id [int] Project whose complete unreserved-position pass is being saved.
         @param results [list[tuple[dict, tuple[int]]]] Original component rows and candidate IDs.
         @return [int] Number of newly confirmed links; ambiguous and unmatched rows are skipped.
         @raise [ValueError] Project requirements changed after the pass started.
@@ -1476,8 +1573,9 @@ class DBScheme:
         saved = 0
         logger.debug('Saving automatic matches: project=%s groups=%s', project_id, len(results))
         with self.transaction(foreign_keys=True):
-            self._ensureProjectUnreserved(project_id)
-            current = {row['id']: row for row in self.loadProjectComponents(project_id).values() if not row['ignored']}
+            reserved = self.reservedProjectComponents(project_id)
+            current = {row['id']: row for row in self.loadProjectComponents(project_id).values()
+                       if not row['ignored'] and row['id'] not in reserved}
             expected = {row['id']: row for row, _ in results}
             if current != expected:
                 raise ValueError('Project components changed since matching started')
@@ -1532,9 +1630,11 @@ class DBScheme:
 
         @return [list[dict]] Orders in reverse creation order, including internal IDs.
         """
-        rows = self.db.select_all('SELECT id,market_id,market_name,order_number,status,created_at,part_id,part_data,quantity '
+        rows = self.db.select_all('SELECT id,market_id,market_name,order_number,status,created_at,part_id,part_data,'
+                                  'quantity,tracking_number '
                                   'FROM orders ORDER BY created_at DESC,id DESC;')
-        fields = ('id', 'market_id', 'market_name', 'order_number', 'status', 'created_at', 'part_id', 'part_data', 'quantity')
+        fields = ('id', 'market_id', 'market_name', 'order_number', 'status', 'created_at', 'part_id',
+                  'part_data', 'quantity', 'tracking_number')
         logger.debug('Loaded orders: count=%s', len(rows))
         return [dict(zip(fields, row)) for row in rows]
 
@@ -1595,13 +1695,14 @@ class DBScheme:
     def updateOrderPart(self, order_id, field, value):
         """Persist one order-specific property without changing the catalog or project provenance.
 
-        @param order_id [int] Existing order; field [str] Catalog field or order_quantity.
-        @param value [object] Validated value; order quantity must be a positive integer.
+        @param order_id [int] Existing order.
+        @param field [str] Catalog field, order_quantity or tracking_number.
+        @param value [object] Validated catalog value, positive quantity or tracking number text.
         @return [None] Commit the edited field atomically, rejecting removed orders.
         """
-        if field not in ELEMENT_FLD_NAMES[1:] and field != 'order_quantity':
+        if field not in ELEMENT_FLD_NAMES[1:] and field not in ('order_quantity', 'tracking_number'):
             raise ValueError('Unknown order part field')
-        logger.debug('Updating order part: order=%s field=%s value=%r', order_id, field, value)
+        logger.debug('Updating order part: order=%s field=%s', order_id, field)
         try:
             with self.db.transaction(require_idle=True, immediate=True, foreign_keys=True):
                 row = self.db.execute('SELECT part_data,status FROM orders WHERE id=?', (order_id,)).fetchone()
@@ -1612,6 +1713,8 @@ class DBScheme:
                     raise ValueError('Order is already closed')
                 if field == 'order_quantity':
                     self.db.execute('UPDATE orders SET quantity=? WHERE id=?', (value, order_id))
+                elif field == 'tracking_number':
+                    self.db.execute('UPDATE orders SET tracking_number=? WHERE id=?', (value, order_id))
                 else:
                     if field == 'type_id' and not self.db.execute('SELECT 1 FROM TYPES WHERE id=?', (value,)).fetchone():
                         raise ValueError('Select a catalog section')
@@ -2509,6 +2612,24 @@ def _migrate_to_21(scheme):
     logger.debug('Legacy order property backfill complete: updated=%s', updated)
 
 
+def _migrate_to_22(scheme):
+    """Add an optional tracking number to all orders.
+
+    @param scheme [DBScheme] Connected version 21 database.
+    @return [None] Commit the column and version together without modifying existing order data.
+    """
+    logger.debug('Starting order tracking number migration')
+    try:
+        with scheme.db.transaction(require_idle=True, immediate=True):
+            if 'tracking_number' not in {row[1] for row in scheme.db.table_info('orders')}:
+                scheme.db.execute("ALTER TABLE orders ADD COLUMN tracking_number TEXT NOT NULL DEFAULT ''")
+            scheme.db.execute("UPDATE ENVIRONMENT SET value='22' WHERE name=?", (ENV_DB_VERSION,))
+    except Exception:
+        logger.exception('Order tracking number migration failed')
+        raise
+    logger.debug('Order tracking number migration complete')
+
+
 MIGRATIONS = {
     2: _migrate_to_2,
     3: _migrate_to_3,
@@ -2530,6 +2651,7 @@ MIGRATIONS = {
     19: _migrate_to_19,
     20: _migrate_to_20,
     21: _migrate_to_21,
+    22: _migrate_to_22,
 }
 
 

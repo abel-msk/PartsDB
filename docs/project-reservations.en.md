@@ -6,6 +6,11 @@ Updated: November 30, 2026. Application schema **15**.
 
 ## Reserve and release
 
+The component table uses `ProjectPartsModel` in `ElProjectPartsModel.py` for loading,
+editing DNP, status colors and translations. DNP displays Yes/No or Да/Нет while
+keeping a raw boolean. [Model and translations](catalog-keys-and-layout.en.md#component-table-model-and-translations).
+
+
 **Reserve parts** (`reserve_cmd`) writes demand only when clicked.
 `PROJECTS.reserved` persists the state across restarts. The button then becomes
 **Release reservations**. `d_reserv_status` displays **Reserved** or **Not reserved**
@@ -13,7 +18,15 @@ in the interface language and updates when the language changes. No selected
 project displays `--`; loading a project reads its persisted reservation state.
 Reserving an already reserved project creates no duplicates.
 
-Each active position creates a `PROJECT_RESERVATIONS` row containing
+Only confirmed catalog links enter the stock reservation. After **Reserve parts**,
+a linked position with sufficient available stock shows **Reserved** in dark green
+(`#006400`), localized as «Зарезервировано» in Russian. A matched shortage stays **Not enough**
+in blue. Unmatched positions retain **Not Found** (or unsaved candidate status) and
+are not reserved. Their NULL-linked rows remain purchase-demand snapshots, excluded
+from stock reservation totals. Release restores Found / Not enough; reopening the
+project restores Reserved from persisted reservations. Ordered and Ignored keep priority.
+
+Whole-project reservation creates a `PROJECT_RESERVATIONS` row for each active position, containing
 the project, project component, optional catalog card and full required `quantity`.
 Unmatched positions have `part_id=NULL`. The same row stores `purchase_quantity`
 and the imported attributes; no separate purchase table is used.
@@ -24,6 +37,35 @@ with `on_board=0` create neither reservations nor purchases.
 State, reservations and purchases commit in one transaction. Failure rolls back
 the entire operation. Release deletes only the selected project's reservations
 and purchases and clears its state.
+
+## Unused positions and manual DNP removal
+
+Positions with `dnp=1` or `on_board=0` display grey **Not Used** (`#808080`), even
+when a matching stock card is available. Ignore retains its separate status and priority.
+Right-click a DNP row and choose **Clear DNP** to clear its flag in the local database.
+The status updates immediately; the confirmed stock link remains and the position is
+not reserved automatically. The change survives application restart. Reimport reads
+the DNP value from the source project again; this command does not edit the source.
+
+**Release project reservations** in the context menu clears every reservation of the
+selected project, including manually reserved positions and partial reservations.
+The bulk button uses the same release operation. Other projects retain their reservations.
+
+## Per-position reservation and continued matching
+
+Right-click a matched active row and choose **Reserve part**. Only that position is
+reserved; **Release reservation** releases it without affecting other positions.
+The project button reserves all eligible matched rows, including those still unreserved
+after partial reservation. Once all are reserved, the button releases the whole project.
+Partial membership persists across project/database reloads.
+
+**Auto Link Part** remains enabled after reservation. Search and Save process only
+unreserved, non-ignored positions; reserved rows and their confirmed links stay untouched.
+New matches are saved without automatically adding them to the stock reservation.
+Reserve them explicitly from the row menu or with the whole-project button.
+Membership changes during a pass invalidate its Save snapshot. Reimport and manual edits
+reconcile existing members without expanding the reserved set to newly matched positions.
+Removing Ignore does not reserve a restored position until an explicit reservation action.
 
 ## Shortages and purchases
 
@@ -51,83 +93,41 @@ full demand, including quantities not yet covered by stock.
 `PROJECT_RESERVATIONS` stores the project, project component, optional catalog card,
 `purchase_quantity`, original value, footprint, additional `properties_json`, model,
 description and normalized nominal value/unit. Unmatched positions create purchase
-rows with purchase_quantity equal to full demand without a catalog reference. The Purchases tab displays these snapshots in `purchase_tbl` across all reserved
-projects. Shortages sharing a catalog card are summed. Unmatched positions are
-combined by kind, original value, footprint, model and additional requirements;
-source references and symbol IDs do not affect grouping. Different additional
-parameters stay separate. Matched and unmatched requirements remain separate.
+rows with purchase_quantity equal to full demand without a catalog reference. Shortages remain available to project reservation and order processing.
 
-Columns show part/model, value, footprint, quantity to buy and additional parameters.
-There is no Projects column: requirements from different projects share one purchase
-row. Selecting it fills `in_proj_tbl` with Project, Quantity to buy and Reference
-(`reference`) columns for each project.
-References from every contributing group in that project are joined with commas
-without duplicates, for example `R1, R6`.
-Multiple source positions within a project are summed; projects
-with identical names remain separate. The breakdown clears when selection is lost. Internal IDs and all source rows remain in the model.
-The list refreshes on opening the tab, reservation/release, Ignore, project
-reload/deletion and database switching; it is restored from the database after restart.
-Unreserved projects do not contribute. `purch_part_tbl` starts with an editable Section row containing the complete
-section/subsection path, separated by `/`. Its combo box lists catalog sections.
-The remaining rows show visible fields in separate Field and Value columns, in
-configured header order; choosing another section rebuilds its headers and retains
-pending common fields. Matched purchases show
-current stock-card values. For unmatched purchases the section is resolved from
-kind using the same basic type/alias rules as the project selector; visible keys
-are filled from purchase attributes (model/value, nominal/unit, footprint) or
-additional properties named by the field or its configured title. Other fields
-remain blank. Internal IDs and hidden fields are excluded. The property fields clear when
-selection is lost. A purchase without a matching kind can still select a section from the first row. Built-in labels follow the interface language.
+## Orders
 
-Order creation and completion are described below.
+The **Order part** button (`order_part_cmd`) on Projects opens the order creation dialog.
+The same command is available from a row's right-click menu. It selects the clicked
+row and uses the same quantity calculation and stock warning. Ordering is disabled
+for ignored rows.
+It captures only the selected project position, its confirmed catalog link or imported properties,
+and its original source requirement. The selected catalog section supplies property headers.
+The selected row in `prj_parts_all` supplies the order; without a selected row the dialog stays closed.
+For a confirmed catalog match, the quantity is the row demand minus available stock.
+Available stock excludes other positions' reservations; the selected row's own reservation
+is not subtracted again. The calculation uses current quantities even before project reservation.
+A present card with an unknown count follows reservation rules and produces no calculated shortage.
+Zero shortage is displayed as 0 and disables OK until a positive quantity is entered.
+Unmatched rows skip stock calculation and start at 1 for manual input.
+The dialog accepts a shop, order number and editable positive whole quantity.
+Before opening order creation for a part already in stock, a warning asks whether to continue.
+This includes partial stock and presence with an unknown count. No cancels before the order dialog.
+Cancelling changes nothing. Saving opens Orders and selects the new record.
 
-Column widths are saved independently for all purchase-tab tables: purchases,
-card properties, source projects, current orders, order history and order details.
-Drag a column boundary to save changed proportions in the active database's PROJECT_COLUMN_WIDTHS.
-Unitless shares sum to 1,000,000; automatic resizing and unchanged ratios cause no writes.
-For order history (and purchases when proportional mode is enabled), saved widths define proportions: columns scale
-on both growth and shrinkage, and their total fills the viewport down to
-500 logical pixels (points on macOS). Below this threshold columns stop shrinking
-and horizontal scrolling appears.
-Automatic resizing does not overwrite saved proportions. These proportions survive
-refresh, selection/language changes and restart. Switching
-databases restores that database's settings. Order history restores widths when its
-model is populated; its columns are identified by position until its schema is defined.
+Order table widths are saved independently in the active database. History columns
+scale proportionally down to 500 logical pixels; narrower views scroll horizontally.
+Automatic resizing does not overwrite saved preferences.
 
-
-`SimpleTableLayout` receives an explicit `scale_columns=True` or
-`scale_columns=False` at each call site. `purchase_tbl` uses `False`: manually
-adjusted widths are saved in logical pixels and restored after refresh/restart;
-horizontal scrolling appears if the columns do not fit. Other current layouts
-use `True`, enabling proportional sizing or a table-specific stretch column.
-
-The layout derives the stretch field and persistence key from `table_name`;
-callers no longer provide these settings. Absolute purchase widths use
-`purchase_tbl_absolute` in `PROJECT_COLUMN_WIDTHS.table_name`; proportional
-purchase widths use `purchase_tbl`, keeping both modes independent. Order tables
-use `cur_order_tbl_fixed` automatically; other tables
-retain their own names as settings keys. Known stretch columns come from the
-purchase/order table definitions in `ElConstants.py`.
-
-In `in_proj_tbl`, Quantity to buy and Reference column widths are saved; the left
-Project column fills the remaining space. Resizing any of the three columns with
-the mouse is saved on release. Dragging a boundary redistributes space between
-adjacent columns: expanding Quantity to buy shrinks Reference without changing
-Project. Refreshing the list and reopening the database
-restore saved widths. Narrow windows temporarily compress columns without
-overwriting stored preferences.
-In `purch_part_tbl`, only the left
-Field column width is saved; the right Value column fills the remaining space.
-These tables fill their available width when the window is resized.
 `cur_order_tbl` shows every public order field: shop, order number, quantity, status and
 creation date. Internal IDs remain in model metadata. Status and date update
 when the language changes. Shop, quantity, status and date widths are saved under
 `cur_order_tbl_fixed`; the order number fills the remaining space. The 500-pixel
 threshold does not apply.
 
-Order creation accepts a positive whole part quantity, defaulting to 1.
-Saving an order immediately removes its source positions from purchases. The
-list excludes positions covered by active or delivered orders, including after
+The proposed quantity can be edited; only a positive whole quantity can be saved.
+Saving an order immediately covers its source requirements. Shortage calculations
+exclude positions covered by active or delivered orders, including after
 refresh or restart. Revoking an order restores its positions. Dismissing the
 creation dialog changes nothing. New positions in other projects and changed
 source requirements remain available for purchase.
@@ -136,12 +136,11 @@ Creating an order marks its source positions in `prj_parts_all` with green
 `_purchase_sources` links in the order without changing confirmed catalog matches.
 Active and delivered orders retain the status; cancelling restores the usual
 matching status. Changed requirements do not inherit Ordered from an earlier
-order. Ignored rows keep their grey status. The Ordered label is the same in both
-interface languages.
+order. Ignored rows keep their fixed grey status (`#808080`) in every theme. Ordered is shown as «Заказано» in Russian and Ordered in English.
 
 `ordered_detail_tbl` displays the section, total order quantity and part properties
 saved with the order. Stock parts copy their properties; unmatched parts use the
-purchase/draft section and available properties. All values are editable and
+selected project section and available properties. All values are editable and
 saved immediately, including section and quantity. Captions and ordering follow
 the selected catalog section: hidden fields and internal IDs are omitted, and
 key field captions are bold. Total order quantity replaces the stock quantity
@@ -184,12 +183,9 @@ copying and PNG saving. The PNG is saved in the icon directory and its path only
 snapshot. Changing orders cancels pending drops. Value fills the remaining width
 while Field retains its independently saved width.
 
-`PurchaseWindow` in `ElPurchaseWindow.py` owns purchase models, editors, card saving,
-translations and purchase table preferences. `OrderProcessing` in
-`ElOrderProcessing.py` owns order models, commands and table preferences. Switching
-databases updates both controllers and clears their previous selections.
-`ProjWindow` signals reservation changes through
-`reservationsChanged`; `partSaved` refreshes project matches after card creation.
+`OrderProcessing` in `ElOrderProcessing.py` independently owns order models, commands
+and table preferences. Switching databases clears its previous selection.
+`ProjWindow.reservationsChanged` and order changes refresh catalog reservation totals.
 After a successful delivery, `OrderProcessing.partReceived(part_id)` recomputes
 the current project's candidates, preserves the selected component and selects
 the received card in the matching section and part selectors.
@@ -198,57 +194,15 @@ main catalog, clearing search. Both signals fire after the database commit;
 revocation, prompt dismissal and failures emit neither signal.
 Shared table sizing lives in `ElTableLayout.py` (`SimpleTableLayout`).
 
-Purchase and order tables have separate tabs. Purchases displays requirements,
-projects and the new card draft; its toolbar contains the card Save button.
-Orders displays current orders with all their public fields and history. Creating
-an order opens Orders and selects the new row. Revisiting the tab refreshes the
-list while retaining selection.
-
-
-## Create a card from a purchase
-
-The Value and Unit fields in `purch_part_tbl` retain the original project scale:
-`100nF` becomes value `100` and unit `nF`, rather than `0.0000001 F`. The draft
-uses the original `value_raw` spelling; normalized importer metadata is a fallback
-when that spelling cannot be parsed. For an already grouped purchase with
-multiple project sources in different scales (for example `100nF` and `0.1uF`),
-the first source wins, ordered by project/component ID. This also applies when
-the linked stock card uses a different scale. Pending manual edits take precedence.
-Saving retains that value/unit pair in PARTS and separately calculates
-`reduced_val` / `reduced_val_units` in base SI units. Hiding the Unit column does
-not discard the source unit on Save. Original project snapshots remain unchanged.
-
-Edit the Value column as in the catalog: integers and decimal comma are validated,
-BOOLEAN fields use checkboxes, and Auto SI fields use the selected section's unit
-reference. Creation/modification timestamps remain read-only. Edits stay in the
-draft until **Save part to catalog** (`save_part_cmd`) is clicked.
-
-Save creates one new PARTS row in the selected section, forces `present=false`,
-and links **all source component groups** of the selected purchase to that card,
-across every contributing project. A new draft starts with present unchecked and quantity zero to avoid copying stock
-from an existing card; explicitly edited quantities are retained.
-Visible key fields are required. Reduced SI fields are calculated separately and creation time is set
-through the regular catalog insertion path. Source values and project import dates
-are retained; confirmed matches are updated to the new card.
-
-Creation, links and recalculation of affected projects' reservations/shortages form
-one transaction. Projects remain reserved. An error leaves no orphan card or partial
-links. If source demand, links or Ignore changed after the draft was loaded, saving
-is rejected; refresh the list. For a previously matched purchase, saving rebinds the
-whole contributing project positions, releasing their former stock-card demand.
-
-The purchase list, per-project breakdown, selected card fields and loaded catalog
-refresh after saving. Order creation and completion are described above.
-
 ## Project changes and Ignore
 
 **Link** saves manual matches in the same table as automatic matches.
-An already reserved project does not need to be released: the link, reservations
-and purchases are reconciled in one transaction, and catalog and purchase views
+An already reserved position does not need to be released: its link, reservations
+and purchases are reconciled in one transaction, and catalog reservation totals
 refresh immediately. Sufficient available stock removes the position from purchases;
 otherwise only the shortage remains. Replacing a link releases the previous card,
 and clearing it restores the full unmatched purchase demand. Failure rolls back
-the whole operation. For an unreserved project, Link saves only the match;
+the whole operation. For an unreserved position, Link saves only the match, including in a partially reserved project;
 **Reserve parts** creates the reservation, just as for saved automatic matches.
 
 Reimport is allowed
@@ -279,14 +233,8 @@ start active.
 - Checks: `tests/test_project_reservations.py`, `tests/test_project_ignored.py`,
   `tests/test_project_selector.py`. Full run: `./build.sh -t`.
 
-The Purchases splitter, `purchase_spliter`, restores the right project/draft
-panel width from `window.purchase_right_width`. The Orders splitter,
-`order_splitter`, independently restores its detail panel from
-`window.order_right_width`. Closing the window updates a value only if its tab
-has been visited. Unvisited tabs retain their existing preferences. Window
-resizing gives extra space to the left pane.
-
-Catalog, Projects, Purchases and Orders splitter sizes are collected into configuration
-only in `MainWindow.closeEvent()`. Dragging splitters and switching tabs do not
-update these preferences. `main.py` writes the file after the application event
-loop exits.
+The Orders splitter, `order_splitter`, restores its detail panel from
+`window.order_right_width`. Closing the window saves initialized splitters only.
+Unvisited tabs retain existing preferences. Extra width goes to the left pane.
+Catalog, Projects and Orders splitter sizes are collected in `MainWindow.closeEvent()`.
+`main.py` writes configuration after the event loop exits.

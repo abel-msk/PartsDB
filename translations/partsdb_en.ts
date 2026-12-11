@@ -263,6 +263,10 @@ p, li { white-space: pre-wrap; }
       <translation>Complete order</translation>
     </message>
     <message>
+      <source>Create Order</source>
+      <translation>Create Order</translation>
+    </message>
+    <message>
       <source>Current orders</source>
       <translation>Current orders</translation>
     </message>
@@ -287,10 +291,6 @@ p, li { white-space: pre-wrap; }
       <translation>Enter part number</translation>
     </message>
     <message>
-      <source>Found in Projects</source>
-      <translation>Found in Projects</translation>
-    </message>
-    <message>
       <source>Imported by</source>
       <translation>Imported by</translation>
     </message>
@@ -301,10 +301,6 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Link</source>
       <translation>Link</translation>
-    </message>
-    <message>
-      <source>New part detail</source>
-      <translation>New part detail</translation>
     </message>
     <message>
       <source>Open</source>
@@ -331,10 +327,6 @@ p, li { white-space: pre-wrap; }
       <translation>Order part</translation>
     </message>
     <message>
-      <source>Order selected part</source>
-      <translation>Order selected part</translation>
-    </message>
-    <message>
       <source>Ordered part</source>
       <translation>Ordered part</translation>
     </message>
@@ -359,10 +351,6 @@ p, li { white-space: pre-wrap; }
       <translation>Project Name</translation>
     </message>
     <message>
-      <source>Project parts</source>
-      <translation>Project parts</translation>
-    </message>
-    <message>
       <source>Projects</source>
       <translation>Projects</translation>
     </message>
@@ -377,14 +365,6 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Property</source>
       <translation>Property</translation>
-    </message>
-    <message>
-      <source>Purchase by part</source>
-      <translation>Purchase by part</translation>
-    </message>
-    <message>
-      <source>Purchases</source>
-      <translation>Purchases</translation>
     </message>
     <message>
       <source>Refresh date</source>
@@ -415,20 +395,12 @@ p, li { white-space: pre-wrap; }
       <translation>Reset</translation>
     </message>
     <message>
-      <source>Save part to catalog</source>
-      <translation>Save part to catalog</translation>
-    </message>
-    <message>
       <source>Search</source>
       <translation>Search</translation>
     </message>
     <message>
       <source>Sections</source>
       <translation>Sections</translation>
-    </message>
-    <message>
-      <source>The parts need to be purchased</source>
-      <translation>The parts need to be purchased</translation>
     </message>
     <message>
       <source>Track delivery</source>
@@ -666,6 +638,14 @@ p, li { white-space: pre-wrap; }
       <translation>Delivered</translation>
     </message>
     <message>
+      <source>Fill in all key fields.</source>
+      <translation>Fill in all key fields.</translation>
+    </message>
+    <message>
+      <source>Footprint</source>
+      <translation>Footprint</translation>
+    </message>
+    <message>
       <source>In progress</source>
       <translation>In progress</translation>
     </message>
@@ -702,8 +682,24 @@ p, li { white-space: pre-wrap; }
       <translation>Order quantity must be a positive integer</translation>
     </message>
     <message>
+      <source>Part / Model</source>
+      <translation>Part / Model</translation>
+    </message>
+    <message>
+      <source>Part already in stock</source>
+      <translation>Part already in stock</translation>
+    </message>
+    <message>
       <source>Revoked / deleted</source>
       <translation>Revoked / deleted</translation>
+    </message>
+    <message>
+      <source>Section</source>
+      <translation>Section</translation>
+    </message>
+    <message>
+      <source>Select a catalog section.</source>
+      <translation>Select a catalog section.</translation>
     </message>
     <message>
       <source>Select an existing shop</source>
@@ -720,6 +716,18 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>The order shop no longer exists</source>
       <translation>The order shop no longer exists</translation>
+    </message>
+    <message>
+      <source>This part is already in stock. Continue creating an order?</source>
+      <translation>This part is already in stock. Continue creating an order?</translation>
+    </message>
+    <message>
+      <source>Tracking number</source>
+      <translation>Tracking number</translation>
+    </message>
+    <message>
+      <source>Value</source>
+      <translation>Value</translation>
     </message>
     <message>
       <source>Was the order delivered or revoked/deleted?</source>
@@ -1352,10 +1360,6 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Link {} to the selected stock part?</translation>
     </message>
     <message>
-      <source>NO</source>
-      <translation>NO</translation>
-    </message>
-    <message>
       <source>No log entries</source>
       <translation>No log entries</translation>
     </message>
@@ -1460,10 +1464,6 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Value</translation>
     </message>
     <message>
-      <source>YES</source>
-      <translation>YES</translation>
-    </message>
-    <message>
       <source>{}: {} components. Added: {}; changed: {}; removed: {}.</source>
       <translation>{}: {} components. Added: {}; changed: {}; removed: {}.</translation>
     </message>
@@ -1556,10 +1556,53 @@ Document files will remain on disk. The icon file in the icons folder will be de
     </message>
   </context>
   <context>
+    <name>ProjectParts</name>
+    <message>
+      <source>Found</source>
+      <translation>Found</translation>
+    </message>
+    <message>
+      <source>No</source>
+      <translation>No</translation>
+    </message>
+    <message>
+      <source>Not Found</source>
+      <translation>Not Found</translation>
+    </message>
+    <message>
+      <source>Not Used</source>
+      <translation>Not Used</translation>
+    </message>
+    <message>
+      <source>Not enough</source>
+      <translation>Not enough</translation>
+    </message>
+    <message>
+      <source>Ordered</source>
+      <translation>Ordered</translation>
+    </message>
+    <message>
+      <source>Reserved</source>
+      <translation>Reserved</translation>
+    </message>
+    <message>
+      <source>Yes</source>
+      <translation>Yes</translation>
+    </message>
+  </context>
+  <context>
     <name>ProjectSelector</name>
     <message>
       <source>Candidates</source>
       <translation>Candidates</translation>
+    </message>
+    <message>
+      <source>Clear DNP</source>
+      <translation>Clear DNP</translation>
+    </message>
+    <message>
+      <source>Could not change DNP</source>
+      <translation>Could not change DNP</translation>
     </message>
     <message>
       <source>Could not change ignore state</source>
@@ -1598,12 +1641,24 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Properties</translation>
     </message>
     <message>
+      <source>Release project reservations</source>
+      <translation>Release project reservations</translation>
+    </message>
+    <message>
+      <source>Release reservation</source>
+      <translation>Release reservation</translation>
+    </message>
+    <message>
       <source>Release reservations</source>
       <translation>Release reservations</translation>
     </message>
     <message>
       <source>Reservation error</source>
       <translation>Reservation error</translation>
+    </message>
+    <message>
+      <source>Reserve part</source>
+      <translation>Reserve part</translation>
     </message>
     <message>
       <source>Reserve parts</source>
@@ -1628,57 +1683,6 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>This component already has matches. Replace the match?</source>
       <translation>This component already has matches. Replace the match?</translation>
-    </message>
-  </context>
-  <context>
-    <name>Purchases</name>
-    <message>
-      <source>Additional parameters</source>
-      <translation>Additional parameters</translation>
-    </message>
-    <message>
-      <source>Could not save the part: {}</source>
-      <translation>Could not save the part: {}</translation>
-    </message>
-    <message>
-      <source>Fill in all key fields.</source>
-      <translation>Fill in all key fields.</translation>
-    </message>
-    <message>
-      <source>Footprint</source>
-      <translation>Footprint</translation>
-    </message>
-    <message>
-      <source>Part / Model</source>
-      <translation>Part / Model</translation>
-    </message>
-    <message>
-      <source>Project</source>
-      <translation>Project</translation>
-    </message>
-    <message>
-      <source>Purchase requirements changed; refresh the list.</source>
-      <translation>Purchase requirements changed; refresh the list.</translation>
-    </message>
-    <message>
-      <source>Quantity to buy</source>
-      <translation>Quantity to buy</translation>
-    </message>
-    <message>
-      <source>Save part</source>
-      <translation>Save part</translation>
-    </message>
-    <message>
-      <source>Section</source>
-      <translation>Section</translation>
-    </message>
-    <message>
-      <source>Select a catalog section.</source>
-      <translation>Select a catalog section.</translation>
-    </message>
-    <message>
-      <source>Value</source>
-      <translation>Value</translation>
     </message>
   </context>
   <context>

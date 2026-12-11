@@ -39,10 +39,30 @@ API settings: [application path and arguments](units-and-project-applications.md
 ## Catalog matching
 
 The sole **Used Parts** table (`prj_parts_all`) shows every imported position.
-Its **Status** column contains plain colored text: green `YES` for a saved link,
-amber `Candidates: N` for unsaved candidates, and red `NO` for missing results.
+Its **Status** column contains plain colored text: green `Found` for a saved link with sufficient stock, blue `Not enough` for a shortage,
+amber `Candidates: N` for unsaved candidates, and red `Not Found` for missing results.
 Ignored rows stay in the table but are disabled. Selecting a row updates the
 right-panel selectors without writing to the database.
+
+The component table uses `ProjectPartsModel` in `ElProjectPartsModel.py` for loading,
+editing DNP, status colors and translations. DNP displays Yes/No or Да/Нет while
+keeping a raw boolean. [Model and translations](catalog-keys-and-layout.en.md#component-table-model-and-translations).
+
+
+After explicit reservation, sufficiently stocked confirmed links show dark-green
+`Reserved` (`#006400`). Matched shortages stay blue `Not enough`; unmatched positions
+do not enter stock reservations. [Reservation rules](project-reservations.en.md).
+
+DNP and unmounted positions show grey `Not Used`. Use the row menu's **Clear DNP**
+command to clear the local flag, then reserve the position explicitly.
+**Release project reservations** also clears individually created reservations.
+
+
+Matching remains available after full or partial reservation and processes only
+unreserved positions. Right-click a matched row to reserve/release just that position;
+the project button reserves all remaining matched positions. New matches are not
+reserved automatically. [Details](project-reservations.en.md#per-position-reservation-and-continued-matching).
+
 
 For manual matching, select a project component, choose a catalog section and
 card on the right, then click **Link**. Missing selections produce a warning;
