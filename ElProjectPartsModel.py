@@ -4,6 +4,7 @@ from PyQt6.QtGui import QStandardItem, QStandardItemModel, QColor, QPalette
 from PyQt6.QtWidgets import QApplication
 
 import ElCommon
+from ElCommonUI import partTextTooltip
 from ElData import ElDBDataProj
 from ElPartsMatching import PartsMatching
 from ElConstants import (
@@ -98,6 +99,8 @@ class ProjectPartsModel(QStandardItemModel):
                 value = self.componentValue(component_id, field)
                 item = QStandardItem('' if value is None else str(value))
                 item.setData(value, PROJECT_FIELD_VALUE_ROLE)
+                if field in ('description', 'footprint') and value:
+                    item.setToolTip(partTextTooltip(value))
                 items.append(item)
             items[0].setData(component_id, Qt.ItemDataRole.UserRole)
             self.appendRow(items)

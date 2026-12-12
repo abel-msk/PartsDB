@@ -1,4 +1,4 @@
-# PartsDB 3.1
+# PartsDB 3.2
 
 [English version](README.md)
 
@@ -15,9 +15,9 @@ PartsDB (название окна: *Electronic parts workbench*) — небол
 
 ![Каталог: Основное окно](docs/images/main_win.png)
 
-Версия **3.1** позволяет создавать заказы из позиций проекта или вручную по
-ключевым полям раздела каталога. В активном заказе можно указать номер
-отслеживания. Схема БД — **22**. См. [список изменений 3.1](CHANGELOG.ru.md#31--11-декабря-2026),
+Версия **3.2** добавляет описания заказов и привязку позиций проекта к
+существующим заказам. Схема БД — **23**. См.
+[список изменений 3.2](CHANGELOG.ru.md#32--13-декабря-2026),
 [инструкцию по резервированию](docs/project-reservations.md) и
 [шаблоны переменных и настройку браузера](docs/string-templates.md).
 
@@ -177,7 +177,7 @@ pip install PyQt6 PyYAML pyinstaller
 Исходники плагина находятся в `ElPartsPluginSrc/kicad`.
 SDK определяет типы `project_import`, `parts_order` и `shipment_tracking`.
 Плагин объявляет тип в манифесте и `get_plugin_type()`; PartsDB проверяет его
-перед использованием и сохраняет в SQLite `PLUGINS` (текущая схема БД: 18).
+перед использованием и сохраняет в SQLite `PLUGINS`.
 
 
 Ключ `./build.sh -p` собирает wheel плагина KiCad в `dist/plugins/`.

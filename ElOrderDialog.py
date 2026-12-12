@@ -10,7 +10,7 @@ from ElData.ElDBDataOrders import OrdersDataStore
 from ElData.ElDBDataUnits import UnitsDataStore
 from ElOrderWnd import Ui_Dialog as Ui_OrderWnd
 from ElTranslations import TranslatedDialogMixin, translate
-from ElWindowTexts import manualOrderDialogTexts, orderDialogTexts, orderErrorText
+from ElWindowTexts import linkOrderDialogTexts, manualOrderDialogTexts, orderDialogTexts, orderErrorText
 from ElConstants import ORDER_QUANTITY_MAX
 
 logger = ElCommon.setLogger(__name__)
@@ -41,7 +41,8 @@ class OrderDialog(TranslatedDialogMixin, QDialog):
         self.partId = part_id
         self.partData = dict(part_data or {})
         self.ui = SimpleNamespace(market=QComboBox(self), number=QLineEdit(self), quantity=QSpinBox(self),
-                                  quantityLabel=QLabel(self),
+                                  quantityLabel=QLabel(self), description=QLineEdit(self),
+                                  descriptionLabel=QLabel(self),
                                   marketLabel=QLabel(self), numberLabel=QLabel(self),
                                   hint=QLabel(self), buttons=QDialogButtonBox(
                                       QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self))
@@ -51,6 +52,7 @@ class OrderDialog(TranslatedDialogMixin, QDialog):
         self.ui.quantity.setRange(0, ORDER_QUANTITY_MAX)
         self.ui.quantity.setValue(quantity)
         layout.addRow(self.ui.quantityLabel, self.ui.quantity)
+        layout.addRow(self.ui.descriptionLabel, self.ui.description)
         self.ui.hint.setWordWrap(True)
         layout.addRow(self.ui.hint)
         layout.addRow(self.ui.buttons)
@@ -92,7 +94,8 @@ class OrderDialog(TranslatedDialogMixin, QDialog):
             return
         try:
             self.orderId = self.store.create(self.ui.market.currentData(), self.ui.number.text(),
-                                             self.partId, self.partData, self.ui.quantity.value())
+                                             self.partId, self.partData, self.ui.quantity.value(),
+                                             description=self.ui.description.text())
         except Exception as exc:
             logger.exception('Cannot create order from dialog')
             QMessageBox.critical(self, translate('Orders', 'Cannot create order'), orderErrorText(str(exc)))
@@ -246,7 +249,8 @@ class ManualOrderDialog(TranslatedDialogMixin, QDialog):
                 return
         try:
             self.orderId = self.store.create(ui.shop_name.currentData(), ui.order_id.text(),
-                                             part_data=self.units.normalizePart(values))
+                                             part_data=self.units.normalizePart(values),
+                                             description=ui.description.text())
         except Exception as exc:
             logger.exception('Cannot create manual order: type_id=%s', type_id)
             QMessageBox.critical(self, translate('Orders', 'Cannot create order'), orderErrorText(str(exc)))
@@ -261,3 +265,38 @@ class ManualOrderDialog(TranslatedDialogMixin, QDialog):
         """
         logger.debug('Manual order cancelled')
         super().reject()
+
+
+class LinkOrderDialog(TranslatedDialogMixin, QDialog):
+    """Choose one existing active order using its public details.
+
+    @attr ui [SimpleNamespace] Order selector, label and dialog buttons.
+    """
+
+    def __init__(self, parent, orders):
+        """Create a selector with hidden order IDs.
+
+        @param parent [QWidget] Dialog owner.
+        @param orders [list[dict]] Active orders available for linkage.
+        @return [None] Prepare choices without saving.
+        """
+        super().__init__(parent)
+        self.ui = SimpleNamespace(orders=QComboBox(self), label=QLabel(self),
+                                  buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
+                                                           QDialogButtonBox.StandardButton.Cancel, self))
+        layout = QFormLayout(self)
+        layout.addRow(self.ui.label, self.ui.orders)
+        layout.addRow(self.ui.buttons)
+        for order in orders:
+            parts = (order['order_number'], order['market_name'], order['description'], str(order['quantity']))
+            self.ui.orders.addItem(' · '.join(filter(None, parts)), order['id'])
+        self.ui.buttons.accepted.connect(self.accept)
+        self.ui.buttons.rejected.connect(self.reject)
+        self.retranslate()
+
+    def retranslate(self):
+        """Apply localized captions while preserving the choice.
+
+        @return [None] Update labels and buttons.
+        """
+        linkOrderDialogTexts(self)

@@ -37,13 +37,14 @@ class OrdersDataStore:
         """
         return self.scheme.loadOrders()
 
-    def create(self, market_id, order_number, part_id=None, part_data=None, quantity=1):
+    def create(self, market_id, order_number, part_id=None, part_data=None, quantity=1, description=''):
         """Validate the form and create an order with initial status In progress.
 
         @param market_id [int, None] Selected existing shop ID; None is rejected.
         @param order_number [str] External order number; whitespace-only input is rejected.
         @param part_id [int, None] Linked catalog ID; part_data [dict, None] Selected purchase snapshot.
         @param quantity [int] Number of parts, from 1 through ORDER_QUANTITY_MAX.
+        @param description [str] Optional order description.
         @return [int] Created order ID after the schema transaction commits.
         """
         if market_id is None:
@@ -55,7 +56,8 @@ class OrdersDataStore:
             raise ValueError('Order number must not be empty')
         quantity = self.validateQuantity(quantity)
         logger.debug('Creating validated order: market=%s number=%s quantity=%s', market_id, order_number, quantity)
-        return self.scheme.createOrder(market_id, order_number, ORDER_STATUS_IN_PROGRESS, part_id, part_data, quantity)
+        return self.scheme.createOrder(market_id, order_number, ORDER_STATUS_IN_PROGRESS, part_id, part_data,
+                                       quantity, description.strip())
 
     @staticmethod
     def validateQuantity(value):
@@ -71,6 +73,15 @@ class OrdersDataStore:
             raise ValueError('Order quantity must be a positive integer')
         return quantity
 
+    def linkProjectPart(self, order_id, project_id, component_id):
+        """Link an eligible project position and check its order coverage.
+
+        @param order_id [int] Active order. @param project_id [int] Owning project.
+        @param component_id [int] Selected position.
+        @return [bool] True if the linked quantity covers the position.
+        """
+        return self.scheme.linkProjectPartToOrder(order_id, project_id, component_id)
+
     def partData(self, factory, order):
         """Read order-specific properties independently of the linked stock card.
 
@@ -83,14 +94,14 @@ class OrdersDataStore:
         """Validate and save one editable order detail.
 
         @param order_id [int] Existing order.
-        @param field [str] Catalog property, order_quantity or tracking_number.
+        @param field [str] Catalog property, order_quantity, tracking_number or order_description.
         @param value [object] New editor value.
         @return [None] Persist only in the order snapshot, preserving catalog stock data.
         """
         from .ElDBDataParts import catalogFieldValue
         if field == 'order_quantity':
             value = self.validateQuantity(value)
-        elif field == 'tracking_number':
+        elif field in ('tracking_number', 'order_description'):
             value = '' if value is None else str(value).strip()
         elif field == 'type_id':
             if isinstance(value, bool) or not str(value).strip().isdigit():

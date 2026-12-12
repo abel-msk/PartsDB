@@ -631,6 +631,10 @@ p, li { white-space: pre-wrap; }
       <translation>Доставлен</translation>
     </message>
     <message>
+      <source>Description</source>
+      <translation>Описание</translation>
+    </message>
+    <message>
       <source>Fill in all key fields.</source>
       <translation>Заполните все ключевые поля.</translation>
     </message>
@@ -643,12 +647,24 @@ p, li { white-space: pre-wrap; }
       <translation>В работе</translation>
     </message>
     <message>
+      <source>Link to existing order</source>
+      <translation>Привязать к существующему заказу</translation>
+    </message>
+    <message>
       <source>New order</source>
       <translation>Новый заказ</translation>
     </message>
     <message>
+      <source>Order</source>
+      <translation>Заказ</translation>
+    </message>
+    <message>
       <source>Order changed; refresh the list</source>
       <translation>Заказ изменился; обновите список</translation>
+    </message>
+    <message>
+      <source>Order description</source>
+      <translation>Описание заказа</translation>
     </message>
     <message>
       <source>Order is already closed</source>
@@ -695,6 +711,10 @@ p, li { white-space: pre-wrap; }
       <translation>Выберите раздел каталога.</translation>
     </message>
     <message>
+      <source>Select an eligible project part.</source>
+      <translation>Выберите позицию проекта, доступную для заказа.</translation>
+    </message>
+    <message>
       <source>Select an existing shop</source>
       <translation>Выберите существующий магазин</translation>
     </message>
@@ -707,8 +727,16 @@ p, li { white-space: pre-wrap; }
       <translation>Статус</translation>
     </message>
     <message>
+      <source>The order is linked to a different catalog part.</source>
+      <translation>Заказ связан с другой деталью каталога.</translation>
+    </message>
+    <message>
       <source>The order shop no longer exists</source>
       <translation>Магазин этого заказа больше не существует</translation>
+    </message>
+    <message>
+      <source>There are no active orders.</source>
+      <translation>Нет активных заказов.</translation>
     </message>
     <message>
       <source>This part is already in stock. Continue creating an order?</source>

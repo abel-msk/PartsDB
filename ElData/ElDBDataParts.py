@@ -332,6 +332,9 @@ def projectOrderSnapshot(factory, project_id, component_id, type_id):
                    for source in row['sources'] if source['component_id'] == component_id), None)
     if source is None:
         source = dict(component, project_id=project_id, component_id=component_id)
+        shortage = projectOrderQuantity(factory, project_id, component_id)
+        if shortage is not None and shortage > 0:
+            source['quantity'] = shortage
         project = ElDBDataProj.projectById(factory, project_id)
         source['project_name'] = project.name if project is not None else ''
     match = repository.matches(project_id).get(component_id)

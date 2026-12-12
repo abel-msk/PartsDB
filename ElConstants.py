@@ -5,13 +5,16 @@ from PyQt6.QtCore import Qt
 SUBTITLE_ROLE = Qt.ItemDataRole.UserRole + 1
 TWO_LINE_MARGIN = 6
 TWO_LINE_GAP = 2
+PART_TOOLTIP_FONT_SIZE_PT = 15
+PART_TOOLTIP_PADDING = 8
+PART_TOOLTIP_BACKGROUND = '#fffeeb'
 LIST_FONT_SECTION = 'list_fonts'
 LIST_FONT_DEFAULTS = {
     'title_size': 16, 'subtitle_size': 10,
     'title_color': 'palette', 'subtitle_color': 'gray',
 }
 PROJECT_TABLE_FIELDS = ('stock_part', 'reference', 'kind', 'value_raw', 'footprint', 'quantity',
-                        'on_board', 'dnp')
+                        'on_board', 'dnp', 'description')
 PROJECT_ON_BOARD_COLUMN = PROJECT_TABLE_FIELDS.index('on_board')
 PROJECT_DNP_COLUMN = PROJECT_TABLE_FIELDS.index('dnp')
 PROJECT_TABLE_DEFAULT_WIDTH = 100
@@ -138,13 +141,13 @@ PURCHASE_KEY_SOURCE_FIELDS = {
 CATALOG_READONLY_FIELDS = ('id', 'type_id', 'created_at', 'modified_at')
 
 ORDER_TABLE_COLUMNS = {
-    'cur_order_tbl': ('market_name', 'order_number', 'quantity', 'status', 'created_at'),
-    'hist_order_tbl': ('market_name', 'order_number', 'quantity', 'status', 'created_at'),
+    'cur_order_tbl': ('market_name', 'order_number', 'quantity', 'status', 'created_at', 'description'),
+    'hist_order_tbl': ('market_name', 'order_number', 'quantity', 'status', 'created_at', 'description'),
     'ordered_detail_tbl': ('field', 'value'),
     'parts_by_project': ('field', 'value'),
 }
 
-ORDER_PROJECT_PART_FIELDS = ('model', 'value_raw', 'footprint', 'quantity', 'reference')
+ORDER_PROJECT_PART_FIELDS = ('model', 'value_raw', 'footprint', 'quantity', 'reference', 'description')
 ORDER_PURCHASE_SOURCE_FIELDS = ('project_id', 'component_id', 'kind', 'value_raw', 'footprint',
                                'model', 'nominal_value', 'nominal_unit')
 

@@ -214,10 +214,11 @@ def projectOrderedStatusText():
 def projectComponentHeaders():
     """Build localized grouped project columns.
 
-    @return [list[str]] Identity, quantity, assembly flags and matching status captions.
+    @return [list[str]] Status, part properties, quantity, assembly flags and description captions.
     """
     return [translate('PluginWorkflow', 'Status')] + componentHeaders()[:4] + [translate('PluginWorkflow', 'Quantity'),
-        translate('PluginWorkflow', 'On board'), translate('PluginWorkflow', 'DNP')]
+        translate('PluginWorkflow', 'On board'), translate('PluginWorkflow', 'DNP'),
+        translate('PartsDB', 'Description')]
 
 
 def importPreviewTexts(window):
@@ -475,10 +476,10 @@ def projectReservationStatusText(reserved):
 
 
 def orderedProjectPartHeaders():
-    """Translate ordered project positions. @return [list[str]] Keys, quantity and designators."""
+    """Translate ordered project positions. @return [list[str]] Keys, quantity, designators and description."""
     return [translate('Orders', 'Part / Model'), translate('Orders', 'Value'),
             translate('Orders', 'Footprint'), translate('PluginWorkflow', 'Quantity'),
-            translate('PluginWorkflow', 'Reference')]
+            translate('PluginWorkflow', 'Reference'), translate('PartsDB', 'Description')]
 
 
 def projectStockStatusText(found, shortage):
@@ -625,6 +626,7 @@ def orderDialogTexts(window):
     window.ui.marketLabel.setText(translate('Orders', 'Shop'))
     window.ui.numberLabel.setText(translate('Orders', 'Order number'))
     window.ui.quantityLabel.setText(orderQuantityText())
+    window.ui.descriptionLabel.setText(orderDescriptionText())
     window.ui.hint.setText(translate('Orders', 'Add a shop in Setup → Shops before creating an order.'))
     dialogButtonTexts(window.ui.buttons)
 
@@ -641,6 +643,7 @@ def manualOrderDialogTexts(window):
     ui.label.setText(orderSectionText())
     ui.label_4.setText(translate('Orders', 'Shop'))
     ui.label_3.setText(translate('Orders', 'Order number'))
+    ui.descriptionLabel.setText(orderDescriptionText())
     ui.shop_name.setToolTip(translate('Orders', 'Add a shop in Setup → Shops before creating an order.')
                             if not ui.shop_name.count() else '')
     dialogButtonTexts(ui.buttonBox)
@@ -656,7 +659,35 @@ def orderHeaders():
     """
     return (translate('Orders', 'Shop'), translate('Orders', 'Order number'),
             orderQuantityText(),
-            translate('Orders', 'Status'), translate('Orders', 'Created at'))
+            translate('Orders', 'Status'), translate('Orders', 'Created at'), orderDescriptionText())
+
+
+def orderDescriptionText(detail=False):
+    """Return the caption for the order-level description.
+
+    @param detail [bool] Distinguish the order description from the catalog description in details.
+    @return [str] Localized description label.
+    """
+    return translate('Orders', 'Order description') if detail else translate('Orders', 'Description')
+
+
+def linkOrderText():
+    """Return the project context-menu action for choosing an existing order.
+
+    @return [str] Localized action caption.
+    """
+    return translate('Orders', 'Link to existing order')
+
+
+def linkOrderDialogTexts(window):
+    """Apply the existing-order chooser's captions.
+
+    @param window [LinkOrderDialog] Initialized chooser.
+    @return [None] Update the title, label and buttons.
+    """
+    window.setWindowTitle(linkOrderText())
+    window.ui.label.setText(translate('Orders', 'Order'))
+    dialogButtonTexts(window.ui.buttons)
 
 
 def orderQuantityText():
@@ -702,6 +733,8 @@ def orderErrorText(message):
             'Order is already closed': translate('Orders', 'Order is already closed'),
             'Order changed; refresh the list': translate('Orders', 'Order changed; refresh the list'),
             'Order no longer exists': translate('Orders', 'Order no longer exists'),
+            'Select an eligible project part.': translate('Orders', 'Select an eligible project part.'),
+            'The order is linked to a different catalog part.': translate('Orders', 'The order is linked to a different catalog part.'),
             'Select a catalog section': translate('Orders', 'Select a catalog section.'),
             'Key field values are required.': translate('Orders', 'Fill in all key fields.'),
             'Order quantity must be a positive integer': translate('Orders', 'Order quantity must be a positive integer'),

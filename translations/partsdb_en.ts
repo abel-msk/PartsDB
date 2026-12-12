@@ -638,6 +638,10 @@ p, li { white-space: pre-wrap; }
       <translation>Delivered</translation>
     </message>
     <message>
+      <source>Description</source>
+      <translation>Description</translation>
+    </message>
+    <message>
       <source>Fill in all key fields.</source>
       <translation>Fill in all key fields.</translation>
     </message>
@@ -650,12 +654,24 @@ p, li { white-space: pre-wrap; }
       <translation>In progress</translation>
     </message>
     <message>
+      <source>Link to existing order</source>
+      <translation>Link to existing order</translation>
+    </message>
+    <message>
       <source>New order</source>
       <translation>New order</translation>
     </message>
     <message>
+      <source>Order</source>
+      <translation>Order</translation>
+    </message>
+    <message>
       <source>Order changed; refresh the list</source>
       <translation>Order changed; refresh the list</translation>
+    </message>
+    <message>
+      <source>Order description</source>
+      <translation>Order description</translation>
     </message>
     <message>
       <source>Order is already closed</source>
@@ -702,6 +718,10 @@ p, li { white-space: pre-wrap; }
       <translation>Select a catalog section.</translation>
     </message>
     <message>
+      <source>Select an eligible project part.</source>
+      <translation>Select an eligible project part.</translation>
+    </message>
+    <message>
       <source>Select an existing shop</source>
       <translation>Select an existing shop</translation>
     </message>
@@ -714,8 +734,16 @@ p, li { white-space: pre-wrap; }
       <translation>Status</translation>
     </message>
     <message>
+      <source>The order is linked to a different catalog part.</source>
+      <translation>The order is linked to a different catalog part.</translation>
+    </message>
+    <message>
       <source>The order shop no longer exists</source>
       <translation>The order shop no longer exists</translation>
+    </message>
+    <message>
+      <source>There are no active orders.</source>
+      <translation>There are no active orders.</translation>
     </message>
     <message>
       <source>This part is already in stock. Continue creating an order?</source>

@@ -2,14 +2,14 @@
 
 [Русская версия](database-migrations.md)
 
-Updated: December 11, 2026. Current schema version: **22**.
+Updated: December 13, 2026. Current schema version: **23**.
 This document covers every upgrade step. Fields, constraints, reference data and
 storage examples are in the [table reference](database-schema.en.md).
 
 ## Upgrade mechanism
 
 The implementation is `DBScheme.migrate()`, `_migrate_to_2` through
-`_migrate_to_22` and `MIGRATIONS` in `ElData/ElDBScheme.py`. The connection,
+`_migrate_to_23` and `MIGRATIONS` in `ElData/ElDBScheme.py`. The connection,
 transactions and metadata driver is `ElData/ElDBConnect.py`; see its
 [detailed API](sqlite-driver.md) (Russian).
 
@@ -20,7 +20,7 @@ step; after a failure, the next open resumes from the last completed version.
 A newer database is not downgraded: the application logs a warning and skips migrations.
 
 Steps check whether columns exist or a type already has its expected definition.
-Reopening an upgraded database does not reset user edits. Steps 4–12 and 14–22 commit
+Reopening an upgraded database does not reset user edits. Steps 4–12 and 14–23 commit
 their changes and version together. Steps 2 and 3 use individually committed
 operations rather than a single transaction and are designed for safe retry.
 Step 13 atomically creates reservation structures; the common migration runner
@@ -277,3 +277,8 @@ This step also runs for databases that already completed migration 20.
 
 Adds `orders.tracking_number` as `TEXT NOT NULL DEFAULT ''`. Existing orders
 receive an empty value. The column and schema version commit in one transaction.
+
+## 22 → 23 — Order descriptions
+
+Adds `orders.description` as `TEXT NOT NULL DEFAULT ''`. Existing orders start
+with a blank description. The column and schema version commit in one transaction.

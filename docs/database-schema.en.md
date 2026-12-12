@@ -2,8 +2,8 @@
 
 [Русская версия](database-schema.md)
 
-Updated: December 11, 2026. Application version **3.1**, database
-schema **22**. This reference covers every application table, field, default,
+Updated: December 13, 2026. Application version **3.2**, database
+schema **23**. This reference covers every application table, field, default,
 constraint, seeded reference and storage convention. It was checked against
 `ElData/ElDBScheme.py`, `ElConstants.py` and a new disposable database; the personal
 stock database was not opened or changed for this update.
@@ -694,16 +694,24 @@ Shop orders introduced in schema 17.
 | `part_data` | TEXT NOT NULL DEFAULT '{}' | JSON part-property snapshot, including `type_id` and purchase source rows. |
 | `quantity` | INTEGER NOT NULL DEFAULT 1, CHECK(typeof(quantity)='integer' AND quantity>0) | Total number of parts in the order. |
 | `tracking_number` | TEXT NOT NULL DEFAULT '' | Optional shipment tracking number. Migration 21 → 22 leaves it empty on existing orders. |
+| `description` | TEXT NOT NULL DEFAULT '' | Optional order-level description, separate from the catalog part description. Added in schema 23. |
 
 **New order** (`order_part_cmd`) accepts a shop, external number and positive
 whole quantity for the selected `prj_parts_all` row. Confirmed matches prefill the current
 shortage after other reservations; own reservation is excluded. Unmatched rows start at 1.
 A calculated 0 remains visible and disables OK until positive input. **OK** saves atomically; **Cancel** writes
 nothing. An empty shop directory disables OK. The external number is text.
-`cur_order_tbl` displays shop, number, quantity, status and creation date.
-`ordered_detail_tbl` edits the saved section, quantity, tracking number and part properties using
+`cur_order_tbl` displays shop, number, quantity, status, creation date and description.
+Both creation forms accept the description, which can be edited in an active order.
+`ordered_detail_tbl` edits the saved section, quantity, tracking number, description and part properties using
 the selected catalog section's headers. Hidden fields are omitted and key
 captions are bold. Total order quantity replaces the stock quantity field.
+Use **Link to existing order** in the project position's context menu to assign
+it to an active order. An order's quantity covers linked positions in their
+saved order. Quantities from non-cancelled orders are combined for the same
+requirement, and **Ordered** appears when they cover the expected quantity.
+The order's project part list displays the imported description saved in each
+source snapshot.
 The selected project position supplies its section and available properties. Edits,
 including icons, update only the order. Internal IDs remain hidden. Renaming or
 deleting a shop preserves its original order name. Creating an order does not

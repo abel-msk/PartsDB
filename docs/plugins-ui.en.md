@@ -84,7 +84,8 @@ matching key text; internal identities stay in model roles.
 
 The component table uses `ProjectPartsModel` in `ElProjectPartsModel.py` for loading,
 editing DNP, status colors and translations. DNP displays Yes/No or Да/Нет while
-keeping a raw boolean. [Model and translations](catalog-keys-and-layout.en.md#component-table-model-and-translations).
+keeping a raw boolean. The **Description** column shows the text supplied by the
+importer. [Model and translations](catalog-keys-and-layout.en.md#component-table-model-and-translations).
 
 
 After explicit reservation, sufficiently stocked confirmed links show dark-green

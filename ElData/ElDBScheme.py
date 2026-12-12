@@ -519,13 +519,14 @@ ORDERS_TABLE_SQL = """CREATE TABLE IF NOT EXISTS orders (
     part_id INTEGER REFERENCES PARTS(id) ON DELETE SET NULL,
     part_data TEXT NOT NULL DEFAULT '{}',
     quantity INTEGER NOT NULL DEFAULT 1 CHECK(typeof(quantity)='integer' AND quantity>0),
-    tracking_number TEXT NOT NULL DEFAULT ''
+    tracking_number TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT ''
 );"""
 
 # Current DB structure version, stored in ENVIRONMENT under ENV_DB_VERSION.
 # On every scheme change: bump DB_VERSION and add a step for the new number to MIGRATIONS
 # (see the end of this class section). Steps run one by one from the DB's version up to DB_VERSION.
-DB_VERSION = 22
+DB_VERSION = 23
 BASE_DB_VERSION = 1  # Version of a DB that has no ENV_DB_VERSION row (made before versioning)
 
 ENV_DB_VERSION = "db_version"
@@ -1164,9 +1165,14 @@ class DBScheme:
             LEFT JOIN PARTS a ON a.id=u.part_id
             WHERE u.purchase_quantity>0 AND p.reserved=1 AND c.ignored=0 AND c.dnp=0 AND c.on_board=1
             ORDER BY u.project_id,u.component_id""").fetchall()
-        covered = self.orderedPurchaseSources()
+        coverage = self.orderedPurchaseCoverage()
         sources = [dict(zip(fields, row)) for row in rows]
-        result = [source for source in sources if self.purchaseSourceKey(source) not in covered]
+        result = []
+        for source in sources:
+            ordered, _ = coverage.get(self.purchaseSourceKey(source), (0, 0))
+            if source['quantity'] > ordered:
+                result.append(dict(source, required_quantity=source['quantity'], quantity=source['quantity'] - ordered)
+                              if ordered else source)
         logger.debug('Loaded purchase snapshots: rows=%s ordered=%s available=%s',
                      len(rows), len(sources) - len(result), len(result))
         return result
@@ -1182,19 +1188,26 @@ class DBScheme:
         return tuple(source.get(field) for field in ORDER_PURCHASE_SOURCE_FIELDS) + (
             json.dumps(properties, ensure_ascii=False, sort_keys=True),)
 
-    def orderedPurchaseSources(self):
-        """Read purchase positions already covered by active or delivered orders.
+    def orderedPurchaseCoverage(self):
+        """Allocate each non-cancelled order's quantity among its saved sources in insertion order.
 
-        @return [set[tuple]] Source identities and properties; cancelled orders do not cover demand.
+        @return [dict] Source keys mapped to allocated and expected quantities.
         """
         from ElConstants import ORDER_STATUS_IN_PROGRESS, ORDER_STATUS_COMPLETED
-        covered = set()
-        for (snapshot,) in self.db.execute('SELECT part_data FROM orders WHERE status IN (?,?)',
-                                          (ORDER_STATUS_IN_PROGRESS, ORDER_STATUS_COMPLETED)).fetchall():
+        coverage = {}
+        for snapshot, remaining in self.db.execute('SELECT part_data,quantity FROM orders WHERE status IN (?,?) '
+                                                     'ORDER BY id',
+                                                     (ORDER_STATUS_IN_PROGRESS, ORDER_STATUS_COMPLETED)).fetchall():
             for source in json.loads(snapshot).get('_purchase_sources', []):
-                covered.add(self.purchaseSourceKey(source))
-        logger.debug('Read ordered purchase sources: count=%s', len(covered))
-        return covered
+                key = self.purchaseSourceKey(source)
+                requested = source.get('quantity', 1)
+                expected = source.get('required_quantity', requested)
+                allocated, required = coverage.get(key, (0, 0))
+                assigned = min(remaining, requested, max(0, max(required, expected) - allocated))
+                coverage[key] = (allocated + assigned, max(required, expected))
+                remaining -= assigned
+        logger.debug('Read ordered purchase coverage: sources=%s', len(coverage))
+        return coverage
 
     def orderedProjectComponents(self, project_id):
         """Resolve current project positions covered by durable non-cancelled order snapshots.
@@ -1202,11 +1215,12 @@ class DBScheme:
         @param project_id [int] Existing imported project identity.
         @return [set[int]] Component IDs whose current requirements match a saved order source.
         """
-        covered = self.orderedPurchaseSources()
+        coverage = self.orderedPurchaseCoverage()
         result = set()
         for component in self.loadProjectComponents(project_id).values():
             source = dict(component, project_id=project_id, component_id=component['id'])
-            if self.purchaseSourceKey(source) in covered:
+            allocated, expected = coverage.get(self.purchaseSourceKey(source), (0, 0))
+            if allocated > 0 and allocated >= min(expected, component['quantity']):
                 result.add(component['id'])
         logger.debug('Resolved ordered project components: project=%s count=%s', project_id, len(result))
         return result
@@ -1631,14 +1645,14 @@ class DBScheme:
         @return [list[dict]] Orders in reverse creation order, including internal IDs.
         """
         rows = self.db.select_all('SELECT id,market_id,market_name,order_number,status,created_at,part_id,part_data,'
-                                  'quantity,tracking_number '
+                                  'quantity,tracking_number,description '
                                   'FROM orders ORDER BY created_at DESC,id DESC;')
         fields = ('id', 'market_id', 'market_name', 'order_number', 'status', 'created_at', 'part_id',
-                  'part_data', 'quantity', 'tracking_number')
+                  'part_data', 'quantity', 'tracking_number', 'description')
         logger.debug('Loaded orders: count=%s', len(rows))
         return [dict(zip(fields, row)) for row in rows]
 
-    def createOrder(self, market_id, order_number, status, part_id=None, part_data=None, quantity=1):
+    def createOrder(self, market_id, order_number, status, part_id=None, part_data=None, quantity=1, description=''):
         """Create an order with a shop name snapshot and database creation timestamp.
 
         @param market_id [int] Existing shop ID; stale choices are rejected.
@@ -1646,6 +1660,7 @@ class DBScheme:
         @param status [str] Initial lifecycle status from ElConstants.
         @param part_id [int, None] Linked stock card; part_data [dict, None] Persistent purchase snapshot.
         @param quantity [int] Positive number of parts ordered; defaults to 1.
+        @param description [str] Optional order description.
         @return [int] Created order ID after a successful commit.
         """
         logger.debug('Creating order: market=%s number=%s status=%s', market_id, order_number, status)
@@ -1662,15 +1677,62 @@ class DBScheme:
                         raise ValueError('Part no longer exists')
                     data = dict(zip(ELEMENT_FLD_NAMES, row))
                     data.pop('id', None)
-                cursor = self.db.execute('INSERT INTO orders(market_id,market_name,order_number,status,part_id,part_data,quantity) '
-                                         'VALUES(?,?,?,?,?,?,?)', (market_id, market[0], order_number, status,
-                                         part_id, json.dumps(data, ensure_ascii=False), quantity))
+                cursor = self.db.execute('INSERT INTO orders(market_id,market_name,order_number,status,part_id,part_data,'
+                                         'quantity,description) VALUES(?,?,?,?,?,?,?,?)',
+                                         (market_id, market[0], order_number, status, part_id,
+                                          json.dumps(data, ensure_ascii=False), quantity, description))
                 order_id = cursor.lastrowid
         except Exception:
             logger.exception('Order creation failed: market=%s', market_id)
             raise
         logger.debug('Order created: id=%s market=%s', order_id, market_id)
         return order_id
+
+    def linkProjectPartToOrder(self, order_id, project_id, component_id):
+        """Append a current project requirement to an active order in one transaction.
+
+        @param order_id [int] Target order.
+        @param project_id [int] Project owning the selected position.
+        @param component_id [int] Current eligible position.
+        @return [bool] Whether the position is fully covered after linking.
+        """
+        from ElConstants import ORDER_STATUS_IN_PROGRESS
+        logger.debug('Linking project position to order: order=%s project=%s component=%s',
+                     order_id, project_id, component_id)
+        try:
+            with self.db.transaction(require_idle=True, immediate=True, foreign_keys=True):
+                order = self.db.execute('SELECT status,part_id,part_data FROM orders WHERE id=?', (order_id,)).fetchone()
+                if order is None:
+                    raise ValueError('Order no longer exists')
+                if order[0] != ORDER_STATUS_IN_PROGRESS:
+                    raise ValueError('Order is already closed')
+                component = next((row for row in self.loadProjectComponents(project_id).values()
+                                  if row['id'] == component_id), None)
+                if not component or component['ignored'] or component['dnp'] or not component['on_board']:
+                    raise ValueError('Select an eligible project part.')
+                match = self.db.execute('SELECT part_id FROM PROJECT_COMPONENT_MATCHES WHERE component_id=?',
+                                        (component_id,)).fetchone()
+                if match and order[1] is not None and match[0] != order[1]:
+                    raise ValueError('The order is linked to a different catalog part.')
+                name, = self.db.execute("SELECT COALESCE(name,source_uri,'') FROM PROJECTS WHERE id=?",
+                                        (project_id,)).fetchone()
+                quantity = self.projectOrderQuantity(project_id, component_id)
+                source = dict(component, project_id=project_id, component_id=component_id, project_name=name,
+                              quantity=component['quantity'] if quantity is None else quantity)
+                data = json.loads(order[2])
+                sources = data.setdefault('_purchase_sources', [])
+                key = self.purchaseSourceKey(source)
+                if not any(self.purchaseSourceKey(existing) == key for existing in sources):
+                    sources.append(source)
+                    self.db.execute('UPDATE orders SET part_data=? WHERE id=?',
+                                    (json.dumps(data, ensure_ascii=False), order_id))
+                covered = component_id in self.orderedProjectComponents(project_id)
+        except Exception:
+            logger.exception('Could not link project position to order: order=%s component=%s', order_id, component_id)
+            raise
+        logger.debug('Project position linked to order: order=%s component=%s covered=%s',
+                     order_id, component_id, covered)
+        return covered
 
     def setOrderPartIcon(self, order_id, icon):
         """Update the order snapshot's icon independently of the catalog card.
@@ -1696,11 +1758,11 @@ class DBScheme:
         """Persist one order-specific property without changing the catalog or project provenance.
 
         @param order_id [int] Existing order.
-        @param field [str] Catalog field, order_quantity or tracking_number.
+        @param field [str] Catalog field, order_quantity, tracking_number or order_description.
         @param value [object] Validated catalog value, positive quantity or tracking number text.
         @return [None] Commit the edited field atomically, rejecting removed orders.
         """
-        if field not in ELEMENT_FLD_NAMES[1:] and field not in ('order_quantity', 'tracking_number'):
+        if field not in ELEMENT_FLD_NAMES[1:] and field not in ('order_quantity', 'tracking_number', 'order_description'):
             raise ValueError('Unknown order part field')
         logger.debug('Updating order part: order=%s field=%s', order_id, field)
         try:
@@ -1715,6 +1777,8 @@ class DBScheme:
                     self.db.execute('UPDATE orders SET quantity=? WHERE id=?', (value, order_id))
                 elif field == 'tracking_number':
                     self.db.execute('UPDATE orders SET tracking_number=? WHERE id=?', (value, order_id))
+                elif field == 'order_description':
+                    self.db.execute('UPDATE orders SET description=? WHERE id=?', (value, order_id))
                 else:
                     if field == 'type_id' and not self.db.execute('SELECT 1 FROM TYPES WHERE id=?', (value,)).fetchone():
                         raise ValueError('Select a catalog section')
@@ -2630,6 +2694,24 @@ def _migrate_to_22(scheme):
     logger.debug('Order tracking number migration complete')
 
 
+def _migrate_to_23(scheme):
+    """Add an optional description to orders.
+
+    @param scheme [DBScheme] Connected version 22 database.
+    @return [None] Commit the new column and schema version atomically.
+    """
+    logger.debug('Starting order description migration')
+    try:
+        with scheme.db.transaction(require_idle=True, immediate=True):
+            if 'description' not in {row[1] for row in scheme.db.table_info('orders')}:
+                scheme.db.execute("ALTER TABLE orders ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+            scheme.db.execute("UPDATE ENVIRONMENT SET value='23' WHERE name=?", (ENV_DB_VERSION,))
+    except Exception:
+        logger.exception('Order description migration failed')
+        raise
+    logger.debug('Order description migration complete')
+
+
 MIGRATIONS = {
     2: _migrate_to_2,
     3: _migrate_to_3,
@@ -2652,6 +2734,7 @@ MIGRATIONS = {
     20: _migrate_to_20,
     21: _migrate_to_21,
     22: _migrate_to_22,
+    23: _migrate_to_23,
 }
 
 

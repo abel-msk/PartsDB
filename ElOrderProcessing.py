@@ -9,9 +9,9 @@ from PyQt6.QtCore import QObject, Qt, QProcess, QSignalBlocker, pyqtSignal, QMod
 import ElCommon
 from ElData.ElDBDataOrders import OrdersDataStore
 from ElData import ElDBDataParts, ElDBDataProj
-from ElCommonUI import PropertyValueDelegate
+from ElCommonUI import PropertyValueDelegate, partTextTooltip
 from ElDefaultIcons import DefaultPartIcons
-from ElOrderDialog import ManualOrderDialog, OrderDialog
+from ElOrderDialog import LinkOrderDialog, ManualOrderDialog, OrderDialog
 from ElConstants import (ORDER_TABLE_COLUMNS, ORDER_PROJECT_PART_FIELDS, CONFIG_BROWSER_PATH,
                          CONFIG_BROWSER_PARAMS, DEFAULT_BROWSER_PARAMS, ORDER_QUANTITY_MAX,
                          ORDER_STATUS_IN_PROGRESS, ORDER_STATUS_COLORS, ORDER_SORT_ROLE)
@@ -22,12 +22,32 @@ from ElWindowTexts import (orderHeaders,
                            orderStatusText, projectImportDateText, orderOpenErrorText, orderWindowTexts,
                            orderPropertyHeaders, orderSectionText, iconDropErrorText,
                            orderedProjectPartHeaders, orderQuantityText, orderErrorText, orderCompletionTexts,
-                           orderStockWarningTexts, orderTrackingNumberText)
+                           orderStockWarningTexts, orderTrackingNumberText, orderDescriptionText, linkOrderText)
 
 logger = ElCommon.setLogger(__name__)
 
 
-class OrderPartModel(QStandardItemModel):
+class OrderDetailsModel(QStandardItemModel):
+    """Expose the full displayed text of order detail cells as a hover tooltip."""
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        """Return full cell text for hover and preserve the delegate's icon previews.
+
+        @param index [QModelIndex] Cell under the pointer or requested by the view.
+        @param role [Qt.ItemDataRole] Requested item data role.
+        @return [object, None] Escaped tooltip text or standard item data.
+        """
+        if role != Qt.ItemDataRole.ToolTipRole or not index.isValid():
+            return super().data(index, role)
+        if index.column() == 1 and super().data(index, Qt.ItemDataRole.UserRole) is not None:
+            return None
+        value = super().data(index, Qt.ItemDataRole.DisplayRole)
+        if value is None or value == '':
+            return None
+        return partTextTooltip(value)
+
+
+class OrderPartModel(OrderDetailsModel):
     """Persist edits to order-specific property values while keeping field captions protected.
 
     @attr controller [OrderProcessing] Owner validating and saving edits to the selected order.
@@ -190,7 +210,7 @@ class OrderProcessing(QObject):
         details.setItemDelegateForColumn(1, self.partDelegate)
         self.partDelegate.dropFailed.connect(self.partIconError)
         self.projectSources = []
-        self.projectPartsModel = QStandardItemModel(0, 2, self)
+        self.projectPartsModel = OrderDetailsModel(0, 2, self)
         window.parts_by_project.setModel(self.projectPartsModel)
         window.parts_by_project.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         window.parts_by_project.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -327,6 +347,35 @@ class OrderProcessing(QObject):
                 logger.debug('Order creation cancelled')
         finally:
             dialog.deleteLater()
+
+    def linkProjectPart(self, project_id, component_id):
+        """Choose an active order and refresh coverage after linking a project position.
+
+        @param project_id [int] Owning project. @param component_id [int] Selected position.
+        @return [None] Preserve current order and project selections on cancellation.
+        """
+        logger.debug('Opening order link chooser: project=%s component=%s', project_id, component_id)
+        orders = [order for order in self.ordersStore.orders() if order['status'] == ORDER_STATUS_IN_PROGRESS]
+        if not orders:
+            logger.debug('Order link skipped: no active orders')
+            QMessageBox.information(self.ui, linkOrderText(), translate('Orders', 'There are no active orders.'))
+            return
+        dialog = LinkOrderDialog(self.ui, orders)
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                logger.debug('Order link cancelled: project=%s component=%s', project_id, component_id)
+                return
+            order_id = dialog.ui.orders.currentData()
+            covered = self.ordersStore.linkProjectPart(order_id, project_id, component_id)
+        except Exception as exc:
+            logger.exception('Could not link project position: project=%s component=%s', project_id, component_id)
+            QMessageBox.critical(self.ui, linkOrderText(), orderErrorText(str(exc)))
+            return
+        finally:
+            dialog.deleteLater()
+        self.refreshOrders(order_id)
+        self.ordersChanged.emit()
+        logger.debug('Order link displayed: order=%s component=%s covered=%s', order_id, component_id, covered)
 
     def openOrder(self):
         """Open the selected order page in the globally configured browser.
@@ -513,7 +562,7 @@ class OrderProcessing(QObject):
         """Show purchased positions for the project selected in the order panel.
 
         @param index [int] Combo index; -1 clears the positions.
-        @return [None] Display source keys, purchased quantity and project designators without IDs.
+        @return [None] Display source keys, quantity, project designators and description.
         """
         project_id = self.ui.proj_selector.itemData(index) if index >= 0 else None
         self.projectPartsModel.removeRows(0, self.projectPartsModel.rowCount())
@@ -564,7 +613,8 @@ class OrderProcessing(QObject):
             section = ElDBDataParts.sectionPaths(self.factory).get(type_id, '')
             fields = [(None, 'type_id', orderSectionText(), section),
                       (None, 'order_quantity', orderQuantityText(), order['quantity']),
-                      (None, 'tracking_number', orderTrackingNumberText(), order['tracking_number'])]
+                      (None, 'tracking_number', orderTrackingNumberText(), order['tracking_number']),
+                      (None, 'order_description', orderDescriptionText(detail=True), order['description'])]
             if type_id is not None:
                 fields.extend((header, header['field_name'], defaultHeaderText(header, header['field_name']),
                                data.get(header['field_name']))
@@ -611,6 +661,8 @@ class OrderProcessing(QObject):
             QMessageBox.critical(self.ui, translate('Orders', 'Cannot save part'), orderErrorText(str(exc)))
             return False
         self.refreshOrders(order['id'])
+        if field == 'order_quantity':
+            self.ordersChanged.emit()
         return True
 
     def retranslatePartProperties(self):
@@ -625,6 +677,7 @@ class OrderProcessing(QObject):
             item.setText(orderSectionText() if field == 'type_id' else
                          orderQuantityText() if field == 'order_quantity' else
                          orderTrackingNumberText() if field == 'tracking_number' else
+                         orderDescriptionText(detail=True) if field == 'order_description' else
                          defaultHeaderText(header, field))
 
     def setDroppedPartIcon(self, index, image):

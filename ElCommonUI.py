@@ -10,7 +10,8 @@ from PyQt6.QtWidgets import (QApplication, QStyledItemDelegate, QStyle, QStyleOp
                              QToolTip, QAbstractItemView, QDialog, QDialogButtonBox,
                              QFormLayout, QLineEdit, QComboBox, QLabel)
 from ElConstants import (SUBTITLE_ROLE, TWO_LINE_MARGIN, TWO_LINE_GAP,
-                         LIST_FONT_SECTION, LIST_FONT_DEFAULTS,
+                         LIST_FONT_SECTION, LIST_FONT_DEFAULTS, PART_TOOLTIP_FONT_SIZE_PT, PART_TOOLTIP_PADDING,
+                         PART_TOOLTIP_BACKGROUND,
                          ICON_CELL_PADDING, ICON_CELL_PREVIEW_SIZE, ICON_CELL_CACHE_LIMIT,
                          ICON_CELL_DEFAULT_ICON_OPACITY, ICON_CELL_FRAME_RADIUS, ICON_CELL_FRAME_WIDTH,
                          ICON_CELL_FRAME_PADDING, ICON_CELL_FRAME_BACKGROUND, ICON_CELL_SHADOW_OFFSET,
@@ -21,6 +22,18 @@ from ElWindowTexts import (sectionDialogTexts, partValuesDialogTexts,
                            iconDefaultTooltipText, iconMissingTooltipText)
 
 logger = ElCommon.setLogger(__name__)
+
+
+def partTextTooltip(value):
+    """Format full cell text in a padded Qt rich-text tooltip.
+
+    @param value [object] Displayed cell content.
+    @return [str] Escaped text with a larger font and preserved line breaks.
+    """
+    content = escape(str(value)).replace('\n', '<br>')
+    return (f'<table cellpadding="{PART_TOOLTIP_PADDING}" cellspacing="0"><tr>'
+            f'<td bgcolor="{PART_TOOLTIP_BACKGROUND}"><span style="font-size:{PART_TOOLTIP_FONT_SIZE_PT}pt">'
+            f'{content}</span></td></tr></table>')
 
 
 class SectionSelector(QObject):

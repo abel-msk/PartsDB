@@ -2,6 +2,12 @@
 
 [Русская версия](CHANGELOG.ru.md)
 
+## 3.2 — 2026-12-13
+
+- Enter order descriptions in either creation dialog and edit them in active order details. Schema 23 adds `orders.description`.
+- Link project positions to existing orders. Positions show **Ordered** once the linked quantities cover their requirements.
+- Show imported part descriptions in the project table and the order's project part list. Hover over order detail cells to read their full text.
+
 ## 3.1 — 2026-12-11
 
 - Create orders from selected project positions or use the Orders tab to enter catalog keys manually. The manual form shows full section paths and offers a unit selector for Auto SI fields.

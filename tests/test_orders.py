@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from PyQt6.QtCore import Qt, QTimer, QMimeData, QPointF, QPersistentModelIndex, QRect, QUrl
 from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QMainWindow, QMessageBox, QApplication, QStyleOptionViewItem, QAbstractItemView
-from PyQt6.QtGui import QImage, QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QPainter
+from PyQt6.QtGui import QImage, QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QPainter, QTextDocument
 from PyQt6.QtTest import QSignalSpy
 
 from ElConstants import ORDER_STATUS_IN_PROGRESS
@@ -160,6 +160,7 @@ class OrdersTests(unittest.TestCase):
             dialog.ui.p1.setText('470')
             unit.selectValue('кОм')
             dialog.ui.order_id.setText('MANUAL-470K')
+            dialog.ui.description.setText('For assembly')
             dialog.accept()
             return dialog.result()
 
@@ -169,6 +170,7 @@ class OrdersTests(unittest.TestCase):
         order, = self.store.orders()
         data = json.loads(order['part_data'])
         self.assertEqual(order['order_number'], 'MANUAL-470K')
+        self.assertEqual(order['description'], 'For assembly')
         self.assertEqual(data['type_id'], section.recId)
         self.assertEqual(data['value'], 470)
         self.assertEqual(data['reduced_val'], 470000)
@@ -227,7 +229,7 @@ class OrdersTests(unittest.TestCase):
         order_id = self.store.create(self.market_id, 'NO-DETAIL-TABLE')
         controller.refreshOrders(order_id)
         controller.retranslate()
-        self.assertEqual(controller.ordersModel.columnCount(), 5)
+        self.assertEqual(controller.ordersModel.columnCount(), 6)
         self.assertEqual(controller.ordersModel.item(0, 1).text(), 'NO-DETAIL-TABLE')
         self.assertTrue(window.view_order_cmd.isEnabled())
         unused = getattr(ui, 'order_detail_tbl', None)
@@ -253,7 +255,8 @@ class OrdersTests(unittest.TestCase):
         section = self.factory.appendType('Resistors', None, 3)
         part = self.factory.createPart(section, {'part_num': 'Stock resistor'})
         sources = [dict(project_id=project_id, project_name='Same project', component_id=project_id,
-                        model='R', value_raw='10k', footprint='0603', quantity=quantity, reference=reference)
+                        model='R', value_raw='10k', footprint='0603', quantity=quantity, reference=reference,
+                        description='Imported resistor description')
                    for project_id, quantity, reference in ((11, 2, 'R1, R2'), (22, 1, 'R3'))]
         part_id, snapshot = orderPartSnapshot(self.factory, {'part_id': part.id, 'sources': sources},
                                              section.recId, {})
@@ -265,11 +268,22 @@ class OrdersTests(unittest.TestCase):
         self.assertEqual(selector.count(), 2)
         model = controller.ui.parts_by_project.model()
         self.assertEqual(model.columnCount(), 2)
-        self.assertEqual(model.rowCount(), 5)
+        self.assertEqual(model.rowCount(), 6)
         self.assertEqual(model.index(3, 1).data(), 2)
         self.assertEqual(model.index(4, 1).data(), 'R1, R2')
+        self.assertEqual(model.index(5, 1).data(), 'Imported resistor description')
+        self.assertIn('R1, R2', model.index(4, 1).data(Qt.ItemDataRole.ToolTipRole))
+        self.assertIn('Imported resistor description', model.index(5, 1).data(Qt.ItemDataRole.ToolTipRole))
+        document = QTextDocument()
+        document.setHtml(model.index(2, 1).data(Qt.ItemDataRole.ToolTipRole))
+        self.assertEqual(document.toPlainText().strip(), '0603')
+        table, = document.rootFrame().childFrames()
+        self.assertEqual(table.format().cellPadding(), 8)
+        self.assertEqual(table.cellAt(0, 0).format().background().color().name(), '#fffeeb')
+        text = table.cellAt(0, 0).firstCursorPosition().block().begin().fragment()
+        self.assertEqual(text.charFormat().fontPointSize(), 15)
         selector.setCurrentIndex(selector.findData(22))
-        self.assertEqual(model.rowCount(), 5)
+        self.assertEqual(model.rowCount(), 6)
         self.assertEqual(model.index(3, 1).data(), 1)
         self.assertEqual(model.index(4, 1).data(), 'R3')
         controller.refreshOrders(order_id)
@@ -383,7 +397,8 @@ class OrdersTests(unittest.TestCase):
         controller.partDelegate._applyDroppedMime(pending, mime)
         unchanged = next(item for item in self.store.orders() if item['id'] == order_id)
         self.assertEqual(json.loads(unchanged['part_data'])['icon'], path.name)
-        self.assertEqual(set(self.partFields(controller)), {'type_id', 'order_quantity', 'tracking_number'})
+        self.assertEqual(set(self.partFields(controller)),
+                         {'type_id', 'order_quantity', 'tracking_number', 'order_description'})
         controller.refreshOrders(order_id)
         self.assertEqual(self.partFields(controller)['icon'].data(), path.name)
 
@@ -628,6 +643,32 @@ class OrdersTests(unittest.TestCase):
         self.assertEqual(order['id'], order_id)
         self.assertEqual(order['quantity'], 1)
         self.assertEqual(json.loads(order['part_data']), {'part_num': 'Snapshot'})
+
+    def test_order_description_migration_and_detail_edit(self):
+        """Add a blank description to existing orders and edit it through the property model."""
+        order_id = self.store.create(self.market_id, 'DESCRIPTION', part_data={'description': 'Catalog text'})
+        scheme = self.factory.scheme
+        scheme.db.execute('ALTER TABLE orders DROP COLUMN description')
+        scheme.setEnvironment('db_version', 22)
+        scheme.db.commit()
+        scheme.migrate()
+        self.assertEqual(scheme.getDBVersion(), DB_VERSION)
+        controller = self.controller()
+        controller.refreshOrders(order_id)
+        index = self.partFields(controller)['order_description']
+        self.assertEqual(index.data(), '')
+        self.assertIsNone(index.data(Qt.ItemDataRole.ToolTipRole))
+        description = 'Shipment <note>\nSecond line'
+        self.assertTrue(controller.orderedPartModel.setData(index, description))
+        order, = self.store.orders()
+        self.assertEqual(order['description'], description)
+        self.assertEqual(json.loads(order['part_data'])['description'], 'Catalog text')
+        self.assertEqual(controller.ordersModel.index(0, 5).data(), description)
+        index = self.partFields(controller)['order_description']
+        self.assertEqual(index.data(), description)
+        self.assertIn('Shipment &lt;note&gt;<br>Second line', index.data(Qt.ItemDataRole.ToolTipRole))
+        label = index.siblingAtColumn(0)
+        self.assertIn(label.data(), label.data(Qt.ItemDataRole.ToolTipRole))
 
     def test_tracking_number_migration_and_order_property_edit(self):
         """Upgrade a version 21 order, then edit and clear its tracking text through the table."""
@@ -991,7 +1032,7 @@ class OrdersTests(unittest.TestCase):
         self.assertIs(controller.ui.view.currentWidget(), controller.ui.orders_tab)
         self.assertIs(controller.ui.toolBox_3.currentWidget(), controller.ui.cur_order_tab)
         self.assertEqual(controller.ordersModel.rowCount(), 1)
-        self.assertEqual(controller.ordersModel.columnCount(), 5)
+        self.assertEqual(controller.ordersModel.columnCount(), 6)
         self.assertEqual(controller.ordersModel.item(0, 0).text(), 'Components shop')
         self.assertEqual(controller.ordersModel.item(0, 1).text(), '00123')
         controller.ui.cur_order_tbl.setCurrentIndex(controller.ordersModel.index(0, 1))

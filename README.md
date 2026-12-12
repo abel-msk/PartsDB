@@ -1,4 +1,4 @@
-# PartsDB 3.1
+# PartsDB 3.2
 
 [Русская версия](README.ru.md)
 
@@ -14,9 +14,9 @@ received parts to the catalog.
 
 ![Catalog: Main window.](docs/images/main_win.png)
 
-Version **3.1** supports creating orders from project positions or directly from
-catalog section keys. Active orders support shipment tracking numbers. The database
-schema is **22**. See the [3.1 changelog](CHANGELOG.md#31--2026-12-11),
+Version **3.2** adds order descriptions and lets you link project positions to
+existing orders. The database schema is **23**. See the
+[3.2 changelog](CHANGELOG.md#32--2026-12-13),
 [reservation guide](docs/project-reservations.en.md) and
 [variable templates and browser setup](docs/string-templates.en.md).
 
@@ -187,7 +187,7 @@ test fails.
 Plugin sources are in `ElPartsPluginSrc/kicad`.
 The SDK defines `project_import`, `parts_order` and `shipment_tracking` types.
 Each plugin declares its type in the manifest and `get_plugin_type()`; it is
-validated before use and stored in SQLite `PLUGINS` (current database schema: 18).
+validated before use and stored in SQLite `PLUGINS`.
 
 
 Use `./build.sh -p` to build the KiCad plugin wheel in `dist/plugins/`, or

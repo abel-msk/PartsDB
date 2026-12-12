@@ -645,11 +645,13 @@ class ProjectSelectorTests(unittest.TestCase):
             """Create the selected purchase order. @return [None] Accept the real form."""
             dialog = QApplication.activeModalWidget()
             dialog.ui.number.setText('PURCHASE-MOVED')
+            dialog.ui.description.setText('From the project')
             dialog.accept()
 
         QTimer.singleShot(0, create_order)
         self.window.order_part_cmd.click()
         self.assertEqual(len(self.factory.scheme.loadPurchaseRows()), 0)
+        self.assertEqual(OrdersDataStore(self.factory.scheme).orders()[0]['description'], 'From the project')
         status = self.controller.componentsModel.index(0, PROJECT_MATCH_STATUS_COLUMN)
         self.assertEqual(status.data(), 'Ordered')
         self.assertTrue(status.data(PROJECT_ORDERED_ROLE))
@@ -680,6 +682,64 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertEqual(status.data(), 'Not Found')
         self.assertFalse(status.data(PROJECT_ORDERED_ROLE))
         self.assertEqual(other.scheme.orderedProjectComponents(self.project_id), set())
+
+    def test_link_existing_orders_updates_status_only_with_sufficient_quantity(self):
+        """Allocate order quantities across existing links and refresh the selected project's status."""
+        from PyQt6.QtCore import QTimer
+        from PyQt6.QtWidgets import QApplication
+        from ElData.ElDBDataMarkets import MarketsDataStore
+        from ElData.ElDBDataOrders import OrdersDataStore
+        from ElConstants import PROJECT_MATCH_STATUS_COLUMN, PROJECT_ORDERED_ROLE, PROJECT_TABLE_FIELDS
+
+        scheme = self.factory.scheme
+        description = 'Imported project resistor'
+        footprint = 'Resistor_SMD:R_0805_2012Metric'
+        scheme.db.execute('UPDATE PROJECT_COMPONENTS SET quantity=5,description=?,footprint=? WHERE id=?',
+                          (description, footprint, self.component_id))
+        scheme.db.commit()
+        self.controller.loadComponents(self.controller.project)
+        column = PROJECT_TABLE_FIELDS.index('description')
+        self.assertEqual(self.controller.componentsModel.indexForComponent(self.component_id, column).data(),
+                         description)
+        footprint_index = self.controller.componentsModel.indexForComponent(
+            self.component_id, PROJECT_TABLE_FIELDS.index('footprint'))
+        self.assertIn(footprint, footprint_index.data(Qt.ItemDataRole.ToolTipRole))
+        scheme.setProjectReserved(self.project_id, True)
+        shop = MarketsDataStore(scheme).save(None, 'Source shop', '', '')
+        store = OrdersDataStore(scheme)
+        first = store.create(shop, 'PARTIAL', quantity=2)
+        second = store.create(shop, 'REMAINDER', quantity=3)
+
+        def link(order_id):
+            """Choose the order in the real modal form and commit the project link.
+
+            @param order_id [int] Active order selected for this position.
+            @return [None] Return after the chooser closes.
+            """
+            def choose():
+                """Select the specified order. @return [None] Accept the chooser."""
+                dialog = QApplication.activeModalWidget()
+                dialog.ui.orders.setCurrentIndex(dialog.ui.orders.findData(order_id))
+                dialog.accept()
+
+            QTimer.singleShot(0, choose)
+            self.window.ordersUi.linkProjectPart(self.project_id, self.component_id)
+
+        link(first)
+        order_parts = self.window.ordersUi.projectPartsModel
+        self.assertEqual(order_parts.index(5, 1).data(), description)
+        status = self.controller.componentsModel.indexForComponent(self.component_id, PROJECT_MATCH_STATUS_COLUMN)
+        self.assertFalse(status.data(PROJECT_ORDERED_ROLE))
+        self.assertEqual([row['quantity'] for row in scheme.loadPurchaseRows()], [3])
+        link(first)
+        self.assertEqual(len(store.projectSources(next(row for row in store.orders() if row['id'] == first))), 1)
+        link(second)
+        self.assertTrue(status.data(PROJECT_ORDERED_ROLE))
+        self.assertEqual(scheme.loadPurchaseRows(), [])
+        store.complete(first, False)
+        self.controller.refreshOrderStatuses()
+        self.assertFalse(status.data(PROJECT_ORDERED_ROLE))
+        self.assertEqual([row['quantity'] for row in scheme.loadPurchaseRows()], [2])
 
     def test_orders_cover_only_original_purchase_requirements(self):
         """Keep changed requirements and new projects visible while retaining delivered positions as covered.
@@ -936,7 +996,7 @@ class ProjectSelectorTests(unittest.TestCase):
         orders = self.window.ordersUi
         orders.refreshOrders(order_id)
         model = orders.ordersModel
-        self.assertEqual(model.columnCount(), 5)
+        self.assertEqual(model.columnCount(), 6)
         self.assertEqual(model.item(0, 3).text(), 'In progress')
         english_date = model.item(0, 4).text()
         self.window.cur_order_tbl.setCurrentIndex(model.index(0, 4))

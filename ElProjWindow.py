@@ -16,7 +16,7 @@ from ElProjectPartsModel import ProjectPartsModel
 from ElConstants import PROJECT_TABLE_ALL, PROJECT_ON_BOARD_COLUMN, CATALOG_SORT_ROLE
 from ElPartsMatching import PartsMatching
 from ElMatchingLog import MatchingLogDialog
-from ElWindowTexts import (projWindowTexts, projectMatchTexts,
+from ElWindowTexts import (projWindowTexts, projectMatchTexts, linkOrderText,
                            projectSelectorTexts, projectIgnoreTexts, projectIgnoreErrorTexts, projectImportDateText,
                            projectReservationStatusText, projectComponentReservationText, projectReservationErrorTexts,
                            projectClearDnpText, projectDnpErrorTexts, projectReleaseAllReservationsText)
@@ -743,6 +743,9 @@ class ProjWindow(QObject):
         reserve.setEnabled(self.componentsModel.canReserve(component_id))
         order = menu.addAction(self.ui.order_part_cmd.text())
         order.setEnabled(not ignored and self.ui.order_part_cmd.isEnabled())
+        existing_order = menu.addAction(linkOrderText())
+        existing_order.setEnabled(not ignored and not dnp and
+                                  bool(self.componentsModel.componentValue(component_id, 'on_board')))
         menu.addSeparator()
         release_all = menu.addAction(projectReleaseAllReservationsText())
         release_all.setEnabled(self.reserved)
@@ -768,6 +771,9 @@ class ProjWindow(QObject):
             logger.debug('Order requested from project context menu: project=%s component=%s',
                          self.project.id, component_id)
             self.ui.order_part_cmd.click()
+            return
+        if action is existing_order and existing_order.isEnabled():
+            self.ui.ordersUi.linkProjectPart(self.project.id, component_id)
             return
         if action is ignore:
             self.setComponentIgnored(component_id, not ignored)
