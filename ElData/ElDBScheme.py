@@ -1783,7 +1783,16 @@ class DBScheme:
                     if field == 'type_id' and not self.db.execute('SELECT 1 FROM TYPES WHERE id=?', (value,)).fetchone():
                         raise ValueError('Select a catalog section')
                     data = json.loads(row[0])
+                    previous_type_id = data.get('type_id')
                     data[field] = value
+                    if (field == 'type_id' and value != previous_type_id or
+                            field in ('value', 'units') and previous_type_id is not None):
+                        from .ElDBDataUnits import UnitsDataStore
+                        store = UnitsDataStore(self)
+                        if field == 'type_id':
+                            data = store.changeOrderSection(data, previous_type_id)
+                        else:
+                            data = store.normalizePart(data)
                     self.db.execute('UPDATE orders SET part_data=? WHERE id=?',
                                     (json.dumps(data, ensure_ascii=False), order_id))
         except Exception:

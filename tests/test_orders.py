@@ -133,7 +133,8 @@ class OrdersTests(unittest.TestCase):
         headers = section.getHeaders()
         for field, position, caption in (('value', 1, 'Resistance'), ('units', 2, 'Resistance unit')):
             header = headers[field]
-            header['is_key'] = True
+            header['is_key'] = field == 'value'
+            header['hidden'] = False
             header['position'] = position
             header['display'] = caption
             header.save()
@@ -157,6 +158,7 @@ class OrdersTests(unittest.TestCase):
             self.assertEqual(dialog.labels['units'].text(), 'Resistance unit')
             self.assertIs(dialog.ui.keyLayout.itemAtPosition(1, 1).widget(), unit)
             self.assertEqual(unit.findData('F'), -1)
+            self.assertEqual(unit.currentData(), 'R')
             dialog.ui.p1.setText('470')
             unit.selectValue('кОм')
             dialog.ui.order_id.setText('MANUAL-470K')
@@ -175,6 +177,47 @@ class OrdersTests(unittest.TestCase):
         self.assertEqual(data['value'], 470)
         self.assertEqual(data['reduced_val'], 470000)
         self.assertEqual(controller.selectedOrder['id'], order['id'])
+
+    def test_order_detail_auto_si_edit_uses_saved_section_and_persists_marker(self):
+        """Switch the order section and save a unit from the newly selected dimension."""
+        from ElCommonUI import SiUnitComboBox
+
+        resistors = self.factory.appendType('Resistors', None, 3)
+        capacitors = self.factory.appendType('Capacitors', None, 2)
+        for section in (resistors, capacitors):
+            units = section.getHeaders()['units']
+            units['hidden'] = False
+            units['auto_si'] = True
+            units.save()
+        order_id = self.store.create(self.market_id, 'AUTO-SI',
+                                     part_data={'type_id': resistors.recId, 'value': 4.7, 'units': 'кОм'})
+        controller = self.controller()
+        controller.refreshOrders(order_id)
+        fields = self.partFields(controller)
+        view = controller.ui.ordered_detail_tbl
+        delegate = controller.partDelegate
+        editor = delegate.createEditor(view, QStyleOptionViewItem(), fields['units'])
+        self.addCleanup(editor.deleteLater)
+        self.assertIsInstance(editor, SiUnitComboBox)
+        delegate.setEditorData(editor, fields['units'])
+        kiloohm = editor.translations['кОм'][0]
+        self.assertEqual(editor.currentData(), kiloohm)
+        self.assertEqual(editor.findData('F'), -1)
+
+        self.assertTrue(controller.orderedPartModel.setData(fields['type_id'], capacitors.recId))
+        index = self.partFields(controller)['units']
+        editor = delegate.createEditor(view, QStyleOptionViewItem(), index)
+        self.addCleanup(editor.deleteLater)
+        delegate.setEditorData(editor, index)
+        self.assertEqual(editor.findData(kiloohm), -1)
+        self.assertEqual(editor.currentData(), 'F')
+        self.assertEqual(self.partFields(controller)['units'].data(), 'F')
+        editor.selectValue('нФ')
+        delegate.setModelData(editor, controller.orderedPartModel, index)
+        data = json.loads(self.store.orders()[0]['part_data'])
+        self.assertEqual(data['type_id'], capacitors.recId)
+        self.assertEqual(data['units'], 'nF')
+        self.assertEqual(data['reduced_val'], 4.7e-9)
 
     def test_switching_manual_order_section_replaces_key_rows_and_editor_types(self):
         """Switch between one text key and two keys with a first-row SI selector."""
@@ -203,7 +246,7 @@ class OrdersTests(unittest.TestCase):
         self.assertEqual(ui.l1.text(), 'Unit')
         self.assertIsInstance(ui.keyLayout.itemAtPosition(0, 1).widget(), SiUnitComboBox)
         self.assertEqual(dialog.labels['value'].text(), 'Resistance')
-        self.assertEqual(dialog.keyValues(), {'units': '', 'value': ''})
+        self.assertEqual(dialog.keyValues(), {'units': 'R', 'value': ''})
 
         ui.part_type.setCurrentIndex(ui.part_type.findData(root.recId))
         self.assertEqual(list(dialog.editors), ['part_num'])

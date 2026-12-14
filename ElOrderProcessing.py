@@ -8,8 +8,9 @@ from PyQt6.QtCore import QObject, Qt, QProcess, QSignalBlocker, pyqtSignal, QMod
 
 import ElCommon
 from ElData.ElDBDataOrders import OrdersDataStore
+from ElData.ElDBDataUnits import UnitsDataStore
 from ElData import ElDBDataParts, ElDBDataProj
-from ElCommonUI import PropertyValueDelegate, partTextTooltip
+from ElCommonUI import PropertyValueDelegate, SiUnitComboBox, partTextTooltip
 from ElDefaultIcons import DefaultPartIcons
 from ElOrderDialog import LinkOrderDialog, ManualOrderDialog, OrderDialog
 from ElConstants import (ORDER_TABLE_COLUMNS, ORDER_PROJECT_PART_FIELDS, CONFIG_BROWSER_PATH,
@@ -80,7 +81,7 @@ class OrderPartDelegate(PropertyValueDelegate):
     """
 
     def createEditor(self, parent, option, index):
-        """Create section/quantity editors, otherwise use standard property editors.
+        """Create section, quantity and dimension-specific SI editors for eligible properties.
 
         @param parent [QWidget]; option [QStyleOptionViewItem]; index [QModelIndex] Value cell.
         @return [QWidget] Editor appropriate for the selected field.
@@ -97,6 +98,15 @@ class OrderPartDelegate(PropertyValueDelegate):
             editor = QSpinBox(parent)
             editor.setRange(1, ORDER_QUANTITY_MAX)
             return editor
+        if header is not None and header['auto_si']:
+            type_id = self.controller.selectedPartData.get('type_id')
+            store = UnitsDataStore(self.controller.factory.scheme)
+            base, units = store.sectionUnits(type_id)
+            if units:
+                editor = SiUnitComboBox(parent, [base] if field == 'reduced_val_units' else units, store.aliases())
+                editor.setAutoFillBackground(True)
+                logger.debug('Created order SI editor: section=%s field=%s', type_id, field)
+                return editor
         editor = super().createEditor(parent, option, index)
         if field == 'icon' and editor is not None:
             editor.setAcceptDrops(False)
@@ -104,13 +114,19 @@ class OrderPartDelegate(PropertyValueDelegate):
 
     def setEditorData(self, editor, index):
         """Restore internal section IDs or public values. @param editor [QWidget]; index [QModelIndex]."""
-        if isinstance(editor, QComboBox):
+        if isinstance(editor, SiUnitComboBox):
+            value = index.data(Qt.ItemDataRole.EditRole) or ''
+            marker = UnitsDataStore.displayMarker(value, editor.translations, 'en')
+            editor.setCurrentIndex(editor.findData(marker))
+        elif isinstance(editor, QComboBox):
             editor.setCurrentIndex(editor.findData(self.controller.selectedPartData.get('type_id')))
         else:
             super().setEditorData(editor, index)
 
     def setModelData(self, editor, model, index):
         """Commit typed values. @param editor [QWidget]; model [OrderPartModel]; index [QModelIndex]."""
+        if isinstance(editor, SiUnitComboBox) and editor.currentIndex() < 0:
+            return
         if isinstance(editor, QComboBox):
             model.setData(index, editor.currentData())
         else:

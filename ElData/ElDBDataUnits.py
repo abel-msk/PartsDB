@@ -222,6 +222,31 @@ class UnitsDataStore:
                      raw, number, result_unit, type_id)
         return number, result_unit
 
+    def changeOrderSection(self, values, previous_type_id):
+        """Switch an order snapshot to the new section's Auto SI dimension.
+
+        @param values [dict] Order snapshot after assigning the destination section.
+        @param previous_type_id [int, None] Former catalog section.
+        @return [dict] Compatible unit and recalculated base-unit nominal, or free-text values for a non-SI section.
+        """
+        from .ElDBScheme import Headers
+        type_id = values['type_id']
+        if not Headers(self.scheme, type_id)['units']['auto_si']:
+            return values
+        result = dict(values)
+        base, units = self.sectionUnits(type_id)
+        if base:
+            spellings = self.markerTranslations(units, self.aliases())
+            marker = str(values.get('units') or '').strip()
+            if marker not in spellings:
+                result['units'] = base[3]
+            result = self.normalizePart(result)
+        elif previous_type_id is not None and self.sectionUnits(previous_type_id)[0]:
+            result.update(units='', reduced_val=None, reduced_val_units='')
+        logger.debug('Order SI section changed: previous=%s section=%s units=%r',
+                     previous_type_id, type_id, result.get('units'))
+        return result
+
     def normalizePart(self, values):
         """Calculate reduced nominal fields from a complete stock card's value and unit.
 

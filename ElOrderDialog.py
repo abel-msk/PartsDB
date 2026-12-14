@@ -119,7 +119,8 @@ class ManualOrderDialog(TranslatedDialogMixin, QDialog):
     @attr store [OrdersDataStore] Order persistence facade.
     @attr units [UnitsDataStore] Section-specific unit reference data.
     @attr ui [Ui_OrderWnd] Generated manual order form.
-    @attr headers [list[Header]] Current section's ordered key fields.
+    @attr headers [list[Header]] Current section's key fields and optional SI fields.
+    @attr requiredFields [set[str]] Key fields required to save the order.
     @attr labels [dict[str, QLabel]] Captions by field name.
     @attr editors [dict[str, QLineEdit, SiUnitComboBox]] Pending values by field name.
     @attr orderId [int, None] Order created upon acceptance.
@@ -137,6 +138,7 @@ class ManualOrderDialog(TranslatedDialogMixin, QDialog):
         self.store = OrdersDataStore(factory.scheme)
         self.units = UnitsDataStore(factory.scheme)
         self.headers = []
+        self.requiredFields = set()
         self.labels = {}
         self.editors = {}
         self.orderId = None
@@ -156,11 +158,12 @@ class ManualOrderDialog(TranslatedDialogMixin, QDialog):
                      self.ui.part_type.count(), self.ui.shop_name.count())
 
     def loadSection(self):
-        """Replace key fields using the newly selected section and its SI dimension.
+        """Replace key fields and optional SI inputs using the newly selected section.
 
         @return [None] Rebuild key rows before the shop and order number.
         """
         ui = self.ui
+        previous = self.keyValues()
         for widget in (*self.labels.values(), *self.editors.values()):
             if widget not in (ui.l1, ui.p1):
                 ui.keyLayout.removeWidget(widget)
@@ -174,14 +177,21 @@ class ManualOrderDialog(TranslatedDialogMixin, QDialog):
         type_id = ui.part_type.currentData()
         self.headers = (ElDBDataParts.keyHeaders(self.factory.getTypeByID(type_id))
                         if type_id is not None else [])
+        self.requiredFields = {header['field_name'] for header in self.headers}
+        base, units = self.units.sectionUnits(type_id) if type_id is not None else (None, [])
+        if units:
+            self.headers.extend(header for header in ElDBDataParts.visibleHeaders(self.factory, type_id)
+                                if header['auto_si'] and header['field_name'] not in self.requiredFields
+                                and header['field_name'] != 'reduced_val_units')
         ui.l1.setVisible(bool(self.headers))
-        _, units = self.units.sectionUnits(type_id) if any(h['auto_si'] for h in self.headers) else (None, [])
         aliases = self.units.aliases() if units else {}
         for row, header in enumerate(self.headers):
             field = header['field_name']
             label = ui.l1 if row == 0 else QLabel(self)
             if header['auto_si'] and units:
-                editor = SiUnitComboBox(self, units, aliases)
+                editor = SiUnitComboBox(self, [base] if field == 'reduced_val_units' else units, aliases)
+                marker = self.units.displayMarker(previous.get(field), editor.translations, 'en')
+                editor.selectValue(marker if marker and editor.findData(marker) >= 0 else base[3])
                 editor.currentIndexChanged.connect(self.updateAcceptState)
             elif row == 0:
                 editor = ui.p1
@@ -215,7 +225,8 @@ class ManualOrderDialog(TranslatedDialogMixin, QDialog):
         @return [None] Refresh the accept button as inputs change.
         """
         ui = self.ui
-        valid = (bool(self.editors) and all(self.keyValues().values()) and
+        values = self.keyValues()
+        valid = (bool(self.requiredFields) and all(values.get(field) for field in self.requiredFields) and
                  ui.shop_name.currentData() is not None and bool(ui.order_id.text().strip()))
         ui.buttonBox.button(QDialogButtonBox.StandardButton.Ok).setEnabled(valid)
 
@@ -238,6 +249,8 @@ class ManualOrderDialog(TranslatedDialogMixin, QDialog):
         type_id = ui.part_type.currentData()
         values = {'type_id': type_id}
         for field, text in self.keyValues().items():
+            if not text and field not in self.requiredFields:
+                continue
             try:
                 values[field] = ElDBDataParts.catalogFieldValue(field, text)
             except ValueError:
