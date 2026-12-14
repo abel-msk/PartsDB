@@ -242,8 +242,31 @@ class PartsMatchingTests(unittest.TestCase):
                 self.assertEqual([item.part_id for item in self.candidates(kind, value, 'Device_THT:Thing')], [blank.id])
                 self.assertEqual(len(self.candidates(kind, value, '')), 3)
 
+    def test_candidates_ignore_package_hyphens_without_ignoring_pin_counts(self):
+        """Check package spelling through candidate selection, including the blank fallback.
+
+        @return [None] Only the correct package wins over a blank package with the same model.
+        """
+        section = self.section('Integrated circuits', 6)
+        self.keys(section, ['part_num'])
+        cases = [
+            ('LM74700-Q1', 'Package_TO_SOT_SMD:SOT-23-6', 'SOT23-6', 'SOT-23-60'),
+            ('SOIC chip', 'Package_SO:SOIC8', 'SOIC-8', 'SOIC-16'),
+            ('QFN chip', 'Package_DFN_QFN:QFN-32_5x5mm', '5x5mm QFN32', '5x5mm QFN-24'),
+            ('DIP chip', 'Package_DIP:DIP-8_W7.62mm', 'DIP8', 'DIP-80'),
+        ]
+        for model, footprint, package, wrong_package in cases:
+            with self.subTest(model=model, footprint=footprint, package=package):
+                expected = self.part(section, part_num=model, package=package)
+                self.part(section, part_num=model, package=wrong_package)
+                fallback = self.part(section, part_num=model, package='')
+                self.assertEqual([item.part_id for item in self.candidates('ic', model, footprint)],
+                                 [expected.id])
+                self.assertEqual([item.part_id for item in self.candidates('ic', model, 'Unknown')],
+                                 [fallback.id])
+
     def test_package_token_order_separators_case_and_debug_reasons(self):
-        """Require every token regardless of its position; retain exact hyphens and diagnostic reasons.
+        """Require every token regardless of its position; ignore hyphens and retain diagnostic reasons.
 
         @return [None] Verify full-string priority, mixed separators, missing tokens and blank exceptions.
         """
@@ -260,7 +283,12 @@ class PartsMatchingTests(unittest.TestCase):
                  ('Resistor_THT:R_0805', 'SMD_0805', False),
                  ('X_SMD:SOIC_8', 'SMD SOIC_8', True),
                  ('X_SMD:SOIC_8', 'SMD SOIC_16', False),
-                 ('Package_SOT:SOT23', 'SOT-23', False),
+                 ('Package_SOT:SOT23', 'SOT-23', True),
+                 ('Package_SO:SOIC-8', 'SOIC8', True),
+                 ('Package_SO:SOIC-16', 'SOIC-1', False),
+                 ('Package_TO_SOT_SMD:SOT-23-6', 'SOT23-6', True),
+                 ('Package_TO_SOT_SMD:SOT-23-5', 'SOT23-6', False),
+                 ('Package_TO_SOT_SMD:SOT-23-60', 'SOT-23-6', False),
                  ('Device_SMD:R_0805', '___  ', False),
                  ('Device_THT:DIP-8', 'ТНТ_DIP-8', True),
                  ('Device_SMD:R_0805', None, True), ('', 'SMD', True)]

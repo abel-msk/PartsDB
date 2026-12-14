@@ -172,7 +172,7 @@ class PartsMatching:
                    for left_unit in left_units for right_unit in right_units)
 
     def _compatibleMounting(self, footprint, package):
-        """Check full package containment, then containment of every underscore/space-separated token.
+        """Compare package text and tokens after removing hyphens.
 
         @param footprint [str, None] Imported footprint text; blank input keeps the existing unrestricted behavior.
         @param package [str, None] Visible catalog package; a blank value skips the check.
@@ -188,14 +188,26 @@ class PartsMatching:
             logger.debug('Package check skipped: footprint=%r package=%r', footprint, package)
             return True
 
+        source = source.replace('-', '')
+        catalog = catalog.replace('-', '')
+
+        def contains(token):
+            """Find a package token without matching the prefix of a longer number.
+
+            @param token [str] Nonempty normalized package token.
+            @return [bool] Whether the token occurs in the normalized footprint.
+            """
+            suffix = r'(?![0-9])' if token[-1].isdigit() else ''
+            return re.search(re.escape(token) + suffix, source) is not None
+
         # --- I.1. Сначала найти полную строку package внутри Footprint. ---
-        if catalog in source:
+        if catalog and contains(catalog):
             logger.debug('Package matched: mode=full footprint=%r package=%r', footprint, package)
             return True
 
         # --- I.2. Если полной строки нет, найти каждый токен package. ---
         tokens = tuple(token for token in re.split(MATCHING_PACKAGE_TOKEN_PATTERN, catalog) if token)
-        missing = tuple(token for token in tokens if token not in source)
+        missing = tuple(token for token in tokens if not contains(token))
 
         # --- K. Корпус совместим, только если непустые токены найдены все. ---
         matched = bool(tokens) and not missing

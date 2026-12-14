@@ -159,7 +159,7 @@ catalog card's visible `package` field:
    longer lists require all tokens. An empty token list does not match.
 
 Comparison is case-insensitive and retains normalization of Cyrillic SMD/THT
-spellings. Hyphens and other characters within a token remain significant.
+spellings. Hyphens are removed from both fields before matching. A numeric suffix must match in full.
 A shared mounting marker alone is insufficient: `SMD_0603` no longer matches
 `Resistor_SMD:R_0805`. Arbitrary nonempty package text is no longer assumed to be SMD.
 

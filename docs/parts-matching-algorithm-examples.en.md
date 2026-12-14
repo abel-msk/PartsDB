@@ -227,8 +227,8 @@ The same final check applies to numeric and literal-value candidates:
    both are required; for longer lists, all are required. No nonempty tokens
    means no match.
 
-Comparison ignores case and retains Cyrillic SMD/THT normalization. Hyphens
-and other token characters remain significant. A mounting marker alone is
+Comparison ignores case and retains Cyrillic SMD/THT normalization. Hyphens are removed from
+both fields before matching. A numeric suffix must match in full. A mounting marker alone is
 insufficient: `SMD_0603` does not match `Resistor_SMD:R_0805`. Arbitrary populated
 packages are no longer assumed to mean SMD.
 
