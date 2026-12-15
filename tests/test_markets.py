@@ -3,7 +3,8 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from PyQt6.QtWidgets import QMessageBox
 from ElData.ElDBScheme import DBFactory, DB_VERSION, _migrate_to_16, _migrate_to_18
@@ -11,6 +12,7 @@ from ElConfig import ElConfig
 from ElConstants import MARKET_TYPE_SHOP, MARKET_TYPE_DELIVERY
 from ElData.ElDBDataMarkets import MarketsDataStore
 from ElMarketsDialog import MarketsDialog
+from ElPartsPluginApi import PLUGIN_TYPE_PARTS_ORDER, PLUGIN_TYPE_SHIPMENT_TRACKING
 from tests.qt_support import application
 
 app = application()
@@ -42,6 +44,32 @@ class MarketsTests(unittest.TestCase):
         dialog = MarketsDialog(self.factory.scheme)
         self.addCleanup(dialog.close)
         return dialog
+
+    def test_plugin_selector_filters_by_service_type_and_persists_assignment(self):
+        """Show the matching plugin type and default to no plugin."""
+        dialog = MarketsDialog(self.factory.scheme)
+        self.addCleanup(dialog.deleteLater)
+        dialog.plugin_manager = Mock()
+        dialog.plugin_manager.list_plugins.return_value = [
+            SimpleNamespace(enabled=True, manifest=SimpleNamespace(
+                id='test.shop', name='Shop plugin', plugin_type=PLUGIN_TYPE_PARTS_ORDER)),
+            SimpleNamespace(enabled=True, manifest=SimpleNamespace(
+                id='test.carrier', name='Delivery plugin', plugin_type=PLUGIN_TYPE_SHIPMENT_TRACKING)),
+        ]
+        dialog.reloadPlugins()
+        selector = dialog.ui.plugin_select
+        self.assertIsNone(selector.currentData())
+        self.assertEqual([selector.itemData(i) for i in range(selector.count())], [None, 'test.shop'])
+        selector.setCurrentIndex(1)
+        dialog.ui.m_type.setCurrentIndex(dialog.ui.m_type.findData(MARKET_TYPE_DELIVERY))
+        self.assertIsNone(selector.currentData())
+        self.assertEqual([selector.itemData(i) for i in range(selector.count())], [None, 'test.carrier'])
+
+        dialog.ui.m_name.setText('Carrier')
+        selector.setCurrentIndex(1)
+        dialog.saveMarket()
+        self.assertEqual(self.store.markets(include_plugins=True)[0][6], 'test.carrier')
+        self.assertEqual(selector.currentData(), 'test.carrier')
 
     def test_crud_persists_after_reopen(self):
         """Save all fields, reopen the database and delete the record.

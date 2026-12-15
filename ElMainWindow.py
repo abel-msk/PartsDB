@@ -147,6 +147,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.ordersUi.catalogSelectionRequested.connect(self.selectReceivedCatalogPart)
         self.refreshReservationTotals()
         self.projectImports = ProjectImports(self)
+        self.ordersUi.updateTrackingButton()
 
         self._defineMenu_()
         self.languageManager.languageChanged.connect(self.retranslate)
@@ -361,6 +362,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             dialog.exec()
         finally:
             dialog.deleteLater()
+        self.ordersUi.refreshOrders()
         logger.debug('Shop directory closed')
 
     def onUnits(self):
@@ -383,6 +385,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         finally:
             dialog.deleteLater()
             self.projectImports.refresh_plugins()
+            self.ordersUi.refreshOrders()
             self.projWindow.refresh()
 
     def selectReceivedCatalogPart(self, part_id):

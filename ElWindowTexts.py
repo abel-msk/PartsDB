@@ -180,15 +180,17 @@ def headerEditColumnTexts():
             "align": translate("PartsDB", "Alignment")}
 
 
-def importProgressTexts(window, installing=False):
+def importProgressTexts(window, installing=False, tracking=False):
     """Apply progress title, operation label and cancellation availability.
 
     @param window [QWidget] Initialized window exposing the widgets required by this text function.
     @param installing [bool] True disables cancellation and displays plugin installation captions.
     @return [None] Updated captions or completed maintenance operation."""
-    window.setWindowTitle(translate('PluginWorkflow', 'Install plugin') if installing
+    window.setWindowTitle(translate('Orders', 'Track delivery') if tracking else
+                          translate('PluginWorkflow', 'Install plugin') if installing
                           else translate('PluginWorkflow', 'Import project'))
-    window.setLabelText(translate('PluginWorkflow', 'Preparing plugin environment...') if installing
+    window.setLabelText(translate('Orders', 'Checking shipment...') if tracking else
+                        translate('PluginWorkflow', 'Preparing plugin environment...') if installing
                         else translate('PluginWorkflow', 'Reading project...'))
     if installing:
         window.setCancelButton(None)
@@ -580,6 +582,7 @@ def marketsDialogTexts(window):
     ui.label_5.setText(translate('MarketsDialog', 'Browser path'))
     ui.label_6.setText(translate('MarketsDialog', 'Browser parameters'))
     ui.label_7.setText(translate('MarketsDialog', 'Type'))
+    ui.plugin_lbl.setText(translate('MarketsDialog', 'Use plugin'))
     selected_type = ui.m_type.currentData()
     blocked = ui.m_type.blockSignals(True)
     ui.m_type.clear()
@@ -739,6 +742,28 @@ def orderErrorText(message):
             'Key field values are required.': translate('Orders', 'Fill in all key fields.'),
             'Order quantity must be a positive integer': translate('Orders', 'Order quantity must be a positive integer'),
             'Order number must not be empty': translate('Orders', 'Order number must not be empty')}.get(message, message)
+
+
+def orderDeliveryIdText():
+    """Name the reusable delivery card URL. @return [str] Localized label."""
+    return translate('Orders', 'Delivery ID')
+
+
+def orderDeliveryServiceText():
+    """Name the delivery service in order details. @return [str] Localized label."""
+    return translate('Orders', 'Delivery service')
+
+
+def orderTrackingTexts():
+    """Return shipment lookup labels. @return [tuple[str]] Title, unassigned service, unavailable message and unavailable caption."""
+    return (translate('Orders', 'Track delivery'), translate('Orders', 'None'),
+            translate('Orders', 'This delivery service has no enabled tracking plugin.'),
+            translate('Orders', 'Unavailable'))
+
+
+def trackingBrowserPathWarningText():
+    """Explain where to set the tracking browser. @return [str] Localized warning."""
+    return translate('Orders', 'The browser path is empty. Set it in Settings → Plugins → Magnit Delivery → Application path.')
 
 
 def marketTypeTexts():

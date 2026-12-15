@@ -15,7 +15,7 @@ class ImportProgressDialog(TranslatedDialogMixin, QProgressDialog):
     @attr installing [bool] True for installation, where cancellation is unavailable.
     """
 
-    def __init__(self, parent=None, installing=False):
+    def __init__(self, parent=None, installing=False, tracking=False):
         """Build a progress window for the selected operation.
 
         @param parent [QWidget, None] Owner of the progress dialog.
@@ -25,6 +25,7 @@ class ImportProgressDialog(TranslatedDialogMixin, QProgressDialog):
         super().__init__(parent)
         self.ui = self
         self.installing = installing
+        self.tracking = tracking
         self.retranslate()
 
     def retranslate(self):
@@ -32,7 +33,7 @@ class ImportProgressDialog(TranslatedDialogMixin, QProgressDialog):
 
         @return [None] Keep the current progress range and value.
         """
-        importProgressTexts(self, self.installing)
+        importProgressTexts(self, self.installing, self.tracking)
 
 
 class ImportTask(QThread):
@@ -64,15 +65,16 @@ class ImportTask(QThread):
             self.failed.emit(exc)
 
 
-def run_import_task(parent, function, installing=False):
+def run_import_task(parent, function, installing=False, tracking=False):
     """Run a blocking plugin operation with localized progress while keeping Qt responsive.
 
     @param parent [QWidget] Owner of the progress window and worker thread.
     @param function [Callable] Operation accepting a cancellation event and progress callback.
-    @param installing [bool] True for a non-cancellable installation; False for an import.
+    @param installing [bool] True for a non-cancellable installation.
+    @param tracking [bool] True for a shipment lookup.
     @return [object] Operation result; worker failures are raised in the GUI thread.
     """
-    progress = ImportProgressDialog(parent, installing)
+    progress = ImportProgressDialog(parent, installing, tracking)
     progress.setWindowModality(Qt.WindowModality.WindowModal)
     progress.setMinimumDuration(0)
     progress.setRange(0, 0)

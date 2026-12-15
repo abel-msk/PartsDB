@@ -2,6 +2,7 @@
 from dataclasses import asdict
 from decimal import Decimal, InvalidOperation
 import json
+from urllib.parse import urlsplit
 
 from ElPartsPluginApi.importers import (
     ImportedComponent, ImportedProject, ImportWarning, Nominal, PluginError,
@@ -101,3 +102,25 @@ def validate_formats(formats):
             if not isinstance(extension, str) or not extension.startswith('.') or any(c in extension for c in ' /\\*?;()'):
                 raise PluginError('Invalid file extension')
     return formats
+
+def validate_tracking_result(result):
+    """Validate a tracking result and an optional reusable delivery URL."""
+    required = {'found', 'message', 'tracking_url'}
+    if not isinstance(result, dict) or set(result) - {'delivery_id'} != required:
+        raise PluginError('Invalid shipment-tracking result')
+    if type(result['found']) is not bool:
+        raise PluginError('Expected a boolean: found')
+    _string(result['message'], 'message', nonempty=True)
+    for field in ('tracking_url', 'delivery_id'):
+        url = result.get(field)
+        _string(url, field, optional=True)
+        if url is not None:
+            try:
+                parsed = urlsplit(url)
+                if parsed.scheme != 'https' or not parsed.hostname or parsed.username is not None:
+                    raise ValueError('Expected an HTTPS URL')
+            except ValueError as exc:
+                raise PluginError(f'Invalid tracking result URL: {field}') from exc
+    if result.get('delivery_id') and not result['found']:
+        raise PluginError('A delivery ID requires a matching shipment')
+    return result

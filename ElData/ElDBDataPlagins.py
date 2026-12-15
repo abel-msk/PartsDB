@@ -86,12 +86,12 @@ class PluginDataStore:
         self.scheme.deletePluginMetadata(plugin_id)
 
     def replace(self, old_id: str, new_id: str):
-        """Switch projects to another plugin and flag them for reimport; do not commit.
+        """Switch project and directory links to the replacement plugin; do not commit.
 
         @param old_id [str] Replaced plugin ID.
         @param new_id [str] Replacement plugin ID.
         @return [None] No value is returned."""
-        self.scheme.switchProjectPlugin(old_id, new_id)
+        self.scheme.switchPluginReferences(old_id, new_id)
 
     def sync(self, plugins: list[PluginData]):
         """Synchronize installation metadata in the caller transaction, retaining launch settings.

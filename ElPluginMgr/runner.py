@@ -8,22 +8,65 @@ import subprocess
 import threading
 import time
 
-from ElPartsPluginApi import PLUGIN_TYPE_IMPORT, PLUGIN_TYPES
+from ElPartsPluginApi import PLUGIN_TYPE_IMPORT, PLUGIN_TYPE_SHIPMENT_TRACKING, PLUGIN_TYPES
 from ElPartsPluginApi.importers import (
     ImportCancelled, InvalidSourceError, MissingSourceError, PluginError, UnsupportedFormatError,
 )
 from .protocol import (MAX_MESSAGE_BYTES, PROTOCOL_VERSION, json_text,
-                       project_from_dict, validate_formats)
+                       project_from_dict, validate_formats, validate_tracking_result)
 
 
 class PluginRunner:
+    """Run one installed plugin in its isolated Python worker."""
+
     def __init__(self, timeout=120):
+        """Set the worker time limit. @param timeout [int] Seconds before termination."""
         self.timeout = timeout
 
+    def track_shipment(self, plugin, tracking_number, cancel=None, on_event=None, *, browser_path="", delivery_id=""):
+        """Track one shipment through an installed delivery plugin.
+
+        @param plugin [InstalledPlugin] Enabled shipment-tracking plugin.
+        @param tracking_number [str] Nonempty carrier tracking number.
+        @param cancel [threading.Event, None] Optional cancellation.
+        @param on_event [Callable, None] Optional progress callback.
+        @param browser_path [str] Browser path saved on the plugin card.
+        @param delivery_id [str] Cached card URL or empty text.
+        @return [dict] Validated shipment lookup result.
+        """
+        if not isinstance(tracking_number, str) or not tracking_number.strip():
+            raise PluginError('Enter a tracking number')
+        return self._run(plugin, 'track', PLUGIN_TYPE_SHIPMENT_TRACKING,
+                         {'tracking_number': tracking_number, 'browser_path': browser_path, 'delivery_id': delivery_id}, cancel, on_event)
+
     def run(self, plugin, source_uri='', action='import', cancel=None, on_event=None):
+        """Inspect a plugin or import a project through the existing API.
+
+        @param plugin [InstalledPlugin] Enabled plugin installation.
+        @param source_uri [str] Source URI for project import.
+        @param action [str] Inspect or import operation.
+        @param cancel [threading.Event, None] Optional cancellation.
+        @param on_event [Callable, None] Optional progress callback.
+        @return [object] Validated operation result.
+        """
+        if action not in ('inspect', 'import'):
+            raise PluginError('Unknown worker action')
         expected_type = PLUGIN_TYPE_IMPORT if action == 'import' else plugin.manifest.plugin_type
+        return self._run(plugin, action, expected_type, {'source_uri': source_uri}, cancel, on_event)
+
+    def _run(self, plugin, action, expected_type, payload, cancel, on_event):
+        """Send a typed operation to the worker and return its validated result.
+
+        @param plugin [InstalledPlugin] Enabled plugin installation.
+        @param action [str] Worker operation.
+        @param expected_type [str] Required manifest type.
+        @param payload [dict] Operation-specific arguments.
+        @param cancel [threading.Event, None] Optional cancellation.
+        @param on_event [Callable, None] Optional progress callback.
+        """
         if expected_type not in PLUGIN_TYPES or plugin.manifest.plugin_type != expected_type:
-            raise PluginError('Plugin type does not support project import')
+            raise PluginError('Plugin type does not support project import' if action == 'import'
+                              else 'Plugin type does not support this operation')
         if not plugin.enabled:
             raise PluginError('Plugin is disabled')
         cancel = cancel or threading.Event()
@@ -31,7 +74,7 @@ class PluginRunner:
             raise ImportCancelled('Import cancelled')
         python = plugin.python
         request = {'protocol_version': PROTOCOL_VERSION, 'manifest': plugin.manifest.to_dict(),
-                   'action': action, 'source_uri': source_uri, 'expected_type': expected_type}
+                   'action': action, 'expected_type': expected_type, **payload}
         process = subprocess.Popen([str(python), '-X', 'utf8', '-I', str(plugin.path / 'runtime/worker.py')],
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    cwd=plugin.path, bufsize=0, start_new_session=os.name != 'nt')
@@ -128,6 +171,8 @@ class PluginRunner:
             entries.append('Completed successfully')
             if action == 'import':
                 return project_from_dict(result)
+            if action == 'track':
+                return validate_tracking_result(result)
             if expected_type == PLUGIN_TYPE_IMPORT:
                 return validate_formats(result)
             if result != []:

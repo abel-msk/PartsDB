@@ -664,6 +664,7 @@ Shop directory introduced in schema 16; no foreign keys.
 | `description` | TEXT NOT NULL DEFAULT '' | Plain text description. |
 | `type` | TEXT NOT NULL DEFAULT 'shop' | shop or delivery; an unset value displays as shop. |
 | `order_url` | TEXT NOT NULL DEFAULT '' | Order page URL template with `{order_id}` and modifiers. |
+| `plugin_id` | TEXT, defaults to NULL | Assigned plugin manifest ID. Added in schema 24. |
 
 Open **Setup → Shops...** to edit the directory. Selecting a name loads its saved
 fields. **Add shop** clears the selection and fields for a new shop without
@@ -694,6 +695,9 @@ Shop orders introduced in schema 17.
 | `part_data` | TEXT NOT NULL DEFAULT '{}' | JSON part-property snapshot, including `type_id` and purchase source rows. |
 | `quantity` | INTEGER NOT NULL DEFAULT 1, CHECK(typeof(quantity)='integer' AND quantity>0) | Total number of parts in the order. |
 | `tracking_number` | TEXT NOT NULL DEFAULT '' | Optional shipment tracking number. Migration 21 → 22 leaves it empty on existing orders. |
+| `delivery_market_id` | INTEGER, FK → markets.id, ON DELETE SET NULL | Legacy directory entry for the delivery service. |
+| `tracking_plugin_id` | TEXT, defaults to NULL | Manifest ID of the shipment tracker selected on the order. Added in schema 25. |
+| `delivery_id` | TEXT NOT NULL DEFAULT '' | Delivery card URL. Added in schema 26. |
 | `description` | TEXT NOT NULL DEFAULT '' | Optional order-level description, separate from the catalog part description. Added in schema 23. |
 
 **New order** (`order_part_cmd`) accepts a shop, external number and positive

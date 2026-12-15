@@ -20,14 +20,15 @@ class MarketsDataStore:
         """
         self.scheme = DBScheme.using(database)
 
-    def markets(self):
+    def markets(self, include_plugins=False):
         """Load saved shops.
 
+        @param include_plugins [bool] Append the saved plugin ID.
         @return [list[tuple]] ID, name, website URL, description, type and order URL, sorted by name.
         """
-        return self.scheme.loadMarkets()
+        return self.scheme.loadMarkets(include_plugins=include_plugins)
 
-    def save(self, market_id, name, url, description, market_type=MARKET_TYPE_SHOP, order_url=''):
+    def save(self, market_id, name, url, description, market_type=MARKET_TYPE_SHOP, order_url='', plugin_id=None):
         """Validate and immediately persist an added or edited shop.
 
         @param market_id [int, None] Existing ID; None creates a record.
@@ -36,6 +37,7 @@ class MarketsDataStore:
         @param description [str] Plain text description, optionally empty.
         @param market_type [str, None] shop or delivery; blank defaults to shop.
         @param order_url [str] Order page URL template.
+        @param plugin_id [str, None] Selected plugin manifest ID.
         @return [int] Persisted record ID.
         """
         name, url = name.strip(), url.strip()
@@ -45,7 +47,7 @@ class MarketsDataStore:
         market_type = market_type or MARKET_TYPE_SHOP
         if market_type not in MARKET_TYPES:
             raise ValueError('Unknown shop type')
-        return self.scheme.saveMarket(market_id, name, url, description, market_type, order_url.strip())
+        return self.scheme.saveMarket(market_id, name, url, description, market_type, order_url.strip(), plugin_id)
 
     def delete(self, market_id):
         """Immediately remove a confirmed shop.

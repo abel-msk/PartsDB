@@ -8,18 +8,21 @@ import unittest
 from datetime import datetime
 from contextlib import closing
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from PyQt6.QtCore import Qt, QTimer, QMimeData, QPointF, QPersistentModelIndex, QRect, QUrl
 from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QMainWindow, QMessageBox, QApplication, QStyleOptionViewItem, QAbstractItemView
 from PyQt6.QtGui import QImage, QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QPainter, QTextDocument
 from PyQt6.QtTest import QSignalSpy
 
-from ElConstants import ORDER_STATUS_IN_PROGRESS
+from ElConstants import MAGNIT_TRACKING_PLUGIN_ID, ORDER_STATUS_IN_PROGRESS
 from ElConfig import ElConfig
 from ElData.ElDBDataMarkets import MarketsDataStore
 from ElData.ElDBDataOrders import OrdersDataStore
-from ElData.ElDBScheme import DBFactory, DB_VERSION, _migrate_to_17, _migrate_to_19, _migrate_to_20, _migrate_to_21
+from ElData.ElDBScheme import DBFactory, DB_VERSION, _migrate_to_17, _migrate_to_19, _migrate_to_20, _migrate_to_21, _migrate_to_25
+from ElPartsPluginApi import PLUGIN_TYPE_IMPORT, PLUGIN_TYPE_SHIPMENT_TRACKING
+from ElPartsPluginApi.importers import PluginError
 from ElOrderDialog import ManualOrderDialog, OrderDialog
 from ElParts import Ui_MainWindow
 from ElOrderProcessing import OrderProcessing
@@ -80,6 +83,125 @@ class OrdersTests(unittest.TestCase):
         window.projWindow = SimpleNamespace(project=SimpleNamespace(id=project_id),
             sectionSelector=SimpleNamespace(currentTypeId=None))
         return OrderProcessing(self.factory, window)
+
+    def test_track_selected_order_with_existing_tracking_number(self):
+        """Send the selected order's tracking number only to its delivery plugin."""
+        controller = self.controller()
+        card_url = 'https://c2c.magnit.ru/tracking/example-card'
+        order_id = self.store.create(self.market_id, 'STORE-ORDER-001')
+        plugin = SimpleNamespace(enabled=True, manifest=SimpleNamespace(
+            id=MAGNIT_TRACKING_PLUGIN_ID, name='Carrier', plugin_type=PLUGIN_TYPE_SHIPMENT_TRACKING))
+        plugin_manager = Mock()
+        plugin_manager.list_plugins.return_value = [plugin]
+        plugin_manager.get.return_value = plugin
+        controller.ui.projectImports = Mock(manager=plugin_manager)
+        self.store.updatePartField(order_id, 'tracking_plugin_id', plugin.manifest.id)
+        controller.refreshOrders(order_id)
+        self.assertFalse(controller.ui.track_order_cmd.isEnabled())
+
+        self.store.updatePartField(order_id, 'tracking_number', '000-Отправление 42/B')
+        controller.refreshOrders(order_id)
+        self.assertTrue(controller.ui.track_order_cmd.isEnabled())
+        with (patch('ElOrderProcessing.PluginDataStore.application', return_value=Mock(app_path='  ')),
+              patch.object(QMessageBox, 'warning') as warn,
+              patch('ElOrderProcessing.run_import_task') as task):
+            controller.ui.track_order_cmd.click()
+        warn.assert_called_once()
+        self.assertIn('browser path is empty', warn.call_args.args[2])
+        task.assert_not_called()
+        self.assertTrue(controller.ui.track_order_cmd.isEnabled())
+
+        with (patch('ElOrderProcessing.PluginDataStore.application', return_value=Mock(
+                    app_path='/Applications/Google Chrome.app')),
+              patch('ElOrderProcessing.run_import_task', side_effect=lambda owner, task, **options:
+                    task(None, None)),
+              patch('ElOrderProcessing.PluginRunner.track_shipment', return_value={
+                  'found': True, 'message': 'Found', 'tracking_url': card_url, 'delivery_id': card_url,
+              }) as track,
+              patch.object(QMessageBox, 'exec') as show_message):
+            controller.ui.track_order_cmd.click()
+            self.assertEqual(self.store.orders()[0]['delivery_id'], card_url)
+            self.assertEqual(self.partFields(controller)['delivery_id'].data(), card_url)
+            track.assert_called_once_with(plugin_manager.get.return_value, '000-Отправление 42/B',
+                                          cancel=None, on_event=None,
+                                          browser_path='/Applications/Google Chrome.app', delivery_id='')
+            controller.ui.track_order_cmd.click()
+            show_message.assert_not_called()
+        plugin_manager.get.assert_called_with(MAGNIT_TRACKING_PLUGIN_ID, expected_type=PLUGIN_TYPE_SHIPMENT_TRACKING)
+        self.assertEqual(track.call_count, 2)
+        track.assert_called_with(plugin_manager.get.return_value, '000-Отправление 42/B',
+                                 cancel=None, on_event=None, browser_path='/Applications/Google Chrome.app',
+                                 delivery_id=card_url)
+        self.assertTrue(controller.ui.track_order_cmd.isEnabled())
+        self.store.updatePartField(order_id, 'tracking_number', '000-Отправление 42/B')
+        self.assertEqual(self.store.orders()[0]['delivery_id'], card_url)
+        self.store.updatePartField(order_id, 'tracking_number', 'Другой номер')
+        self.assertEqual(self.store.orders()[0]['delivery_id'], '')
+
+    def test_delivery_service_editor_and_tracking_button(self):
+        """Always offer None and enable tracking only when both order fields are set."""
+        controller = self.controller()
+        order_id = self.store.create(self.market_id, 'STORE-ORDER-002')
+        controller.refreshOrders(order_id)
+        service_index = self.partFields(controller)['tracking_plugin_id']
+        editor = controller.partDelegate.createEditor(controller.ui, QStyleOptionViewItem(), service_index)
+        self.addCleanup(editor.deleteLater)
+        self.assertTrue(editor.autoFillBackground())
+        self.assertEqual(editor.count(), 1)
+        self.assertIsNone(editor.currentData())
+        self.assertFalse(controller.ui.track_order_cmd.isEnabled())
+
+        tracker = SimpleNamespace(enabled=True, manifest=SimpleNamespace(
+            id='example.tracker', name='Carrier', plugin_type=PLUGIN_TYPE_SHIPMENT_TRACKING))
+        importer = SimpleNamespace(enabled=True, manifest=SimpleNamespace(
+            id='example.import', name='Importer', plugin_type=PLUGIN_TYPE_IMPORT))
+        disabled = SimpleNamespace(enabled=False, manifest=SimpleNamespace(
+            id='example.disabled', name='Disabled', plugin_type=PLUGIN_TYPE_SHIPMENT_TRACKING))
+        plugin_manager = Mock()
+        plugin_manager.list_plugins.return_value = [tracker, importer, disabled]
+        plugin_manager.get.side_effect = PluginError('Tracker is unavailable')
+        controller.ui.projectImports = Mock(manager=plugin_manager)
+        self.store.updatePartField(order_id, 'tracking_number', 'AER016450800')
+        controller.refreshOrders(order_id)
+        self.assertFalse(controller.ui.track_order_cmd.isEnabled())
+        service_index = self.partFields(controller)['tracking_plugin_id']
+        editor = controller.partDelegate.createEditor(controller.ui, QStyleOptionViewItem(), service_index)
+        self.addCleanup(editor.deleteLater)
+        controller.partDelegate.setEditorData(editor, service_index)
+        self.assertEqual([editor.itemData(i) for i in range(editor.count())], [None, tracker.manifest.id])
+        self.assertIsNone(editor.currentData())
+        editor.setCurrentIndex(1)
+        controller.partDelegate.setModelData(editor, controller.orderedPartModel, service_index)
+        self.assertTrue(controller.ui.track_order_cmd.isEnabled())
+        self.assertEqual(self.store.orders()[0]['tracking_plugin_id'], tracker.manifest.id)
+        self.assertEqual(self.partFields(controller)['tracking_plugin_id'].data(), 'Carrier')
+        with self.assertLogs('ElOrderProcessing', level='DEBUG'), patch.object(QMessageBox, 'information') as show_message:
+            controller.ui.track_order_cmd.click()
+        show_message.assert_called_once()
+
+        self.store.updatePartField(order_id, 'tracking_plugin_id', None)
+        controller.refreshOrders(order_id)
+        self.assertFalse(controller.ui.track_order_cmd.isEnabled())
+
+    def test_migration_copies_tracking_plugin_from_saved_delivery_service(self):
+        """Keep tracking numbers and copy the previous service's assigned tracker."""
+        from ElData.ElDBScheme import DBScheme
+
+        with closing(sqlite3.connect(':memory:')) as conn:
+            conn.executescript("""
+                CREATE TABLE ENVIRONMENT(name TEXT PRIMARY KEY, value TEXT);
+                INSERT INTO ENVIRONMENT VALUES('db_version', '24');
+                CREATE TABLE markets(id INTEGER PRIMARY KEY, type TEXT, plugin_id TEXT);
+                INSERT INTO markets VALUES(1, 'delivery', 'example.tracker'), (2, 'delivery', NULL);
+                CREATE TABLE orders(id INTEGER PRIMARY KEY, tracking_number TEXT, delivery_market_id INTEGER);
+                INSERT INTO orders VALUES(1, 'AER016450800', 1), (2, 'ABC001234567', 2);
+            """)
+            scheme = DBScheme.using(conn)
+            _migrate_to_25(scheme)
+            self.assertEqual(conn.execute(
+                'SELECT tracking_number,tracking_plugin_id FROM orders ORDER BY id'
+            ).fetchall(), [('AER016450800', 'example.tracker'), ('ABC001234567', None)])
+            self.assertEqual(scheme.getDBVersion(), 25)
 
     def test_icon_delegate_ignores_events_after_attributes_are_cleared(self):
         """Keep late viewport notifications safe while Python collects an order controller.
@@ -441,7 +563,7 @@ class OrdersTests(unittest.TestCase):
         unchanged = next(item for item in self.store.orders() if item['id'] == order_id)
         self.assertEqual(json.loads(unchanged['part_data'])['icon'], path.name)
         self.assertEqual(set(self.partFields(controller)),
-                         {'type_id', 'order_quantity', 'tracking_number', 'order_description'})
+                         {'type_id', 'order_quantity', 'tracking_plugin_id', 'tracking_number', 'delivery_id', 'order_description'})
         controller.refreshOrders(order_id)
         self.assertEqual(self.partFields(controller)['icon'].data(), path.name)
 

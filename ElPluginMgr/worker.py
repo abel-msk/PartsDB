@@ -11,12 +11,12 @@ import importlib
 import json
 import traceback
 
-from ElPartsPluginApi import Plugin, PLUGIN_TYPE_IMPORT, PLUGIN_TYPES
+from ElPartsPluginApi import Plugin, PLUGIN_TYPE_IMPORT, PLUGIN_TYPE_SHIPMENT_TRACKING, PLUGIN_TYPES
 from ElPartsPluginApi.importers import PluginError, ProjectImporter
 from ElPartsPluginApi.importers.context import ImportContext
 from ElPartsPluginApi.importers.manifest import PluginManifest
 from ElPluginMgr.protocol import (PROTOCOL_VERSION, MAX_MESSAGE_BYTES, json_text,
-                                  project_to_dict, validate_formats)
+                                  project_to_dict, validate_formats, validate_tracking_result)
 
 
 def emit(event):
@@ -59,6 +59,28 @@ def main():
                 importer.context.progress(0, None, 'Reading project')
                 result = project_to_dict(importer.import_project(request['source_uri']))
                 importer.context.progress(1, 1, 'Project read')
+            elif request['action'] == 'track':
+                if actual_type != PLUGIN_TYPE_SHIPMENT_TRACKING:
+                    raise PluginError('Expected a shipment-tracking plugin')
+                track = getattr(importer, 'track_shipment', None)
+                if not callable(track):
+                    raise PluginError('Shipment-tracking plugin must implement track_shipment')
+                number = request.get('tracking_number')
+                if not isinstance(number, str) or not number.strip():
+                    raise PluginError('Enter a tracking number')
+                configure = getattr(importer, 'configure_tracking', None)
+                if callable(configure):
+                    browser_path = request.get('browser_path', '')
+                    if not isinstance(browser_path, str):
+                        raise PluginError('Invalid browser path')
+                    configure(browser_path=browser_path)
+                configure_delivery = getattr(importer, 'configure_delivery', None)
+                if callable(configure_delivery):
+                    delivery_id = request.get('delivery_id', '')
+                    if not isinstance(delivery_id, str):
+                        raise PluginError('Invalid delivery ID')
+                    configure_delivery(delivery_id=delivery_id)
+                result = validate_tracking_result(track(number))
             else:
                 raise PluginError('Unknown worker action')
         emit({'type': 'result', 'result': result, 'plugin_type': actual_type})

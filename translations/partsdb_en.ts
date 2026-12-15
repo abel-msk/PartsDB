@@ -478,6 +478,10 @@ p, li { white-space: pre-wrap; }
       <translation>Name</translation>
     </message>
     <message>
+      <source>None</source>
+      <translation>None</translation>
+    </message>
+    <message>
       <source>Order page URL</source>
       <translation>Order page URL</translation>
     </message>
@@ -516,6 +520,10 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Unknown shop type</source>
       <translation>Unknown shop type</translation>
+    </message>
+    <message>
+      <source>Use plugin</source>
+      <translation>Use plugin</translation>
     </message>
     <message>
       <source>Use {order_id} for the order number; {order_id:s/ //} removes spaces.</source>
@@ -610,6 +618,10 @@ p, li { white-space: pre-wrap; }
       <translation>Cannot save part icon</translation>
     </message>
     <message>
+      <source>Checking shipment...</source>
+      <translation>Checking shipment...</translation>
+    </message>
+    <message>
       <source>Complete order</source>
       <translation>Complete order</translation>
     </message>
@@ -638,6 +650,14 @@ p, li { white-space: pre-wrap; }
       <translation>Delivered</translation>
     </message>
     <message>
+      <source>Delivery ID</source>
+      <translation>Delivery ID</translation>
+    </message>
+    <message>
+      <source>Delivery service</source>
+      <translation>Delivery service</translation>
+    </message>
+    <message>
       <source>Description</source>
       <translation>Description</translation>
     </message>
@@ -660,6 +680,10 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>New order</source>
       <translation>New order</translation>
+    </message>
+    <message>
+      <source>None</source>
+      <translation>None</translation>
     </message>
     <message>
       <source>Order</source>
@@ -734,6 +758,10 @@ p, li { white-space: pre-wrap; }
       <translation>Status</translation>
     </message>
     <message>
+      <source>The browser path is empty. Set it in Settings → Plugins → Magnit Delivery → Application path.</source>
+      <translation>The browser path is empty. Set it in Settings → Plugins → Magnit Delivery → Application path.</translation>
+    </message>
+    <message>
       <source>The order is linked to a different catalog part.</source>
       <translation>The order is linked to a different catalog part.</translation>
     </message>
@@ -746,12 +774,24 @@ p, li { white-space: pre-wrap; }
       <translation>There are no active orders.</translation>
     </message>
     <message>
+      <source>This delivery service has no enabled tracking plugin.</source>
+      <translation>This delivery service has no enabled tracking plugin.</translation>
+    </message>
+    <message>
       <source>This part is already in stock. Continue creating an order?</source>
       <translation>This part is already in stock. Continue creating an order?</translation>
     </message>
     <message>
+      <source>Track delivery</source>
+      <translation>Track delivery</translation>
+    </message>
+    <message>
       <source>Tracking number</source>
       <translation>Tracking number</translation>
+    </message>
+    <message>
+      <source>Unavailable</source>
+      <translation>Unavailable</translation>
     </message>
     <message>
       <source>Value</source>

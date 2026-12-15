@@ -49,11 +49,18 @@ def inspect_wheel(filename):
 
 
 def python_executable(configured=None):
+    """Choose an external Python for plugin environments in the packaged app."""
     if configured:
         return str(Path(configured).expanduser())
     if not getattr(sys, 'frozen', False):
         return sys.executable
-    executable = shutil.which('python3')
+
+    # A Finder-launched app may receive only the system PATH.
+    search_path = os.environ.get('PATH', os.defpath)
+    if sys.platform == 'darwin':
+        search_path = os.pathsep.join((search_path, '/opt/homebrew/bin', '/usr/local/bin'))
+    python_version = f'python{sys.version_info.major}.{sys.version_info.minor}'
+    executable = shutil.which(python_version, path=search_path) or shutil.which('python3', path=search_path)
     if not executable:
         raise PluginError('Python 3.9+ is required to create plugin environments; install Python or configure plugins.python')
     return executable

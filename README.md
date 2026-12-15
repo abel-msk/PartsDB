@@ -80,7 +80,8 @@ existing orders. The database schema is **23**. See the
   [Rules and examples](docs/project-reservations.en.md).
 - **Plugin management.** Install and update from wheel, replace an importer for the same external system,
   enable/disable or remove it, and view its log. Plugins run in separate Python environments and processes.
-  The standalone application needs an installed Python 3.9+ to create plugin environments.
+  The standalone application needs an installed Python 3.9+ to create plugin environments. It prefers
+  the Python major and minor version used to build the app, so compiled wheel dependencies match.
 
 ### Basic types
 
@@ -184,16 +185,18 @@ all unit tests, or `./build.sh -tb` to test and then build. `./build.sh -a` runs
 the full pipeline: regenerate UI, run tests, then build. The build stops if any
 test fails.
 
-Plugin sources are in `ElPartsPluginSrc/kicad`.
+Plugin sources are in `ElPartsPluginSrc/kicad` and `ElPartsPluginSrc/magnit`.
 The SDK defines `project_import`, `parts_order` and `shipment_tracking` types.
 Each plugin declares its type in the manifest and `get_plugin_type()`; it is
 validated before use and stored in SQLite `PLUGINS`.
 
 
-Use `./build.sh -p` to build the KiCad plugin wheel in `dist/plugins/`, or
-`./build.sh -tp` to run all tests before building the plugin. The `-p` option
+Use `./build.sh -p` to build both plugin wheels offline. The KiCad wheel goes
+to `dist/plugins/` and the Magnit wheel to `dist/plugins/magnit/`.
+Use `./build.sh -tp` to run tests before building the plugins. The `-p` option
 is independent of application builds (`-b` and `-a`).
-Use `./build.sh -tpb` to test, clean test databases, then build the application and plugin.
+Use `./build.sh -tpb` to test, clean test databases, then build the application and both plugins.
+For Magnit installation dependencies, see the [shipment-tracking guide](docs/shipment-tracking-plugin.en.md#magnit).
 Building wheels requires pip and setuptools with `bdist_wheel` support (or the wheel package).
 Installation and project imports: [plugin guide](docs/plugins-ui.en.md).
 
@@ -314,6 +317,7 @@ after success or `--failed` after failure.
 - [Automatic and manual matching, search and ignored positions](docs/parts-matching.en.md).
 - [Step-by-step matching examples](docs/parts-matching-algorithm-examples.en.md).
 - [Plugin installation and Projects interface](docs/plugins-ui.en.md).
+- [Creating a shipment-tracking plugin](docs/shipment-tracking-plugin.en.md).
 - [Reservations and purchase requirements](docs/project-reservations.en.md).
 - [All database tables, reference data and import storage](docs/database-schema.en.md).
 - [Database migrations 1–18](docs/database-migrations.en.md).

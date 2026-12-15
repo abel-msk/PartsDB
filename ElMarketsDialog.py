@@ -7,7 +7,9 @@ from pathlib import Path
 
 import ElCommon
 from ElConstants import (CONFIG_BROWSER_PATH, CONFIG_BROWSER_PARAMS, DEFAULT_BROWSER_PARAMS,
-                         MARKET_TYPE_SHOP)
+                         MARKET_TYPE_SHOP, MARKET_TYPE_DELIVERY)
+from ElPartsPluginApi import PLUGIN_TYPE_PARTS_ORDER, PLUGIN_TYPE_SHIPMENT_TRACKING
+from ElPartsPluginApi.importers import PluginError
 from ElData.ElDBDataMarkets import MarketsDataStore
 from ElMarketsWnd import Ui_Dialog
 from ElTranslations import TranslatedDialogMixin, translate
@@ -35,6 +37,7 @@ class MarketsDialog(TranslatedDialogMixin, QDialog):
         """
         super().__init__(parent)
         self.store = MarketsDataStore(database)
+        self.plugin_manager = getattr(getattr(parent, "projectImports", None), "manager", None)
         self.config = config if config is not None else getattr(parent, 'config', None)
         self.ui = Ui_Dialog()
         self.ui.setupUi(self)
@@ -54,6 +57,7 @@ class MarketsDialog(TranslatedDialogMixin, QDialog):
         self.ui.remove_cmd.clicked.connect(self.removeMarket)
         self.ui.save_cmd.clicked.connect(self.saveMarket)
         self.ui.save_cmd.setAutoDefault(False)
+        self.ui.m_type.currentIndexChanged.connect(lambda: self.reloadPlugins())
         self.retranslate()
         logger.debug('Opening markets dialog')
         self.reloadMarkets()
@@ -63,7 +67,30 @@ class MarketsDialog(TranslatedDialogMixin, QDialog):
 
         @return [None] Apply the active language.
         """
+        selected_plugin = self.ui.plugin_select.currentData()
         marketsDialogTexts(self)
+        self.reloadPlugins(selected_plugin)
+
+    def reloadPlugins(self, selected_plugin=None):
+        """Show enabled plugins for the current market type.
+
+        @param selected_plugin [str, None] Manifest ID to restore if available.
+        """
+        selector = self.ui.plugin_select
+        selector.clear()
+        selector.addItem(translate('MarketsDialog', 'None'), None)
+        plugin_type = (PLUGIN_TYPE_SHIPMENT_TRACKING if self.ui.m_type.currentData() == MARKET_TYPE_DELIVERY
+                       else PLUGIN_TYPE_PARTS_ORDER)
+        try:
+            plugins = self.plugin_manager.list_plugins() if self.plugin_manager is not None else []
+        except (PluginError, OSError):
+            logger.exception('Could not load market plugins')
+            plugins = []
+        for plugin in plugins:
+            if plugin.enabled and plugin.manifest.plugin_type == plugin_type:
+                selector.addItem(plugin.manifest.name, plugin.manifest.id)
+        selector.setCurrentIndex(max(0, selector.findData(selected_plugin)))
+        logger.debug('Market plugins loaded: type=%s count=%s', plugin_type, selector.count() - 1)
 
     def reloadMarkets(self, selected_id=None):
         """Reload persisted shops and restore selection by hidden ID.
@@ -71,7 +98,7 @@ class MarketsDialog(TranslatedDialogMixin, QDialog):
         @param selected_id [int, None] Preferred shop; None selects the first row.
         @return [None] Clear fields if no shops remain.
         """
-        rows = self.store.markets()
+        rows = self.store.markets(include_plugins=True)
         self.model.clear()
         selected_row = 0
         for row, record in enumerate(rows):
@@ -98,6 +125,7 @@ class MarketsDialog(TranslatedDialogMixin, QDialog):
         self.ui.m_url.setText(record[2] if record else '')
         self.ui.m_descr.setPlainText(record[3] if record else '')
         self.ui.m_type.setCurrentIndex(max(0, self.ui.m_type.findData(record[4] if record else MARKET_TYPE_SHOP)))
+        self.reloadPlugins(record[6] if record else None)
         self.ui.m_order_url.setText(record[5] if record else '')
         self.ui.save_cmd.setEnabled(True)
         self.ui.remove_cmd.setEnabled(record is not None)
@@ -133,7 +161,7 @@ class MarketsDialog(TranslatedDialogMixin, QDialog):
         try:
             saved_id = self.store.save(market_id, self.ui.m_name.text(), self.ui.m_url.text(),
                                        self.ui.m_descr.toPlainText(), self.ui.m_type.currentData(),
-                                       self.ui.m_order_url.text())
+                                       self.ui.m_order_url.text(), self.ui.plugin_select.currentData())
             self.reloadMarkets(saved_id)
         except Exception as exc:
             logger.exception('Cannot persist market from dialog: id=%s', market_id)

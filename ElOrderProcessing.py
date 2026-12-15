@@ -8,14 +8,20 @@ from PyQt6.QtCore import QObject, Qt, QProcess, QSignalBlocker, pyqtSignal, QMod
 
 import ElCommon
 from ElData.ElDBDataOrders import OrdersDataStore
+from ElData.ElDBDataPlagins import PluginDataStore
 from ElData.ElDBDataUnits import UnitsDataStore
 from ElData import ElDBDataParts, ElDBDataProj
 from ElCommonUI import PropertyValueDelegate, SiUnitComboBox, partTextTooltip
 from ElDefaultIcons import DefaultPartIcons
+from ElImportTask import run_import_task
+from ElPluginMgr.runner import PluginRunner
+from ElPartsPluginApi import PLUGIN_TYPE_SHIPMENT_TRACKING
+from ElPartsPluginApi.importers import ImportCancelled, PluginError
 from ElOrderDialog import LinkOrderDialog, ManualOrderDialog, OrderDialog
 from ElConstants import (ORDER_TABLE_COLUMNS, ORDER_PROJECT_PART_FIELDS, CONFIG_BROWSER_PATH,
                          CONFIG_BROWSER_PARAMS, DEFAULT_BROWSER_PARAMS, ORDER_QUANTITY_MAX,
-                         ORDER_STATUS_IN_PROGRESS, ORDER_STATUS_COLORS, ORDER_SORT_ROLE)
+                         ORDER_STATUS_IN_PROGRESS, ORDER_STATUS_COLORS, ORDER_SORT_ROLE,
+                         MAGNIT_TRACKING_PLUGIN_ID, MAGNIT_TRACKING_RUNNER_TIMEOUT)
 from ElBrowserLaunch import browserCommand, browserCommandText
 from ElTranslations import translate, defaultHeaderText
 from ElTableLayout import SimpleTableLayout
@@ -23,7 +29,8 @@ from ElWindowTexts import (orderHeaders,
                            orderStatusText, projectImportDateText, orderOpenErrorText, orderWindowTexts,
                            orderPropertyHeaders, orderSectionText, iconDropErrorText,
                            orderedProjectPartHeaders, orderQuantityText, orderErrorText, orderCompletionTexts,
-                           orderStockWarningTexts, orderTrackingNumberText, orderDescriptionText, linkOrderText)
+                           orderStockWarningTexts, orderTrackingNumberText, orderDescriptionText, linkOrderText,
+                           orderDeliveryServiceText, orderDeliveryIdText, orderTrackingTexts, trackingBrowserPathWarningText)
 
 logger = ElCommon.setLogger(__name__)
 
@@ -89,6 +96,17 @@ class OrderPartDelegate(PropertyValueDelegate):
         header, field = index.siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
         if self.controller.historySelected:
             return QLineEdit(parent)
+        if field == 'tracking_plugin_id':
+            editor = QComboBox(parent)
+            editor.setAutoFillBackground(True)
+            editor.addItem(orderTrackingTexts()[1], None)
+            for plugin in self.controller.trackingPlugins():
+                editor.addItem(plugin.manifest.name, plugin.manifest.id)
+            order = self.controller.selectedOrder
+            plugin_id = order.get('tracking_plugin_id')
+            if plugin_id and editor.findData(plugin_id) < 0:
+                editor.addItem(self.controller.trackingServiceText(order), plugin_id)
+            return editor
         if field == 'type_id':
             editor = QComboBox(parent)
             for type_id, path in ElDBDataParts.sectionPaths(self.controller.factory).items():
@@ -119,7 +137,10 @@ class OrderPartDelegate(PropertyValueDelegate):
             marker = UnitsDataStore.displayMarker(value, editor.translations, 'en')
             editor.setCurrentIndex(editor.findData(marker))
         elif isinstance(editor, QComboBox):
-            editor.setCurrentIndex(editor.findData(self.controller.selectedPartData.get('type_id')))
+            _, field = index.siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
+            value = (self.controller.selectedOrder.get('tracking_plugin_id') if field == 'tracking_plugin_id'
+                     else self.controller.selectedPartData.get('type_id'))
+            editor.setCurrentIndex(max(0, editor.findData(value)))
         else:
             super().setEditorData(editor, index)
 
@@ -212,6 +233,8 @@ class OrderProcessing(QObject):
         window.order_part_cmd.clicked.connect(self.startOrder)
         window.create_order_cmd.clicked.connect(self.startManualOrder)
         window.view_order_cmd.clicked.connect(self.openOrder)
+        window.track_order_cmd.clicked.connect(self.trackOrder)
+        window.track_order_cmd.setEnabled(False)
         self.selectedPartData = {}
         self.orderedPartModel = OrderPartModel(self)
         details = window.ordered_detail_tbl
@@ -509,10 +532,107 @@ class OrderProcessing(QObject):
             other.clearSelection()
             other.setCurrentIndex(other.model().index(-1, -1))
         self.ui.view_order_cmd.setEnabled(order is not None)
+        self.updateTrackingButton()
         self.ui.order_complete_cmd.setEnabled(bool(order and order['status'] == ORDER_STATUS_IN_PROGRESS))
         self.showOrderedPart(order)
         self.showOrderProjects(order)
         logger.debug('Order selected: id=%s history=%s', order['id'] if order else None, self.historySelected)
+
+    def trackingPlugins(self, *, enabled_only=True):
+        """List installed shipment trackers from the active plugin manager.
+
+        @param enabled_only [bool] Only include trackers available for selection.
+        @return [list] Installed shipment trackers in registry order.
+        """
+        manager = getattr(getattr(self.ui, 'projectImports', None), 'manager', None)
+        try:
+            plugins = manager.list_plugins() if manager is not None else []
+        except (PluginError, OSError):
+            logger.exception('Could not load shipment tracking plugins')
+            return []
+        return [plugin for plugin in plugins if plugin.manifest.plugin_type == PLUGIN_TYPE_SHIPMENT_TRACKING
+                and (plugin.enabled or not enabled_only)]
+
+    def trackingServiceText(self, order):
+        """Show the selected plugin name without exposing the internal ID.
+
+        @param order [dict] Selected order.
+        @return [str] Plugin name or an unassigned or unavailable caption.
+        """
+        plugin_id = order.get('tracking_plugin_id')
+        if not plugin_id:
+            return orderTrackingTexts()[1]
+        return next((plugin.manifest.name for plugin in self.trackingPlugins(enabled_only=False)
+                     if plugin.manifest.id == plugin_id), orderTrackingTexts()[3])
+
+    def updateTrackingButton(self):
+        """Enable tracking when the selected order has a number and a delivery plugin."""
+        order = self.selectedOrder
+        self.ui.track_order_cmd.setEnabled(bool(order and order.get('tracking_plugin_id')
+                                               and order['tracking_number'].strip()))
+
+    def trackOrder(self):
+        """Pass the selected order's tracking number to its selected tracking plugin."""
+        order = self.selectedOrder
+        if not order or not order.get('tracking_plugin_id') or not order['tracking_number'].strip():
+            self.updateTrackingButton()
+            logger.debug('Shipment lookup skipped: missing delivery plugin or tracking number')
+            return
+        plugin_id = order['tracking_plugin_id']
+        title, _, unavailable, _ = orderTrackingTexts()
+        manager = getattr(getattr(self.ui, 'projectImports', None), 'manager', None)
+        try:
+            plugin = manager.get(plugin_id, expected_type=PLUGIN_TYPE_SHIPMENT_TRACKING) if manager else None
+        except (PluginError, OSError):
+            logger.debug('Tracking plugin unavailable: order=%s plugin=%s', order['id'], plugin_id, exc_info=True)
+            plugin = None
+        if plugin is None:
+            QMessageBox.information(self.ui, title, unavailable)
+            return
+        store = self.ordersStore
+        logger.debug('Starting shipment lookup: order=%s plugin=%s cached=%s',
+                     order['id'], plugin.manifest.id, bool(order['delivery_id']))
+        self.ui.track_order_cmd.setEnabled(False)
+        try:
+            settings = PluginDataStore(self.factory.scheme).application(plugin.manifest.id)
+            browser_path = settings.app_path.strip() if settings else ''
+            if plugin_id == MAGNIT_TRACKING_PLUGIN_ID and not browser_path:
+                logger.debug('Shipment lookup skipped: browser path empty for plugin=%s', plugin_id)
+                QMessageBox.warning(self.ui, title, trackingBrowserPathWarningText())
+                return
+            logger.debug('Shipment browser configured: plugin=%s custom=%s', plugin.manifest.id, bool(browser_path))
+            runner = (PluginRunner(timeout=MAGNIT_TRACKING_RUNNER_TIMEOUT)
+                      if plugin_id == MAGNIT_TRACKING_PLUGIN_ID else PluginRunner())
+            result = run_import_task(
+                self.ui, lambda cancel, emit: runner.track_shipment(
+                    plugin, order['tracking_number'], cancel=cancel, on_event=emit,
+                    browser_path=browser_path, delivery_id=order['delivery_id'],
+                ), tracking=True,
+            )
+            delivery_id = result.get('delivery_id')
+            if delivery_id and delivery_id != order['delivery_id'] and self.ordersStore is store:
+                if store.rememberDelivery(order, delivery_id):
+                    self.refreshOrders()
+            logger.debug('Shipment lookup completed: order=%s found=%s', order['id'], result['found'])
+            if delivery_id:
+                return
+            message = QMessageBox(self.ui)
+            message.setWindowTitle(title)
+            message.setTextFormat(Qt.TextFormat.PlainText)
+            message.setText(result['message'])
+            message.exec()
+        except ImportCancelled:
+            logger.debug('Shipment lookup cancelled: order=%s', order['id'])
+        except Exception as exc:
+            logger.exception('Shipment lookup failed: order=%s', order['id'])
+            message = QMessageBox(self.ui)
+            message.setIcon(QMessageBox.Icon.Warning)
+            message.setWindowTitle(title)
+            message.setTextFormat(Qt.TextFormat.PlainText)
+            message.setText(str(exc))
+            message.exec()
+        finally:
+            self.updateTrackingButton()
 
     def completeOrder(self):
         """Ask whether the active order was delivered or revoked, then commit the chosen outcome.
@@ -629,7 +749,10 @@ class OrderProcessing(QObject):
             section = ElDBDataParts.sectionPaths(self.factory).get(type_id, '')
             fields = [(None, 'type_id', orderSectionText(), section),
                       (None, 'order_quantity', orderQuantityText(), order['quantity']),
+                      (None, 'tracking_plugin_id', orderDeliveryServiceText(),
+                       self.trackingServiceText(order)),
                       (None, 'tracking_number', orderTrackingNumberText(), order['tracking_number']),
+                      (None, 'delivery_id', orderDeliveryIdText(), order['delivery_id']),
                       (None, 'order_description', orderDescriptionText(detail=True), order['description'])]
             if type_id is not None:
                 fields.extend((header, header['field_name'], defaultHeaderText(header, header['field_name']),
@@ -693,8 +816,13 @@ class OrderProcessing(QObject):
             item.setText(orderSectionText() if field == 'type_id' else
                          orderQuantityText() if field == 'order_quantity' else
                          orderTrackingNumberText() if field == 'tracking_number' else
+                         orderDeliveryServiceText() if field == 'tracking_plugin_id' else
+                         orderDeliveryIdText() if field == 'delivery_id' else
                          orderDescriptionText(detail=True) if field == 'order_description' else
                          defaultHeaderText(header, field))
+            if field == 'tracking_plugin_id':
+                self.orderedPartModel.item(row, 1).setData(
+                    self.trackingServiceText(self.selectedOrder), Qt.ItemDataRole.DisplayRole)
 
     def setDroppedPartIcon(self, index, image):
         """Save an external image for the original order/part represented by the icon cell.

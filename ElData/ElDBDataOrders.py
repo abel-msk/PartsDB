@@ -94,15 +94,18 @@ class OrdersDataStore:
         """Validate and save one editable order detail.
 
         @param order_id [int] Existing order.
-        @param field [str] Catalog property, order_quantity, tracking_number or order_description.
+        @param field [str] Catalog property or one of order_quantity, tracking_number, order_description and tracking_plugin_id.
         @param value [object] New editor value.
         @return [None] Persist only in the order snapshot, preserving catalog stock data.
         """
         from .ElDBDataParts import catalogFieldValue
         if field == 'order_quantity':
             value = self.validateQuantity(value)
-        elif field in ('tracking_number', 'order_description'):
+        elif field in ('tracking_number', 'order_description', 'delivery_id'):
             value = '' if value is None else str(value).strip()
+        elif field == 'tracking_plugin_id':
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                raise ValueError('Select a delivery service')
         elif field == 'type_id':
             if isinstance(value, bool) or not str(value).strip().isdigit():
                 raise ValueError('Select a catalog section')
@@ -110,6 +113,15 @@ class OrdersDataStore:
         else:
             value = catalogFieldValue(field, value)
         self.scheme.updateOrderPart(order_id, field, value)
+
+    def rememberDelivery(self, order, delivery_id):
+        """Save the card URL returned by the tracker for an unchanged order.
+
+        @param order [dict] Snapshot used for the lookup.
+        @param delivery_id [str] Validated URL returned by the plugin.
+        @return [bool] Whether the order still matched and the URL was saved.
+        """
+        return self.scheme.rememberOrderDelivery(order, delivery_id)
 
     def setPartIcon(self, order_id, icon):
         """Persist a dropped icon for a selected order's associated part.

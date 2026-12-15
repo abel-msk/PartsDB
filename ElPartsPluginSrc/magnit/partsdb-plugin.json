@@ -1,0 +1,13 @@
+{
+  "id": "org.partsdb.magnit",
+  "name": "Magnit Delivery",
+  "version": "0.1.4",
+  "api_version": 1,
+  "description": "Look up a tracking number in the Magnit C2C order list",
+  "author": "PartsDB",
+  "system_id": "magnit-c2c",
+  "system_name": "Magnit C2C",
+  "capabilities": ["shipment_tracking"],
+  "entry_point": "partsdb_magnit.plugin:MagnitTracker",
+  "plugin_type": "shipment_tracking"
+}

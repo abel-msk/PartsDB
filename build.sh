@@ -4,7 +4,7 @@
 #   -u   regenerate UI and Qt resources (updateui.sh)
 #   -t   run all unit tests recursively under tests/
 #   -b   build the application with PyInstaller (dist/ElPartsDB)
-#   -p   build the KiCad plugin wheel (dist/plugins/)
+#   -p   build the KiCad and Magnit plugin wheels (dist/plugins/)
 #   -a   regenerate UI, run tests, and build
 #   -h   help
 # Options can be combined: ./build.sh -tb runs tests then builds; -a runs the full pipeline.
@@ -16,7 +16,7 @@ usage() {
     echo "  -u   regenerate UI and Qt resources (updateui.sh)"
     echo "  -t   run all unit tests"
     echo "  -b   build the application (PyInstaller)"
-    echo "  -p   build the KiCad plugin wheel (dist/plugins/)"
+    echo "  -p   build the KiCad and Magnit plugin wheels (dist/plugins/)"
     echo "  -a   regenerate UI, run tests, then build"
     echo "  -h   show this help"
     echo "With -t, tests run before either build; builds start only if all tests pass."
@@ -87,11 +87,17 @@ if [ $RUN_BUILD -eq 1 ]; then
     "$PYTHON" -m PyInstaller  -F --onefile --windowed  -y  --clean --name="ElPartsDB" --icon="icons/ElPartsCatalog.icns" --add-data="translations:translations" --add-data="ElPartsPluginApi:ElPartsPluginApi" --add-data="ElPluginMgr:ElPluginMgr" main.py || exit $?
 fi
 
-if [ $RUN_PLUGIN -eq 1 ]; then
-    echo "=== Build KiCad plugin ==="
+build_plugin() {
+    local name="$1" source="$2" output="$3"
+    echo "=== Build $name plugin ==="
     # Build from local sources using the existing environment, without network access.
     "$PYTHON" -m pip wheel --no-deps --no-build-isolation --no-index --no-cache-dir \
-        --wheel-dir "$PWD/dist/plugins" ./ElPartsPluginSrc/kicad || exit $?
+        --wheel-dir "$output" "$source"
+}
+
+if [ $RUN_PLUGIN -eq 1 ]; then
+    build_plugin KiCad ./ElPartsPluginSrc/kicad "$PWD/dist/plugins" || exit $?
+    build_plugin Magnit ./ElPartsPluginSrc/magnit "$PWD/dist/plugins/magnit" || exit $?
 fi
 
 #pyinstaller --windowed --name="Hello World" --iconpwd="Hello World.icns" --add-data="icons/hand.png:icons" --add-data="icons/lightning.png:icons" app.py

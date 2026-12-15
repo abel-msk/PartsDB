@@ -506,7 +506,8 @@ MARKETS_TABLE_SQL = """CREATE TABLE IF NOT EXISTS markets (
     url TEXT NOT NULL DEFAULT '',
     description TEXT NOT NULL DEFAULT '',
     type TEXT NOT NULL DEFAULT 'shop',
-    order_url TEXT NOT NULL DEFAULT ''
+    order_url TEXT NOT NULL DEFAULT '',
+    plugin_id TEXT
 );"""
 
 ORDERS_TABLE_SQL = """CREATE TABLE IF NOT EXISTS orders (
@@ -520,13 +521,16 @@ ORDERS_TABLE_SQL = """CREATE TABLE IF NOT EXISTS orders (
     part_data TEXT NOT NULL DEFAULT '{}',
     quantity INTEGER NOT NULL DEFAULT 1 CHECK(typeof(quantity)='integer' AND quantity>0),
     tracking_number TEXT NOT NULL DEFAULT '',
+    delivery_market_id INTEGER REFERENCES markets(id) ON DELETE SET NULL,
+    tracking_plugin_id TEXT,
+    delivery_id TEXT NOT NULL DEFAULT '',
     description TEXT NOT NULL DEFAULT ''
 );"""
 
 # Current DB structure version, stored in ENVIRONMENT under ENV_DB_VERSION.
 # On every scheme change: bump DB_VERSION and add a step for the new number to MIGRATIONS
 # (see the end of this class section). Steps run one by one from the DB's version up to DB_VERSION.
-DB_VERSION = 23
+DB_VERSION = 26
 BASE_DB_VERSION = 1  # Version of a DB that has no ENV_DB_VERSION row (made before versioning)
 
 ENV_DB_VERSION = "db_version"
@@ -1645,10 +1649,10 @@ class DBScheme:
         @return [list[dict]] Orders in reverse creation order, including internal IDs.
         """
         rows = self.db.select_all('SELECT id,market_id,market_name,order_number,status,created_at,part_id,part_data,'
-                                  'quantity,tracking_number,description '
+                                  'quantity,tracking_number,description,tracking_plugin_id,delivery_id '
                                   'FROM orders ORDER BY created_at DESC,id DESC;')
         fields = ('id', 'market_id', 'market_name', 'order_number', 'status', 'created_at', 'part_id',
-                  'part_data', 'quantity', 'tracking_number', 'description')
+                  'part_data', 'quantity', 'tracking_number', 'description', 'tracking_plugin_id', 'delivery_id')
         logger.debug('Loaded orders: count=%s', len(rows))
         return [dict(zip(fields, row)) for row in rows]
 
@@ -1758,11 +1762,11 @@ class DBScheme:
         """Persist one order-specific property without changing the catalog or project provenance.
 
         @param order_id [int] Existing order.
-        @param field [str] Catalog field, order_quantity, tracking_number or order_description.
-        @param value [object] Validated catalog value, positive quantity or tracking number text.
+        @param field [str] Catalog field or one of order_quantity, tracking_number, order_description and tracking_plugin_id.
+        @param value [object] Validated catalog value, order metadata or optional plugin manifest ID.
         @return [None] Commit the edited field atomically, rejecting removed orders.
         """
-        if field not in ELEMENT_FLD_NAMES[1:] and field not in ('order_quantity', 'tracking_number', 'order_description'):
+        if field not in ELEMENT_FLD_NAMES[1:] and field not in ('order_quantity', 'tracking_number', 'order_description', 'tracking_plugin_id', 'delivery_id'):
             raise ValueError('Unknown order part field')
         logger.debug('Updating order part: order=%s field=%s', order_id, field)
         try:
@@ -1776,7 +1780,13 @@ class DBScheme:
                 if field == 'order_quantity':
                     self.db.execute('UPDATE orders SET quantity=? WHERE id=?', (value, order_id))
                 elif field == 'tracking_number':
-                    self.db.execute('UPDATE orders SET tracking_number=? WHERE id=?', (value, order_id))
+                    self.db.execute("UPDATE orders SET delivery_id=CASE WHEN tracking_number IS ? "
+                                    "THEN delivery_id ELSE '' END,tracking_number=? WHERE id=?", (value, value, order_id))
+                elif field == 'tracking_plugin_id':
+                    self.db.execute("UPDATE orders SET delivery_id=CASE WHEN tracking_plugin_id IS ? "
+                                    "THEN delivery_id ELSE '' END,tracking_plugin_id=? WHERE id=?", (value, value, order_id))
+                elif field == 'delivery_id':
+                    self.db.execute('UPDATE orders SET delivery_id=? WHERE id=?', (value, order_id))
                 elif field == 'order_description':
                     self.db.execute('UPDATE orders SET description=? WHERE id=?', (value, order_id))
                 else:
@@ -1799,6 +1809,23 @@ class DBScheme:
             logger.exception('Could not update order part: order=%s field=%s', order_id, field)
             raise
         logger.debug('Order part updated: order=%s field=%s', order_id, field)
+
+    def rememberOrderDelivery(self, order, delivery_id):
+        """Store a lookup result while the order still matches the scanned snapshot.
+
+        @param order [dict] Order snapshot captured before launching the tracker.
+        @param delivery_id [str] Validated delivery card URL.
+        @return [bool] Whether the cached ID was saved.
+        """
+        with self.db.transaction(require_idle=True, immediate=True):
+            cursor = self.db.execute(
+                'UPDATE orders SET delivery_id=? WHERE id=? AND tracking_plugin_id IS ? '
+                'AND tracking_number=? AND delivery_id=?',
+                (delivery_id, order['id'], order['tracking_plugin_id'], order['tracking_number'], order['delivery_id']),
+            )
+            saved = cursor.rowcount == 1
+        logger.debug('Remembered delivery lookup: order=%s saved=%s', order['id'], saved)
+        return saved
 
     def finishOrder(self, expected, delivered, values):
         """Atomically close an active order and optionally credit its part to catalog stock once.
@@ -1855,17 +1882,19 @@ class DBScheme:
         return self.db.execute('SELECT o.order_number,m.order_url FROM orders o '
                                'JOIN markets m ON m.id=o.market_id WHERE o.id=?', (order_id,)).fetchone()
 
-    def loadMarkets(self):
+    def loadMarkets(self, include_plugins=False):
         """Read all shops for the editor.
 
-        @return [list[tuple]] Rows of id, name, url, description, type and order_url ordered by name and ID.
+        @param include_plugins [bool] Append the optional plugin ID.
+        @return [list[tuple]] Shop records ordered by name and ID.
         """
-        rows = self.db.select_all("SELECT id,name,url,description,COALESCE(NULLIF(type,''),'shop'),order_url "
-                                  "FROM markets ORDER BY name COLLATE NOCASE,id;")
+        plugin_column = ",plugin_id" if include_plugins else ""
+        rows = self.db.select_all("SELECT id,name,url,description,COALESCE(NULLIF(type,''),'shop'),order_url"
+                                  + plugin_column + " FROM markets ORDER BY name COLLATE NOCASE,id;")
         logger.debug('Loaded markets: count=%s', len(rows))
         return rows
 
-    def saveMarket(self, market_id, name, url, description, market_type, order_url):
+    def saveMarket(self, market_id, name, url, description, market_type, order_url, plugin_id=None):
         """Insert or update one shop atomically.
 
         @param market_id [int, None] Existing ID; None inserts a new shop.
@@ -1874,18 +1903,19 @@ class DBScheme:
         @param description [str] Plain text description.
         @param market_type [str] Shop or delivery category key.
         @param order_url [str] Order page URL template.
+        @param plugin_id [str, None] Optional installed plugin manifest ID.
         @return [int] Persisted ID; missing update targets raise ValueError.
         """
         logger.debug('Saving market: id=%s name=%s', market_id, name)
         try:
             with self.db.transaction(require_idle=True, immediate=True):
                 if market_id is None:
-                    cursor = self.db.execute('INSERT INTO markets(name,url,description,type,order_url) VALUES(?,?,?,?,?)',
-                                             (name, url, description, market_type, order_url))
+                    cursor = self.db.execute('INSERT INTO markets(name,url,description,type,order_url,plugin_id) VALUES(?,?,?,?,?,?)',
+                                             (name, url, description, market_type, order_url, plugin_id))
                     market_id = cursor.lastrowid
                 else:
-                    cursor = self.db.execute('UPDATE markets SET name=?,url=?,description=?,type=?,order_url=? WHERE id=?',
-                                             (name, url, description, market_type, order_url, market_id))
+                    cursor = self.db.execute('UPDATE markets SET name=?,url=?,description=?,type=?,order_url=?,plugin_id=? WHERE id=?',
+                                             (name, url, description, market_type, order_url, plugin_id, market_id))
                     if cursor.rowcount != 1:
                         raise ValueError('Market no longer exists')
         except Exception:
@@ -2007,9 +2037,18 @@ class DBScheme:
         """Delete a PLUGINS metadata row by string ID; keep projects and do not commit."""
         self.db.execute('DELETE FROM PLUGINS WHERE id=?', (plugin_id,))
 
-    def switchProjectPlugin(self, old_id: str, new_id: str):
-        """Switch linked projects between string plugin IDs and require reload; no commit."""
+    def switchPluginReferences(self, old_id: str, new_id: str):
+        """Reassign project and directory links within the caller's transaction.
+
+        @param old_id [str] Replaced manifest ID.
+        @param new_id [str] Replacement manifest ID.
+        """
         self.db.execute('UPDATE PROJECTS SET plugin_id=?,needs_reload=1 WHERE plugin_id=?', (new_id, old_id))
+        if 'plugin_id' in {row[1] for row in self.db.table_info('markets')}:
+            self.db.execute('UPDATE markets SET plugin_id=? WHERE plugin_id=?', (new_id, old_id))
+        if 'tracking_plugin_id' in {row[1] for row in self.db.table_info('orders')}:
+            self.db.execute('UPDATE orders SET tracking_plugin_id=? WHERE tracking_plugin_id=?', (new_id, old_id))
+
 
     def syncPluginMetadata(self, records: list):
         """Sync validated metadata dicts in the caller's transaction and flag changed installs."""
@@ -2721,6 +2760,55 @@ def _migrate_to_23(scheme):
     logger.debug('Order description migration complete')
 
 
+def _migrate_to_24(scheme):
+    """Add the optional plugin and carrier links. @param scheme [DBScheme] Version 23 database."""
+    logger.debug('Starting shipment tracking migration')
+    try:
+        with scheme.db.transaction(require_idle=True, immediate=True):
+            if 'plugin_id' not in {row[1] for row in scheme.db.table_info('markets')}:
+                scheme.db.execute('ALTER TABLE markets ADD COLUMN plugin_id TEXT')
+            if 'delivery_market_id' not in {row[1] for row in scheme.db.table_info('orders')}:
+                scheme.db.execute('ALTER TABLE orders ADD COLUMN delivery_market_id INTEGER '
+                                  'REFERENCES markets(id) ON DELETE SET NULL')
+            scheme.db.execute("UPDATE ENVIRONMENT SET value='24' WHERE name=?", (ENV_DB_VERSION,))
+    except Exception:
+        logger.exception('Shipment tracking migration failed')
+        raise
+    logger.debug('Shipment tracking migration complete')
+
+
+def _migrate_to_25(scheme):
+    """Store the tracker directly on orders. @param scheme [DBScheme] Version 24 database."""
+    from ElConstants import MARKET_TYPE_DELIVERY
+    logger.debug('Starting direct shipment plugin migration')
+    try:
+        with scheme.db.transaction(require_idle=True, immediate=True):
+            if 'tracking_plugin_id' not in {row[1] for row in scheme.db.table_info('orders')}:
+                scheme.db.execute('ALTER TABLE orders ADD COLUMN tracking_plugin_id TEXT')
+                scheme.db.execute("UPDATE orders SET tracking_plugin_id=(SELECT NULLIF(markets.plugin_id, '') "
+                                  'FROM markets WHERE markets.id=orders.delivery_market_id AND markets.type=?) '
+                                  'WHERE delivery_market_id IS NOT NULL', (MARKET_TYPE_DELIVERY,))
+            scheme.db.execute("UPDATE ENVIRONMENT SET value='25' WHERE name=?", (ENV_DB_VERSION,))
+    except Exception:
+        logger.exception('Direct shipment plugin migration failed')
+        raise
+    logger.debug('Direct shipment plugin migration complete')
+
+
+def _migrate_to_26(scheme):
+    """Add the optional delivery card ID. @param scheme [DBScheme] Version 25 database."""
+    logger.debug('Starting delivery ID migration')
+    try:
+        with scheme.db.transaction(require_idle=True, immediate=True):
+            if 'delivery_id' not in {row[1] for row in scheme.db.table_info('orders')}:
+                scheme.db.execute("ALTER TABLE orders ADD COLUMN delivery_id TEXT NOT NULL DEFAULT ''")
+            scheme.db.execute("UPDATE ENVIRONMENT SET value='26' WHERE name=?", (ENV_DB_VERSION,))
+    except Exception:
+        logger.exception('Delivery ID migration failed')
+        raise
+    logger.debug('Delivery ID migration complete')
+
+
 MIGRATIONS = {
     2: _migrate_to_2,
     3: _migrate_to_3,
@@ -2744,6 +2832,9 @@ MIGRATIONS = {
     21: _migrate_to_21,
     22: _migrate_to_22,
     23: _migrate_to_23,
+    24: _migrate_to_24,
+    25: _migrate_to_25,
+    26: _migrate_to_26,
 }
 
 

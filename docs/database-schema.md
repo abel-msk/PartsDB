@@ -699,6 +699,7 @@ PROJECTS.last_imported_at обновляется при каждом успеш�
 | `description` | TEXT NOT NULL DEFAULT '' | Текстовое описание. |
 | `type` | TEXT NOT NULL DEFAULT 'shop' | shop — магазин, delivery — доставка; пустое значение отображается как shop. |
 | `order_url` | TEXT NOT NULL DEFAULT '' | Шаблон URL заказа с переменной `{order_id}` и модификаторами. |
+| `plugin_id` | TEXT, NULL по умолчанию | ID назначенного плагина. Добавлено в схеме 24. |
 
 Редактор открывается через **Настройки → Магазины...**. Выбор имени загружает
 сохранённые поля. **Добавить магазин** снимает выделение и очищает поля для
@@ -730,6 +731,9 @@ PROJECTS.last_imported_at обновляется при каждом успеш�
 | `part_data` | TEXT NOT NULL DEFAULT '{}' | JSON-снимок свойств детали, включая `type_id` и исходные позиции закупки. |
 | `quantity` | INTEGER NOT NULL DEFAULT 1, CHECK(typeof(quantity)='integer' AND quantity>0) | Общее количество деталей в заказе. |
 | `tracking_number` | TEXT NOT NULL DEFAULT '' | Необязательный номер отслеживания отправления. После миграции 21 → 22 у существующих заказов поле пустое. |
+| `delivery_market_id` | INTEGER, FK → markets.id, ON DELETE SET NULL | Прежняя связь со справочником службы доставки. |
+| `tracking_plugin_id` | TEXT, NULL по умолчанию | ID плагина отслеживания, выбранного в заказе. Добавлено в схеме 25. |
+| `delivery_id` | TEXT NOT NULL DEFAULT '' | URL карточки доставки. Добавлено в схеме 26. |
 | `description` | TEXT NOT NULL DEFAULT '' | Необязательное описание заказа. Хранится отдельно от описания детали. Добавлено в схеме 23. |
 
 **Новый заказ** (`order_part_cmd`) предлагает магазин, номер заказа и количество

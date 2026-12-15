@@ -2,14 +2,14 @@
 
 [Русская версия](database-migrations.md)
 
-Updated: December 13, 2026. Current schema version: **23**.
+Updated: December 15, 2026. Current schema version: **26**.
 This document covers every upgrade step. Fields, constraints, reference data and
 storage examples are in the [table reference](database-schema.en.md).
 
 ## Upgrade mechanism
 
 The implementation is `DBScheme.migrate()`, `_migrate_to_2` through
-`_migrate_to_23` and `MIGRATIONS` in `ElData/ElDBScheme.py`. The connection,
+`_migrate_to_26` and `MIGRATIONS` in `ElData/ElDBScheme.py`. The connection,
 transactions and metadata driver is `ElData/ElDBConnect.py`; see its
 [detailed API](sqlite-driver.md) (Russian).
 
@@ -20,7 +20,7 @@ step; after a failure, the next open resumes from the last completed version.
 A newer database is not downgraded: the application logs a warning and skips migrations.
 
 Steps check whether columns exist or a type already has its expected definition.
-Reopening an upgraded database does not reset user edits. Steps 4–12 and 14–23 commit
+Reopening an upgraded database does not reset user edits. Steps 4–12 and 14–26 commit
 their changes and version together. Steps 2 and 3 use individually committed
 operations rather than a single transaction and are designed for safe retry.
 Step 13 atomically creates reservation structures; the common migration runner
@@ -282,3 +282,22 @@ receive an empty value. The column and schema version commit in one transaction.
 
 Adds `orders.description` as `TEXT NOT NULL DEFAULT ''`. Existing orders start
 with a blank description. The column and schema version commit in one transaction.
+
+
+## 23 → 24 — Delivery plugins
+
+Add the optional `markets.plugin_id` and the optional `orders.delivery_market_id`
+reference to `markets`. Deleting a service clears the order reference. Both
+columns start empty on existing records. Existing tracking numbers are preserved.
+The schema change and version update commit in one transaction.
+
+## 24 → 25 — Shipment tracker on the order
+
+Add optional `orders.tracking_plugin_id`. Copy the assigned plugin from
+`markets.plugin_id` for orders linked to a `delivery` record. Existing tracking
+numbers are preserved. The `delivery_market_id` column retains schema 24 data.
+
+## 25 → 26 — Delivery ID
+
+Add `orders.delivery_id` as `TEXT NOT NULL DEFAULT ''`. It stores the delivery
+card URL. Changing the tracking plugin or tracking number clears the field.

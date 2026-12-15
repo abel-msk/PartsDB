@@ -471,6 +471,10 @@ p, li { white-space: pre-wrap; }
       <translation>Имя</translation>
     </message>
     <message>
+      <source>None</source>
+      <translation>Без плагина</translation>
+    </message>
+    <message>
       <source>Order page URL</source>
       <translation>URL страницы заказа</translation>
     </message>
@@ -509,6 +513,10 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>Unknown shop type</source>
       <translation>Неизвестный тип магазина</translation>
+    </message>
+    <message>
+      <source>Use plugin</source>
+      <translation>Плагин</translation>
     </message>
     <message>
       <source>Use {order_id} for the order number; {order_id:s/ //} removes spaces.</source>
@@ -603,6 +611,10 @@ p, li { white-space: pre-wrap; }
       <translation>Не удалось сохранить иконку детали</translation>
     </message>
     <message>
+      <source>Checking shipment...</source>
+      <translation>Проверяем отправление…</translation>
+    </message>
+    <message>
       <source>Complete order</source>
       <translation>Завершить заказ</translation>
     </message>
@@ -631,6 +643,14 @@ p, li { white-space: pre-wrap; }
       <translation>Доставлен</translation>
     </message>
     <message>
+      <source>Delivery ID</source>
+      <translation>ID доставки</translation>
+    </message>
+    <message>
+      <source>Delivery service</source>
+      <translation>Служба доставки</translation>
+    </message>
+    <message>
       <source>Description</source>
       <translation>Описание</translation>
     </message>
@@ -653,6 +673,10 @@ p, li { white-space: pre-wrap; }
     <message>
       <source>New order</source>
       <translation>Новый заказ</translation>
+    </message>
+    <message>
+      <source>None</source>
+      <translation>Нет</translation>
     </message>
     <message>
       <source>Order</source>
@@ -727,6 +751,10 @@ p, li { white-space: pre-wrap; }
       <translation>Статус</translation>
     </message>
     <message>
+      <source>The browser path is empty. Set it in Settings → Plugins → Magnit Delivery → Application path.</source>
+      <translation>Путь к браузеру не заполнен. Укажите его в разделе «Настройки → Плагины → Magnit Delivery → Путь к приложению».</translation>
+    </message>
+    <message>
       <source>The order is linked to a different catalog part.</source>
       <translation>Заказ связан с другой деталью каталога.</translation>
     </message>
@@ -739,12 +767,24 @@ p, li { white-space: pre-wrap; }
       <translation>Нет активных заказов.</translation>
     </message>
     <message>
+      <source>This delivery service has no enabled tracking plugin.</source>
+      <translation>Для этой службы доставки не включён плагин отслеживания.</translation>
+    </message>
+    <message>
       <source>This part is already in stock. Continue creating an order?</source>
       <translation>Эта деталь уже есть на складе. Продолжить создание заказа?</translation>
     </message>
     <message>
+      <source>Track delivery</source>
+      <translation>Отследить доставку</translation>
+    </message>
+    <message>
       <source>Tracking number</source>
       <translation>Номер отслеживания</translation>
+    </message>
+    <message>
+      <source>Unavailable</source>
+      <translation>Недоступна</translation>
     </message>
     <message>
       <source>Value</source>
