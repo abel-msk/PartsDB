@@ -1546,6 +1546,9 @@
               </item>
               <item>
                <widget class="QToolButton" name="o_search_cmd">
+                <property name="enabled">
+                 <bool>false</bool>
+                </property>
                 <property name="text">
                  <string>...</string>
                 </property>
@@ -1837,6 +1840,12 @@
      <height>30</height>
     </rect>
    </property>
+   <widget class="QMenu" name="catalogMenu"/>
+   <widget class="QMenu" name="projectsMenu"/>
+   <widget class="QMenu" name="ordersMenu"/>
+   <addaction name="catalogMenu"/>
+   <addaction name="projectsMenu"/>
+   <addaction name="ordersMenu"/>
   </widget>
   <widget class="QStatusBar" name="statusbar"/>
  </widget>

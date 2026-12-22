@@ -2,7 +2,7 @@ from ElTranslations import translate
 from PyQt6.QtCore import QT_TRANSLATE_NOOP
 from ElTranslations import TranslatedAction as QAction
 from ElTranslations import LanguageManager
-from ElWindowTexts import mainWindowTexts
+from ElWindowTexts import mainWindowTexts, tabMenuTexts, selectCatalogSectionText, selectCatalogPartText
 from ElConstants import (PROJECT_RIGHT_DEFAULT_WIDTH, CONFIG_ORDER_RIGHT_WIDTH,
                          CONFIG_BROWSER_PATH, CONFIG_BROWSER_PARAMS, DEFAULT_BROWSER_PARAMS)
 from ElBrowserLaunch import browserCommand
@@ -86,7 +86,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
     @attr projWindow [ProjWindow] Project tab controller.
     @attr ordersUi [OrderProcessing] Independent Orders tab controller.
     @attr documentImporter [DocumentImportController] Document zone drops, clipboard and managed file storage.
-    @attr languageManager [LanguageManager] Application language and translation state."""
+    @attr languageManager [LanguageManager] Application language and translation state.
+    @attr tabMenuBindings [tuple] Menus and the tab buttons backing their actions."""
     def __init__(self, dbFactory: DBFactory, config: ElConfig, *args, **kwargs):
         """Create the main form, attach tab controllers and connect application actions.
 
@@ -171,6 +172,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         mainWindowTexts(self)
         self.projWindow.retranslate()
         self.ordersUi.retranslate()
+        tabMenuTexts(self)
         for language, action in self.languageActions.items():
             action.setChecked(language == self.languageManager.preference)
         for action in self.findChildren(QAction):
@@ -292,15 +294,32 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         super().dragMoveEvent(event)
 
     def _defineMenu_(self):
-        """
-        Define popup menus items
-        :return:
+        """Create the main menus and connect their commands.
+
+        @return [None] Populate the menu bar.
         """
         bar = self.menuBar()
         bar.setNativeMenuBar(True)
 
-        file = self.fileMenu = bar.addMenu("")
+        file = self.fileMenu = QtWidgets.QMenu(self)
+        bar.insertMenu(self.catalogMenu.menuAction(), file)
         setup = self.setupMenu = bar.addMenu("")
+        self.tabMenuBindings = (
+            self._bindTabMenu(self.catalogMenu, self.catalog_tab, (
+                self.EditHdrBtn, self.CloneHdrBtn, self.addPartBtn,
+                self.DelPartBtn, self.addTypeBtn, self.delTypeBtn, self.addDocBtn, self.delDocBtn,
+            )),
+            self._bindTabMenu(self.projectsMenu, self.project_tab, (
+                self.proj_add_cmd, self.proj_remove_cmd, self.reserve_cmd,
+                getattr(self, "project_closure_cmd", None), self.d_proj_link_cmd, self.order_part_cmd,
+                self.d_prj_reload_cmd, self.d_prj_open_cmd,
+                self.reset_cmd, self.p_link_cmd,
+            )),
+            self._bindTabMenu(self.ordersMenu, self.orders_tab, (
+                self.create_order_cmd, self.track_order_cmd,
+                self.view_order_cmd, self.order_complete_cmd, self.ord_proj_open_cmd,
+            )),
+        )
 
         open_act = QAction(QT_TRANSLATE_NOOP("PartsDB", 'Open DB'), self)
         open_act.setStatusTip(QT_TRANSLATE_NOOP("PartsDB", 'Open an existing DB'))
@@ -350,6 +369,145 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             group.addAction(action)
             self.languageMenu.addAction(action)
             self.languageActions[language] = action
+
+    def _bindTabMenu(self, menu, tab, buttons):
+        """Expose the tab's buttons as commands in the main menu.
+
+        @param menu [QMenu] Menu for the tab.
+        @param tab [QWidget] Tab page containing the buttons.
+        @param buttons [tuple[QAbstractButton, None]] Buttons in menu order, including optional form controls.
+        @return [tuple] Menu, tab and pairs of actions and buttons.
+        """
+        bindings = []
+        for button in buttons:
+            if button is None:
+                continue
+            action = QtGui.QAction(button.icon(), "", menu)
+            action.setEnabled(self._tabButtonAvailable(button))
+            action.triggered.connect(
+                lambda _checked, target=button: self._triggerTabButton(tab, target)
+            )
+            menu.addAction(action)
+            bindings.append((action, button))
+
+        def refresh():
+            tabMenuTexts(self)
+            for action, button in bindings:
+                action.setEnabled(self._tabButtonAvailable(button))
+
+        menu.aboutToShow.connect(refresh)
+        logger.debug("Bound tab menu: tab=%s commands=%s", tab.objectName(), len(bindings))
+        return menu, tab, bindings
+
+    def _tabButtonAvailable(self, button):
+        """Check command availability before showing or invoking a tab menu item.
+
+        @param button [QAbstractButton] Button that owns the command.
+        @return [bool] Whether the menu may dispatch the command.
+        """
+        if not button.isEnabled():
+            return False
+        if button in (self.track_order_cmd, self.view_order_cmd, self.order_complete_cmd):
+            return self._hasFocusedOrder()
+        if button is self.p_link_cmd:
+            return self._hasFocusedProjectCatalogPart()
+        if button not in (self.order_part_cmd, self.reset_cmd):
+            return True
+        table = self.prj_parts_all
+        if self.view.currentWidget() is not self.project_tab or self.focusWidget() is not table:
+            return False
+        selection = table.selectionModel()
+        return selection is not None and selection.isSelected(selection.currentIndex())
+
+    def _hasFocusedOrder(self):
+        """Check that the current order is selected in the focused order list.
+
+        @return [bool] Whether the focused list selects the order used by its commands.
+        """
+        if self.view.currentWidget() is not self.orders_tab:
+            return False
+        table = self.hist_order_tbl if self.ordersUi.historySelected else self.cur_order_tbl
+        if self.focusWidget() is not table:
+            return False
+        selection = table.selectionModel()
+        if selection is None or not selection.isSelected(selection.currentIndex()):
+            return False
+        order = selection.currentIndex().siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
+        active_order = self.ordersUi.selectedOrder
+        return order is not None and active_order is not None and order["id"] == active_order["id"]
+
+    def _hasFocusedProjectCatalogPart(self):
+        """Check that the project position and the focused catalog part are selected.
+
+        @return [bool] Whether the two selections identify a link.
+        """
+        catalog = self.parts_list
+        if self.view.currentWidget() is not self.project_tab or self.focusWidget() is not catalog:
+            return False
+        stock = catalog.selectionModel()
+        if stock is None or not stock.isSelected(stock.currentIndex()):
+            return False
+        if stock.currentIndex().data(Qt.ItemDataRole.UserRole) is None:
+            return False
+        position = self.prj_parts_all.selectionModel()
+        component_id = self.projWindow.selectedComponentId
+        return (position is not None and component_id is not None
+                and position.isSelected(position.currentIndex())
+                and self.projWindow.componentsModel.componentId(position.currentIndex()) == component_id)
+
+    def _hasFocusedCatalogSection(self):
+        """Check the focus and selection required for catalog section commands.
+
+        @return [bool] Whether the Catalog tree has focus and a selected section.
+        """
+        # Use the window's focused child so opening the menu doesn't hide the tree's focus.
+        if self.view.currentWidget() is not self.catalog_tab or self.focusWidget() is not self.types_tree_view:
+            return False
+        index = self.typesTree.getSelectedIndex()
+        return index is not None and index.isValid()
+
+    def _triggerTabButton(self, tab, button):
+        """Activate the tab and dispatch its existing button action.
+
+        @param tab [QWidget] Tab page containing the command.
+        @param button [QAbstractButton] Button that owns the command.
+        @return [None] Skip disabled commands and prompt for missing selections.
+        """
+        if not self._tabButtonAvailable(button):
+            logger.debug("Skipped unavailable tab menu command: button=%s", button.objectName())
+            return
+        if button in (self.addTypeBtn, self.delTypeBtn, self.addPartBtn) and not self._hasFocusedCatalogSection():
+            logger.debug("Catalog menu command requires a focused section: button=%s", button.objectName())
+            self.view.setCurrentWidget(tab)
+            if button is self.addPartBtn:
+                showWarn(self, selectCatalogSectionText())
+            else:
+                QMessageBox.information(self, self.catalogMenu.title(), selectCatalogSectionText())
+            return
+        if button in (self.DelPartBtn, self.addDocBtn, self.delDocBtn) and not self._hasFocusedCatalogPart():
+            logger.debug("Catalog menu command requires a focused part: button=%s", button.objectName())
+            self.view.setCurrentWidget(tab)
+            showWarn(self, selectCatalogPartText())
+            return
+        if button is self.delDocBtn and self.docList.getSelectedItem() is None:
+            logger.debug("Catalog detach menu command requires a selected document")
+            showWarn(self, translate("PartsDB", "Select Document"))
+            return
+        self.view.setCurrentWidget(tab)
+        logger.debug("Dispatching tab menu command: tab=%s button=%s", tab.objectName(), button.objectName())
+        button.click()
+
+    def _hasFocusedCatalogPart(self):
+        """Check that the Catalog table has focus and its current part is selected.
+
+        @return [bool] Whether a catalog command can use the current part.
+        """
+        table = self.parts_tbl_view
+        if self.view.currentWidget() is not self.catalog_tab or self.focusWidget() is not table:
+            return False
+        selection = table.selectionModel()
+        return (selection is not None and selection.isSelected(selection.currentIndex())
+                and self.partsTable.getSelected() is not None)
 
     def onMarkets(self):
         """Open the shop directory for the active database.
@@ -419,7 +577,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
         @param theType [Type] Selected catalog section.
         @param thePart [Part, None] Optional card to select after loading the section.
-        @return [None] Clear search and focus the section's part table.
+        @return [None] Clear search and load the section while keeping tree focus.
         """
         self.savedTreeSelection = self.typesTree.getSelectedIndex()
         self.typesTree.getSelectedIndex()
@@ -430,8 +588,6 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         # self.types_tree_view.setEnabled(True)
         if thePart is not None:
             self.partsTable.selectByID(thePart.id)
-
-        self.partsTable.setFocus()
 
     def onPartSelect(self, thePart: Part):
         """Show selection feedback in the status bar.

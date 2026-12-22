@@ -186,6 +186,10 @@ p, li { white-space: pre-wrap; }
       <translation>Сначала выберите деталь.</translation>
     </message>
     <message>
+      <source>Select a part in the catalog table.</source>
+      <translation>Выберите деталь в таблице каталога.</translation>
+    </message>
+    <message>
       <source>The URL is not a PDF or an image</source>
       <translation>По указанной ссылке нет PDF или изображения</translation>
     </message>
@@ -946,6 +950,10 @@ p, li { white-space: pre-wrap; }
       <translation>Удалить деталь</translation>
     </message>
     <message>
+      <source>Delete Section</source>
+      <translation>Удалить раздел</translation>
+    </message>
+    <message>
       <source>Delete icon</source>
       <translation>Удаление иконки</translation>
     </message>
@@ -1234,6 +1242,10 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>Select Document</source>
       <translation>Выберите документ</translation>
+    </message>
+    <message>
+      <source>Select a section in the tree.</source>
+      <translation>Выберите раздел в дереве.</translation>
     </message>
     <message>
       <source>Select application</source>
@@ -1690,6 +1702,10 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Привязать</translation>
     </message>
     <message>
+      <source>Link to Catalog</source>
+      <translation>Связать с каталогом</translation>
+    </message>
+    <message>
       <source>Not reserved</source>
       <translation>Не зарезервировано</translation>
     </message>
@@ -1744,6 +1760,10 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>This component already has matches. Replace the match?</source>
       <translation>Для этого компонента уже есть сопоставления. Заменить сопоставление?</translation>
+    </message>
+    <message>
+      <source>Unlink from Catalog</source>
+      <translation>Отменить привязку к Каталогу</translation>
     </message>
   </context>
   <context>

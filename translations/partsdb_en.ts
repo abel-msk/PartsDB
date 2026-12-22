@@ -193,6 +193,10 @@ p, li { white-space: pre-wrap; }
       <translation>Select a part first.</translation>
     </message>
     <message>
+      <source>Select a part in the catalog table.</source>
+      <translation>Select a part in the catalog table.</translation>
+    </message>
+    <message>
       <source>The URL is not a PDF or an image</source>
       <translation>The URL is not a PDF or an image</translation>
     </message>
@@ -953,6 +957,10 @@ p, li { white-space: pre-wrap; }
       <translation>Delete Part</translation>
     </message>
     <message>
+      <source>Delete Section</source>
+      <translation>Delete Section</translation>
+    </message>
+    <message>
       <source>Delete icon</source>
       <translation>Delete icon</translation>
     </message>
@@ -1241,6 +1249,10 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>Select Document</source>
       <translation>Select Document</translation>
+    </message>
+    <message>
+      <source>Select a section in the tree.</source>
+      <translation>Select a section in the tree.</translation>
     </message>
     <message>
       <source>Select application</source>
@@ -1697,6 +1709,10 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Link</translation>
     </message>
     <message>
+      <source>Link to Catalog</source>
+      <translation>Link to Catalog</translation>
+    </message>
+    <message>
       <source>Not reserved</source>
       <translation>Not reserved</translation>
     </message>
@@ -1751,6 +1767,10 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>This component already has matches. Replace the match?</source>
       <translation>This component already has matches. Replace the match?</translation>
+    </message>
+    <message>
+      <source>Unlink from Catalog</source>
+      <translation>Unlink from Catalog</translation>
     </message>
   </context>
   <context>

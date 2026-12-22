@@ -29,6 +29,40 @@ def mainWindowTexts(window):
     window.languageMenu.setTitle(translate("PartsDB", "Language"))
 
 
+def tabMenuTexts(window):
+    """Apply localized tab and command captions to the main menu.
+
+    @param window [MainWindow] Form with localized tabs and action bindings.
+    @return [None] Update menu titles and action captions.
+    """
+    menu_captions = {
+        window.addTypeBtn: translate("PartsDB", "Add Section"),
+        window.delTypeBtn: translate("PartsDB", "Delete Section"),
+        window.reset_cmd: translate("ProjectSelector", "Unlink from Catalog"),
+        window.p_link_cmd: translate("ProjectSelector", "Link to Catalog"),
+    }
+    for menu, tab, bindings in window.tabMenuBindings:
+        menu.setTitle(window.view.tabText(window.view.indexOf(tab)))
+        for action, button in bindings:
+            action.setText(menu_captions.get(button, button.text()))
+
+
+def selectCatalogSectionText():
+    """Return the localized prompt for selecting a section in the Catalog tree.
+
+    @return [str] Section selection prompt.
+    """
+    return translate("PartsDB", "Select a section in the tree.")
+
+
+def selectCatalogPartText():
+    """Return the warning for catalog commands without a focused part.
+
+    @return [str] Part selection prompt.
+    """
+    return translate("Documents", "Select a part in the catalog table.")
+
+
 def documentImportTexts():
     """Translate document-zone actions. @return [dict[str, str]] Import title, paste action and selection hint."""
     return {'title': translate('Documents', 'Attach document'),
@@ -59,6 +93,7 @@ def orderWindowTexts(window):
     ui.create_order_cmd.setText(translate("MainWindow", "Create Order"))
     ui.ord_proj_open_cmd.setText(translate('MainWindow', 'Open project'))
     ui.track_order_cmd.setText(translate("MainWindow", "Track delivery"))
+    ui.o_search_cmd.setToolTip(translate("MainWindow", "Search"))
     ui.order_complete_cmd.setText(translate("Orders", "Complete order"))
     ui.label_11.setText(translate("MainWindow", "Order by part"))
     ui.label_10.setText(translate("MainWindow", "Ordered part"))
