@@ -9,6 +9,7 @@ import time
 
 from PyQt6 import QtCore, QtWidgets
 from PyQt6.QtCore import Qt, QModelIndex, pyqtSignal, QSize, QTimer, QVariant, QObject, QMimeData, QEvent
+from PyQt6.QtGui import QAction as QtGuiAction
 from PyQt6.QtGui import QStandardItemModel, QStandardItem, QColor, QFont, QMouseEvent, QDrag, QDragEnterEvent
 from PyQt6.QtWidgets import QTreeWidget, QTreeView, QHeaderView, QMenu, QInputDialog, QAbstractItemView, QMessageBox, \
     QListWidget
@@ -20,7 +21,7 @@ from ElHdrEditDialog import HeaderEditDialog
 from ElCommonUI import PartValuesDialog, SiUnitComboBox
 from ElData import ElDBDataParts
 from ElIconListWidget import IconsListWidget
-from ElCommonUI import IconCellDelegate
+from ElCommonUI import IconCellDelegate, ImageCellClipboard
 from ElDefaultIcons import DefaultPartIcons
 
 # logger = logging.getLogger(__name__)
@@ -702,6 +703,12 @@ class TableView(QtCore.QObject):
         self.iconDelegate = IconCellDelegate(self.tableView, iconsDir=self.factory.getIconsDir(),
                                              defaultIcons=DefaultPartIcons(self.factory))
         self.tableView.setItemDelegateForColumn(ICON_COLUMN, self.iconDelegate)
+        self.imageClipboard = ImageCellClipboard(self.tableView, self._iconPasteIndex, self._pasteIcon,
+                                                 self._copyIconPath)
+        self.copyIconAction = QtGuiAction(self.tableView)
+        self.copyIconAction.triggered.connect(lambda: self.imageClipboard.copy(self.tableView.currentIndex()))
+        self.pasteIconAction = QtGuiAction(self.tableView)
+        self.pasteIconAction.triggered.connect(lambda: self.imageClipboard.paste(self.tableView.currentIndex()))
         self.unitDelegate = PartUnitDelegate(self.tableView)
         self.tableView.setItemDelegate(self.unitDelegate)
         self.tableView.verticalHeader().setDefaultSectionSize(ROW_HEIGHT)
@@ -780,6 +787,23 @@ class TableView(QtCore.QObject):
 
     # ---------- drop a picture onto the icon cell ----------
 
+    def _iconPasteIndex(self, index):
+        """Resolve the selected catalog icon cell. @param index [QModelIndex] Selected cell."""
+        if (index.isValid() and index.column() == ICON_COLUMN
+                and not self.tableView.isColumnHidden(ICON_COLUMN)
+                and index.data(Qt.ItemDataRole.UserRole) is not None):
+            return index
+        return QModelIndex()
+
+    def _copyIconPath(self, index):
+        """Resolve the selected catalog image path. @param index [QModelIndex] Selected cell."""
+        source = self._iconPasteIndex(index)
+        return self.iconDelegate.displayedImagePath(source) if source.isValid() else ''
+
+    def _pasteIcon(self, index, mime):
+        """Save a pasted catalog icon. @param index [QModelIndex]; mime [QMimeData] Owned image transfer."""
+        self.setIconFromMime(index.row(), mime)
+
     def _isPictureDrag(self, event) -> bool:
         """An external drag carrying a picture (drags started inside the program are not ours)."""
         return (event.source() is None and self.tableModel is not None
@@ -811,12 +835,18 @@ class TableView(QtCore.QObject):
         @param event [QEvent] event supplied by the caller.
         @return [object, None] Requested data or completion of the documented catalog operation.
         """
-        try:
-            if obj is not self.tableView.viewport():
-                return False
-        except RuntimeError:  # the view is already destroyed (program exit)
-            return False
         etype = event.type()
+        if etype not in (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.DragLeave, QEvent.Type.Drop):
+            return False
+        # Qt can still deliver events while the Python controller or the viewport is being destroyed.
+        view = getattr(self, 'tableView', None)
+        if view is None:
+            return False
+        try:
+            if obj is not view.viewport():
+                return False
+        except RuntimeError:
+            return False
         if etype == QEvent.Type.DragEnter and self._isPictureDrag(event) and self._iconDropIndex(event) is None:
             # A picture enters the table over another column. Accept the enter anyway: Qt sends no DragMove
             # to a widget that ignored DragEnter, so moving on to the icon cell would never be noticed.
@@ -964,6 +994,8 @@ class TableView(QtCore.QObject):
 
         menu = QMenu(self.tableView)
         menu.addAction(ldOrig)
+        menu.addAction(self.copyIconAction)
+        menu.addAction(self.pasteIconAction)
         return menu
 
     def _defineBodyMenu(self):
@@ -986,6 +1018,8 @@ class TableView(QtCore.QObject):
         menu = QMenu(self.tableView)
         menu.addAction(tglAct)
         menu.addAction(addAct)
+        menu.addAction(self.copyIconAction)
+        menu.addAction(self.pasteIconAction)
         menu.addSeparator()
         menu.addAction(delAct)
         return menu
@@ -1189,6 +1223,7 @@ class TableView(QtCore.QObject):
                 self.bodyMenu = self._defineBodyMenu()
             menu = self.bodyMenu
 
+        self.imageClipboard.configureContextActions(self.copyIconAction, self.pasteIconAction, idx)
         coord = self.tableView.mapToGlobal(point)
         coord.setY(coord.y() + self.tableView.horizontalHeader().height())
         menu.popup(coord)

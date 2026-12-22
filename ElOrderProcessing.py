@@ -157,17 +157,19 @@ class OrderPartDelegate(PropertyValueDelegate):
         """Reject history icon changes. @param index [QModelIndex]. @return [bool] Active-order icon target."""
         return not self.controller.historySelected and super().acceptsDrop(index)
 
-    def dropIndex(self, index):
-        """Accept either cell of the icon property row and save through its value cell.
+    def _iconIndex(self, index):
+        """Resolve either cell of the icon property row. @param index [QModelIndex] Caption or value."""
+        value = index.siblingAtColumn(1)
+        return value if super().acceptsDrop(value) else QModelIndex()
 
-        @param index [QModelIndex] Property caption or value under the pointer.
-        @return [QModelIndex] Editable order icon value cell, or invalid for other fields/history.
-        """
-        if index.isValid():
-            value = index.siblingAtColumn(1)
-            if self.acceptsDrop(value):
-                return value
-        return QModelIndex()
+    def dropIndex(self, index):
+        """Find the writable icon value. @param index [QModelIndex] Caption or value of the property."""
+        return QModelIndex() if self.controller.historySelected else self._iconIndex(index)
+
+    def copyImagePath(self, index):
+        """Resolve the displayed order icon, including history. @param index [QModelIndex] Selected cell."""
+        source = self._iconIndex(index)
+        return self.displayedImagePath(source) if source.isValid() else ''
 
 
 class OrderProcessing(QObject):

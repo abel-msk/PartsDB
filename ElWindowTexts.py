@@ -3,7 +3,7 @@
 Call the matching function after setupUi and again when the language changes.
 Only interface texts are updated; user input and widget state are preserved.
 """
-from ElTranslations import translate
+from ElTranslations import currentLanguage, translate
 
 
 def mainWindowTexts(window):
@@ -41,6 +41,10 @@ def tabMenuTexts(window):
         window.reset_cmd: translate("ProjectSelector", "Unlink from Catalog"),
         window.p_link_cmd: translate("ProjectSelector", "Link to Catalog"),
     }
+    edit, copy, paste = editMenuTexts()
+    window.editMenu.setTitle(edit)
+    window.copyAction.setText(copy)
+    window.pasteAction.setText(paste)
     for menu, tab, bindings in window.tabMenuBindings:
         menu.setTitle(window.view.tabText(window.view.indexOf(tab)))
         for action, button in bindings:
@@ -61,6 +65,20 @@ def selectCatalogPartText():
     @return [str] Part selection prompt.
     """
     return translate("Documents", "Select a part in the catalog table.")
+
+
+def editMenuTexts():
+    """Return the localized Edit menu captions. @return [tuple[str, str, str]] Edit, Copy and Paste."""
+    if currentLanguage() == 'ru':
+        return 'Правка', 'Копировать', 'Вставить'
+    return 'Edit', 'Copy', 'Paste'
+
+
+def imageContextMenuTexts():
+    """Return localized icon menu captions. @return [tuple[str, str]] Copy Image and Paste Image."""
+    if currentLanguage() == 'ru':
+        return 'Копировать изображение', 'Вставить изображение'
+    return 'Copy Image', 'Paste Image'
 
 
 def documentImportTexts():
@@ -355,6 +373,10 @@ def unitsDialogTexts(window):
     from PyQt6.QtWidgets import QDialogButtonBox
     ui = window.ui
     window.setWindowTitle(translate('UnitsDialog', 'Units and basic types'))
+    edit, copy, paste = editMenuTexts()
+    window.editMenu.setTitle(edit)
+    window.copyAction.setText(copy)
+    window.pasteAction.setText(paste)
     ui.add_type_cmd.setText(translate('UnitsDialog', 'Add type'))
     ui.del_type_cmd.setText(translate('UnitsDialog', 'Delete type'))
     ui.add_unit_cmd.setText(translate('UnitsDialog', 'Add unit'))

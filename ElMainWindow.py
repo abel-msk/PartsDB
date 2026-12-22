@@ -30,6 +30,7 @@ from ElHdrEditDialog import HeaderEditDialog
 from ElProjWindow import ProjWindow
 from ElOrderProcessing import OrderProcessing
 from ElDocumentImport import DocumentImportController
+from ElCommonUI import ImageCellClipboard
 from ElUnitsDialog import UnitsDialog
 from ElMarketsDialog import MarketsDialog
 from ElTemplates import templateArguments
@@ -303,6 +304,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
         file = self.fileMenu = QtWidgets.QMenu(self)
         bar.insertMenu(self.catalogMenu.menuAction(), file)
+        self.editMenu = QtWidgets.QMenu(self)
+        bar.insertMenu(self.catalogMenu.menuAction(), self.editMenu)
+        self.copyAction, self.pasteAction = ImageCellClipboard.addMenuActions(
+            self.editMenu, self._activeImageClipboard)
         setup = self.setupMenu = bar.addMenu("")
         self.tabMenuBindings = (
             self._bindTabMenu(self.catalogMenu, self.catalog_tab, (
@@ -369,6 +374,18 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             group.addAction(action)
             self.languageMenu.addAction(action)
             self.languageActions[language] = action
+
+    def _activeImageClipboard(self):
+        """Resolve the icon clipboard controller for the active tab.
+
+        @return [ImageCellClipboard, None] Catalog or order image clipboard controller.
+        """
+        tab = self.view.currentWidget()
+        if tab is self.catalog_tab:
+            return self.partsTable.imageClipboard
+        if tab is self.orders_tab:
+            return self.ordersUi.partDelegate.imageClipboard
+        return None
 
     def _bindTabMenu(self, menu, tab, buttons):
         """Expose the tab's buttons as commands in the main menu.

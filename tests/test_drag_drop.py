@@ -27,7 +27,8 @@ sys.path.insert(0, os.path.dirname(TESTS_DIR))
 from PyQt6 import sip
 from PyQt6.QtCore import QMimeData, QUrl, Qt, QPoint, QPointF, QCoreApplication, QEvent
 from PyQt6.QtGui import QImage, QColor, QCursor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QDragLeaveEvent, \
-    QMouseEvent
+    QMouseEvent, QKeySequence
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 from tests.qt_support import application
@@ -204,6 +205,74 @@ class TestIconCellDrop(DBTestCase):
         return self.sql("SELECT icon FROM PARTS WHERE id = ?", (self.part.id,))[0][0]
 
     # ----- accepted drops -----
+
+    def test_paste_shortcut_requires_the_icon_cell(self):
+        """Paste a clipboard bitmap into the selected catalog icon and leave other cells alone."""
+        mime = QMimeData()
+        mime.setImageData(QImage(self.picture))
+        clipboard = QApplication.clipboard()
+        clipboard.setMimeData(mime)
+        self.addCleanup(clipboard.clear)
+        self.window.activateWindow()
+        self.view.setFocus()
+        self.view.setCurrentIndex(self.table.tableModel.index(self.row, self.otherColumn()))
+        processEvents()
+        paste = QKeySequence(QKeySequence.StandardKey.Paste)
+        QTest.keySequence(self.view, paste)
+        self.assertEqual(self.dbIcon(), self.oldIcon)
+
+        self.view.setCurrentIndex(self.table.tableModel.index(self.row, ICON_COLUMN))
+        QTest.keySequence(self.view, paste)
+        self.assertNotEqual(self.dbIcon(), self.oldIcon)
+        self.assertFalse(QImage(os.path.join(self.factory.getIconsDir(), self.dbIcon())).isNull())
+
+    def test_edit_menu_pastes_into_selected_catalog_icon(self):
+        """Enable the top menu only for an icon cell and persist the image when triggered."""
+        clipboard = QApplication.clipboard()
+        clipboard.setMimeData(self.fileMime(self.picture))
+        self.addCleanup(clipboard.clear)
+        self.window.view.setCurrentWidget(self.window.catalog_tab)
+        action = self.window.pasteAction
+        self.view.setCurrentIndex(self.table.tableModel.index(self.row, self.otherColumn()))
+        self.window.editMenu.aboutToShow.emit()
+        self.assertFalse(action.isEnabled())
+
+        self.view.setCurrentIndex(self.table.tableModel.index(self.row, ICON_COLUMN))
+        self.window.editMenu.aboutToShow.emit()
+        self.assertTrue(action.isEnabled())
+        action.trigger()
+        self.assertNotEqual(self.dbIcon(), self.oldIcon)
+
+    def test_copy_icon_shortcut_and_paste_into_another_row(self):
+        """Copy the source icon pixels through the native shortcut and paste them into another part."""
+        self.drop(self.fileMime(self.picture), self.cellPos(self.row))
+        source = QImage(os.path.join(self.factory.getIconsDir(), self.dbIcon()))
+        clipboard = QApplication.clipboard()
+        clipboard.clear()
+        self.addCleanup(clipboard.clear)
+        QTest.keySequence(self.view, QKeySequence(QKeySequence.StandardKey.Copy))
+        self.assertEqual(clipboard.image().size(), source.size())
+        self.assertEqual(clipboard.image().pixelColor(0, 0), source.pixelColor(0, 0))
+
+        target = self.table.tableModel.index(self.row - 1, ICON_COLUMN)
+        part = target.data(Qt.ItemDataRole.UserRole)
+        old_icon = part['icon']
+        self.view.setCurrentIndex(target)
+        QTest.keySequence(self.view, QKeySequence(QKeySequence.StandardKey.Paste))
+        self.assertNotEqual(part['icon'], old_icon)
+        pasted = QImage(os.path.join(self.factory.getIconsDir(), part['icon']))
+        self.assertEqual(pasted.size(), source.size())
+        self.assertEqual(pasted.pixelColor(0, 0), source.pixelColor(0, 0))
+
+    def test_viewport_filter_ignores_events_after_table_reference_is_cleared(self):
+        """Handle viewport events safely while Qt is tearing down the catalog controller."""
+        viewport = self.view.viewport()
+        del self.table.tableView
+        try:
+            self.assertFalse(self.table.eventFilter(viewport, QEvent(QEvent.Type.DeferredDelete)))
+            self.assertFalse(self.table.eventFilter(viewport, QDragLeaveEvent()))
+        finally:
+            self.table.tableView = self.view
 
     def test_hover_icon_cell_marks_the_row(self):
         enter, move = self.drag(self.fileMime(self.picture), self.cellPos(self.row))

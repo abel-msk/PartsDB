@@ -1,14 +1,14 @@
 """Edit the SI units and basic component type references for the active database."""
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QStandardItem, QStandardItemModel
-from PyQt6.QtWidgets import QComboBox, QDialog, QMessageBox, QStyledItemDelegate
+from PyQt6.QtWidgets import QComboBox, QDialog, QMessageBox, QStyledItemDelegate, QMenuBar
 
 from ElConstants import UNIT_FIELDS, BASIC_TYPE_FIELDS, UNIT_REFERENCE_ROLE, UNIT_ALIAS_COLUMN, BASIC_TYPE_ICON_COLUMN
 from ElData.ElDBDataUnits import UnitsDataStore
 from ElTranslations import TranslatedDialogMixin, translate
 from ElUnitsWnd import Ui_units_dialog
 from ElWindowTexts import unitsDialogTexts, unitsDialogErrorText, iconDropErrorText
-from ElCommonUI import IconCellDelegate
+from ElCommonUI import IconCellDelegate, ImageCellClipboard
 import ElCommon
 from pathlib import Path
 
@@ -133,6 +133,12 @@ class UnitsDialog(TranslatedDialogMixin, QDialog):
         self.iconDelegate = IconCellDelegate(self.ui.b_types_tbl, iconsDir=self.iconsDir,
                                             dropColumn=BASIC_TYPE_ICON_COLUMN, onDrop=self.setDroppedIcon)
         self.iconDelegate.dropFailed.connect(self.iconDropError)
+        menuBar = QMenuBar(self)
+        menuBar.setNativeMenuBar(False)
+        self.layout().setMenuBar(menuBar)
+        self.editMenu = menuBar.addMenu('')
+        self.copyAction, self.pasteAction = ImageCellClipboard.addMenuActions(
+            self.editMenu, self._activeImageClipboard)
         self.ui.b_types_tbl.setItemDelegateForColumn(BASIC_TYPE_ICON_COLUMN, self.iconDelegate)
         self.ui.b_types_tbl.verticalHeader().setDefaultSectionSize(64)
         header = self.ui.b_types_tbl.horizontalHeader()
@@ -388,6 +394,12 @@ class UnitsDialog(TranslatedDialogMixin, QDialog):
         self.discardPendingIcons()
         logger.debug('Basic type editor cancelled')
         super().reject()
+
+    def _activeImageClipboard(self):
+        """Resolve the icon clipboard controller. @return [ImageCellClipboard, None] Active basic type editor."""
+        if self.iconEditing and self.ui.tabWidget.currentWidget() is self.ui.types_frame:
+            return self.iconDelegate.imageClipboard
+        return None
 
     def retranslate(self):
         """Update localized captions and headers while retaining pending edits.

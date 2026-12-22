@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest import mock
 from PyQt6.QtCore import Qt, QMimeData, QUrl, QPointF
 from PyQt6.QtGui import QImage, QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent
-from PyQt6.QtWidgets import QWidget, QApplication, QMessageBox
+from PyQt6.QtWidgets import QWidget, QApplication, QMessageBox, QMenu
 from ElConfig import ElConfig
 from ElData.ElDBScheme import DBFactory
 from ElData.ElDBDataUnits import UnitsDataStore
@@ -106,6 +106,91 @@ class BasicTypeIconDropTests(unittest.TestCase):
         self.assertEqual(self.savedIcon(),str(path))
         self.dialog.close()
         self.assertTrue(path.is_file())
+
+    def test_context_menu_pastes_clipboard_image_into_clicked_icon(self):
+        """Paste through the icon menu and keep the result pending until the dialog is saved."""
+        mime = QMimeData()
+        mime.setImageData(QImage(str(self.source)))
+        clipboard = QApplication.clipboard()
+        clipboard.setMimeData(mime)
+        self.addCleanup(clipboard.clear)
+        self.view.setCurrentIndex(self.index.siblingAtColumn(1))
+
+        def choosePaste(menu, _position):
+            """Trigger the displayed paste action. @param menu [QMenu]; _position [QPoint]."""
+            copy, paste = menu.actions()
+            self.assertTrue(copy.isVisible())
+            self.assertFalse(copy.isEnabled())
+            self.assertTrue(paste.isVisible())
+            self.assertTrue(paste.isEnabled())
+            paste.trigger()
+
+        with mock.patch.object(QMenu, 'exec', new=choosePaste):
+            self.view.customContextMenuRequested.emit(self.view.visualRect(self.index).center())
+        clipboard.clear()
+        app.processEvents()
+        self.assertFalse(QImage(self.index.data()).isNull())
+        self.assertIsNone(self.savedIcon())
+
+    def test_context_menu_copies_the_clicked_icon(self):
+        """Copy the icon under the pointer even when another cell is selected."""
+        self.drop()
+        self.view.setCurrentIndex(self.index.siblingAtColumn(1))
+        clipboard = QApplication.clipboard()
+        clipboard.clear()
+        self.addCleanup(clipboard.clear)
+
+        def chooseCopy(menu, _position):
+            """Trigger Copy Image. @param menu [QMenu]; _position [QPoint]."""
+            copy, paste = menu.actions()
+            self.assertTrue(copy.isVisible())
+            self.assertTrue(copy.isEnabled())
+            self.assertTrue(paste.isVisible())
+            self.assertFalse(paste.isEnabled())
+            copy.trigger()
+
+        with mock.patch.object(QMenu, 'exec', new=chooseCopy):
+            self.view.customContextMenuRequested.emit(self.view.visualRect(self.index).center())
+        image = QImage(self.index.data())
+        self.assertEqual(clipboard.image().size(), image.size())
+        self.assertEqual(clipboard.image().pixelColor(0, 0), image.pixelColor(0, 0))
+
+    def test_edit_menu_pastes_into_selected_basic_type_icon(self):
+        """Route the dialog's top menu to the selected icon on the basic types tab."""
+        clipboard = QApplication.clipboard()
+        clipboard.setMimeData(self.mime())
+        self.addCleanup(clipboard.clear)
+        self.view.setCurrentIndex(self.index)
+        action = self.dialog.pasteAction
+        self.dialog.ui.tabWidget.setCurrentWidget(self.dialog.ui.units_frame)
+        self.dialog.editMenu.aboutToShow.emit()
+        self.assertFalse(action.isEnabled())
+
+        self.dialog.ui.tabWidget.setCurrentWidget(self.dialog.ui.types_frame)
+        self.dialog.editMenu.aboutToShow.emit()
+        self.assertTrue(action.isEnabled())
+        action.trigger()
+        app.processEvents()
+        self.assertFalse(QImage(self.index.data()).isNull())
+        self.assertIsNone(self.savedIcon())
+
+    def test_edit_menu_copies_the_visible_basic_type_icon(self):
+        """Copy a pending basic type icon as an image through the dialog's top menu."""
+        clipboard = QApplication.clipboard()
+        clipboard.clear()
+        self.addCleanup(clipboard.clear)
+        self.view.setCurrentIndex(self.index)
+        action = self.dialog.copyAction
+        self.dialog.editMenu.aboutToShow.emit()
+        self.assertFalse(action.isEnabled())
+
+        self.drop()
+        self.dialog.editMenu.aboutToShow.emit()
+        self.assertTrue(action.isEnabled())
+        action.trigger()
+        source = QImage(self.index.data())
+        self.assertEqual(clipboard.image().size(), source.size())
+        self.assertEqual(clipboard.image().pixelColor(0, 0), source.pixelColor(0, 0))
 
     def test_cancel_removes_only_new_files_and_ignores_delayed_drops(self):
         """Cancel a saved pending drop and a still-queued drop without changing existing icons.

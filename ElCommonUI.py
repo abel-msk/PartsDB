@@ -5,10 +5,10 @@ from PyQt6 import sip
 from PyQt6.QtCore import (QSize, Qt, QRect, QRectF, QModelIndex, QUrl, QFile,
                           QEvent, QTimer, QPersistentModelIndex, pyqtSignal, QObject, QSignalBlocker)
 from PyQt6.QtGui import (QColor, QFont, QFontMetrics, QPalette, QPixmap,
-                         QPainter, QHelpEvent, QPainterPath, QPen)
+                         QPainter, QHelpEvent, QPainterPath, QPen, QKeySequence, QShortcut, QImage)
 from PyQt6.QtWidgets import (QApplication, QStyledItemDelegate, QStyle, QStyleOptionViewItem,
                              QToolTip, QAbstractItemView, QDialog, QDialogButtonBox,
-                             QFormLayout, QLineEdit, QComboBox, QLabel)
+                             QFormLayout, QLineEdit, QComboBox, QLabel, QMenu)
 from ElConstants import (SUBTITLE_ROLE, TWO_LINE_MARGIN, TWO_LINE_GAP,
                          LIST_FONT_SECTION, LIST_FONT_DEFAULTS, PART_TOOLTIP_FONT_SIZE_PT, PART_TOOLTIP_PADDING,
                          PART_TOOLTIP_BACKGROUND,
@@ -19,7 +19,7 @@ from ElConstants import (SUBTITLE_ROLE, TWO_LINE_MARGIN, TWO_LINE_GAP,
 import ElCommon
 from ElTranslations import TranslatedDialogMixin, currentLanguage
 from ElWindowTexts import (sectionDialogTexts, partValuesDialogTexts,
-                           iconDefaultTooltipText, iconMissingTooltipText)
+                           iconDefaultTooltipText, iconMissingTooltipText, imageContextMenuTexts)
 
 logger = ElCommon.setLogger(__name__)
 
@@ -356,6 +356,137 @@ class PartValuesDialog(TranslatedDialogMixin, QDialog):
         partValuesDialogTexts(self)
 
 
+class ImageCellClipboard(QObject):
+    """Copy icon pixels and paste clipboard images through the view's existing image handler.
+
+    @attr view [QAbstractItemView] Table that owns the shortcut.
+    @attr targetIndex [callable] Resolves a selected cell to its icon cell or an invalid index.
+    @attr apply [callable] Handler for the target index and owned MIME data.
+    @attr sourcePath [callable] Resolves an icon cell to its displayed image path.
+    """
+
+    def __init__(self, view, targetIndex, apply, sourcePath):
+        """Connect the view to the platform clipboard shortcuts.
+
+        @param view [QAbstractItemView] Table receiving the shortcut.
+        @param targetIndex [callable] Resolve an eligible cell to the icon value index.
+        @param apply [callable] Consume the icon index and owned MIME data.
+        @param sourcePath [callable] Return the displayed icon path for the selected index.
+        """
+        super().__init__(view)
+        self.view = view
+        self.targetIndex = targetIndex
+        self.apply = apply
+        self.sourcePath = sourcePath
+        view.installEventFilter(self)
+        self.shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.Paste), view)
+        self.shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
+        self.shortcut.activated.connect(lambda: self.paste(view.currentIndex()))
+
+    def eventFilter(self, watched, event):
+        """Handle Copy in the table while leaving regular cell and editor shortcuts available.
+
+        @param watched [QObject] Table receiving the key event.
+        @param event [QEvent] Candidate Copy key press.
+        @return [bool] Whether a clipboard image was copied.
+        """
+        if event.type() == QEvent.Type.KeyPress and watched is getattr(self, 'view', None):
+            if event.matches(QKeySequence.StandardKey.Copy):
+                return self.copy(watched.currentIndex())
+        return super().eventFilter(watched, event)
+
+    @staticmethod
+    def addMenuActions(menu, activeClipboard):
+        """Add Copy and Paste commands that resolve the current icon table on demand.
+
+        @param menu [QMenu] Menu in the window or dialog menu bar.
+        @param activeClipboard [callable] Return the active controller or None.
+        @return [tuple[QAction, QAction]] Copy and Paste actions for the owning window.
+        """
+        copyAction = menu.addAction('')
+        pasteAction = menu.addAction('')
+        copyAction.setEnabled(False)
+        pasteAction.setEnabled(False)
+
+        def refresh():
+            clipboard = activeClipboard()
+            if clipboard is None:
+                copyAction.setEnabled(False)
+                pasteAction.setEnabled(False)
+                return
+            index = clipboard.view.currentIndex()
+            copyAction.setEnabled(not clipboard.copyImage(index).isNull())
+            pasteAction.setEnabled(clipboard.canPaste(index))
+
+        def copy():
+            clipboard = activeClipboard()
+            if clipboard is not None:
+                clipboard.copy(clipboard.view.currentIndex())
+
+        def paste():
+            clipboard = activeClipboard()
+            if clipboard is not None:
+                clipboard.paste(clipboard.view.currentIndex())
+
+        menu.aboutToShow.connect(refresh)
+        copyAction.triggered.connect(copy)
+        pasteAction.triggered.connect(paste)
+        return copyAction, pasteAction
+
+    def copyImage(self, index):
+        """Load the selected icon at its original size. @param index [QModelIndex] Selected cell."""
+        if index.isValid() and index.model() is self.view.model():
+            path = self.sourcePath(index)
+            if path:
+                return QImage(path)
+        return QImage()
+
+    def copy(self, index):
+        """Copy the selected image. @param index [QModelIndex]. @return [bool] Clipboard was updated."""
+        image = self.copyImage(index)
+        if image.isNull():
+            logger.debug('Image copy skipped: no readable icon for row=%s column=%s', index.row(), index.column())
+            return False
+        QApplication.clipboard().setImage(image)
+        logger.debug('Copied icon image: row=%s column=%s size=%sx%s',
+                     index.row(), index.column(), image.width(), image.height())
+        return True
+
+    def canPaste(self, index):
+        """Check the target and current clipboard. @param index [QModelIndex] Selected cell."""
+        return (self.targetIndex(index).isValid()
+                and ElCommon.canProvideImage(QApplication.clipboard().mimeData()))
+
+    def configureContextActions(self, copyAction, pasteAction, index):
+        """Configure the icon menu for the selected cell.
+
+        @param copyAction [QAction] Copy Image command.
+        @param pasteAction [QAction] Paste Image command.
+        @param index [QModelIndex] Cell clicked to open the menu.
+        @return [bool] Whether the cell has any image commands.
+        """
+        copyText, pasteText = imageContextMenuTexts()
+        canCopy = not self.copyImage(index).isNull()
+        hasPasteTarget = self.targetIndex(index).isValid()
+        copyAction.setText(copyText)
+        copyAction.setVisible(canCopy or hasPasteTarget)
+        copyAction.setEnabled(canCopy)
+        pasteAction.setText(pasteText)
+        pasteAction.setVisible(hasPasteTarget)
+        pasteAction.setEnabled(hasPasteTarget and ElCommon.canProvideImage(QApplication.clipboard().mimeData()))
+        return canCopy or hasPasteTarget
+
+    def paste(self, index):
+        """Paste into an eligible cell. @param index [QModelIndex] Target cell in the current model."""
+        index = self.targetIndex(index)
+        mime = QApplication.clipboard().mimeData()
+        if not index.isValid() or index.model() is not self.view.model() or not ElCommon.canProvideImage(mime):
+            logger.debug('Image paste skipped: no eligible cell or compatible clipboard data')
+            return
+        logger.debug('Pasting image: row=%s column=%s formats=%s', index.row(), index.column(), mime.formats())
+        self.apply(index, ElCommon.copyMimeData(mime))
+
+
 class IconCellDelegate(QStyledItemDelegate):
     """Render optional file icons and handle safe external image drops when configured.
 
@@ -407,6 +538,9 @@ class IconCellDelegate(QStyledItemDelegate):
             parent.setAcceptDrops(True)
             parent.viewport().setAcceptDrops(True)
             parent.viewport().installEventFilter(self)
+            self.imageClipboard = ImageCellClipboard(parent, self.dropIndex, self._queueIconMime, self.copyImagePath)
+            parent.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            parent.customContextMenuRequested.connect(self._imageContextMenu)
         logger.debug('Icon delegate initialized: folder=%s fallback=%s drop_column=%s',
                      iconsDir, defaultIcons is not None, dropColumn)
 
@@ -431,6 +565,15 @@ class IconCellDelegate(QStyledItemDelegate):
         if not os.path.isabs(path) and self.iconsDir:
             path = os.path.join(self.iconsDir, path)
         return path
+
+    def displayedImagePath(self, index):
+        """Return the custom icon or displayed default. @param index [QModelIndex] Eligible icon cell."""
+        return self.imagePath(index) or self.defaultIconPath(index)
+
+    def copyImagePath(self, index):
+        """Resolve the icon to copy. @param index [QModelIndex] Selected cell or icon row caption."""
+        source = self.dropIndex(index)
+        return self.displayedImagePath(source) if source.isValid() else ''
 
     def defaultIconPath(self, index: QModelIndex) -> str:
         """Qt resource path of the default icon for the cell's part, or ''.
@@ -721,10 +864,29 @@ class IconCellDelegate(QStyledItemDelegate):
         self._setDropRow(-1)
         logger.debug('Image dropped into icon cell: row=%s column=%s %s',
                      index.row(), index.column(), ElCommon.describeMime(event.mimeData()))
-        pending = QPersistentModelIndex(index)
-        mime = ElCommon.copyMimeData(event.mimeData())
-        QTimer.singleShot(0, lambda: self._applyDroppedMime(pending, mime))
+        self._queueIconMime(index, ElCommon.copyMimeData(event.mimeData()))
         return True
+
+    def _imageContextMenu(self, point):
+        """Offer image clipboard commands. @param point [QPoint] Viewport menu position."""
+        view = self.parent()
+        index = view.indexAt(point)
+        if not index.isValid():
+            return
+        menu = QMenu(view)
+        copyAction = menu.addAction('')
+        pasteAction = menu.addAction('')
+        if self.imageClipboard.configureContextActions(copyAction, pasteAction, index):
+            target = QPersistentModelIndex(index)
+            copyAction.triggered.connect(lambda: self.imageClipboard.copy(QModelIndex(target)))
+            pasteAction.triggered.connect(lambda: self.imageClipboard.paste(QModelIndex(target)))
+            menu.exec(view.viewport().mapToGlobal(point))
+        menu.deleteLater()
+
+    def _queueIconMime(self, index, mime):
+        """Schedule an owned image transfer. @param index [QModelIndex]; mime [QMimeData]."""
+        pending = QPersistentModelIndex(index)
+        QTimer.singleShot(0, lambda: self._applyDroppedMime(pending, mime))
 
     def _applyDroppedMime(self, index, mime):
         """Decode a retained drop after the native event and update its original persistent cell.
@@ -736,8 +898,8 @@ class IconCellDelegate(QStyledItemDelegate):
         if sip.isdeleted(self):
             return
         view = self.parent()
-        if not isinstance(view, QAbstractItemView) or sip.isdeleted(view) or not index.isValid():
-            logger.debug('Discarding icon drop: view or target row was removed')
+        if not isinstance(view, QAbstractItemView) or sip.isdeleted(view) or not index.isValid() or index.model() is not view.model():
+            logger.debug('Discarding icon transfer: view, model or target row changed')
             return
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         error = None
