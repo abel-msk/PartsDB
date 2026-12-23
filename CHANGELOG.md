@@ -2,6 +2,14 @@
 
 [Русская версия](CHANGELOG.ru.md)
 
+## 3.3 — 2026-12-23
+
+- Run commands from the Catalog, Projects and Orders menus. Selection-sensitive commands check the focused list and selected item before running.
+- Open **About PartsDB** to see the version, build number, description and GitHub link.
+- Copy and paste catalog and order icons through the Edit menu.
+- Track deliveries through the Magnit shipment-tracking plugin. Order forms use the catalog section’s Auto SI units.
+- Match component packages even when their names use different hyphenation.
+
 ## 3.2 — 2026-12-13
 
 - Enter order descriptions in either creation dialog and edit them in active order details. Schema 23 adds `orders.description`.

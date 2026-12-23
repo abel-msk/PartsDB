@@ -2,9 +2,12 @@ from ElTranslations import translate
 from PyQt6.QtCore import QT_TRANSLATE_NOOP
 from ElTranslations import TranslatedAction as QAction
 from ElTranslations import LanguageManager
-from ElWindowTexts import mainWindowTexts, tabMenuTexts, selectCatalogSectionText, selectCatalogPartText
+from ElWindowTexts import (mainWindowTexts, tabMenuTexts, selectCatalogSectionText,
+                           selectCatalogPartText, aboutWindowTexts)
 from ElConstants import (PROJECT_RIGHT_DEFAULT_WIDTH, CONFIG_ORDER_RIGHT_WIDTH,
-                         CONFIG_BROWSER_PATH, CONFIG_BROWSER_PARAMS, DEFAULT_BROWSER_PARAMS)
+                         CONFIG_BROWSER_PATH, CONFIG_BROWSER_PARAMS, DEFAULT_BROWSER_PARAMS,
+                         APP_VERSION, APP_BUILD_FILE, SOURCE_BUILD_NUMBER)
+from pathlib import Path
 from ElBrowserLaunch import browserCommand
 from PyQt6.QtGui import QActionGroup
 import logging
@@ -309,6 +312,13 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.copyAction, self.pasteAction = ImageCellClipboard.addMenuActions(
             self.editMenu, self._activeImageClipboard)
         setup = self.setupMenu = bar.addMenu("")
+        self.helpMenu = None
+        about_menu = file
+        if sys.platform != "darwin" or not bar.isNativeMenuBar():
+            about_menu = self.helpMenu = bar.addMenu("")
+        self.aboutAction = QtGui.QAction(self)
+        self.aboutAction.setMenuRole(QtGui.QAction.MenuRole.AboutRole)
+        self.aboutAction.triggered.connect(self.showAbout)
         self.tabMenuBindings = (
             self._bindTabMenu(self.catalogMenu, self.catalog_tab, (
                 self.EditHdrBtn, self.CloneHdrBtn, self.addPartBtn,
@@ -336,6 +346,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         save_act.setShortcut("Ctrl+N")
         save_act.triggered.connect(self.newDB)
         file.addAction(save_act)
+        about_menu.addAction(self.aboutAction)
 
         open_act = QAction(QT_TRANSLATE_NOOP("PartsDB", 'Docs open exe'), self)
         open_act.setStatusTip(QT_TRANSLATE_NOOP("PartsDB", 'Configure applications for opening documents'))
@@ -386,6 +397,24 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         if tab is self.orders_tab:
             return self.ordersUi.partDelegate.imageClipboard
         return None
+
+    def showAbout(self):
+        """Show the application version, build number and purpose.
+
+        @return [None] Display the About dialog for the running application.
+        """
+        build = SOURCE_BUILD_NUMBER
+        if getattr(sys, "frozen", False):
+            try:
+                build = Path(__file__).with_name(APP_BUILD_FILE).read_text(encoding="ascii").strip()
+            except (OSError, UnicodeError):
+                logger.debug("Could not read the packaged build number", exc_info=True)
+            if not build.isdecimal():
+                logger.debug("Packaged build number is invalid: %r", build)
+                build = SOURCE_BUILD_NUMBER
+        logger.debug("Showing About dialog: version=%s build=%s", APP_VERSION, build)
+        title, text = aboutWindowTexts(APP_VERSION, build)
+        QMessageBox.about(self, title, text)
 
     def _bindTabMenu(self, menu, tab, buttons):
         """Expose the tab's buttons as commands in the main menu.

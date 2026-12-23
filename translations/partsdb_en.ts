@@ -2,6 +2,25 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="en" sourcelanguage="en">
   <context>
+    <name>About</name>
+    <message>
+      <source>About PartsDB</source>
+      <translation>About PartsDB</translation>
+    </message>
+    <message>
+      <source>Help</source>
+      <translation>Help</translation>
+    </message>
+    <message>
+      <source>PartsDB helps you manage electronic components, project parts and orders.</source>
+      <translation>PartsDB helps you manage electronic components, project parts and orders.</translation>
+    </message>
+    <message>
+      <source>Version {version} · Build {build}</source>
+      <translation>Version {version} · Build {build}</translation>
+    </message>
+  </context>
+  <context>
     <name>AppPathDialog</name>
     <message>
       <source>...</source>

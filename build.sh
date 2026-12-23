@@ -76,7 +76,7 @@ if [ $RUN_TESTS -eq 1 ]; then
     echo "=== Unit tests passed ==="
 fi
 
-if [ $RUN_BUILD -eq 1 ]; then
+if [ $RUN_BUILD -eq 1 ]; then (
     echo "=== Build ==="
     "$PYTHON" tools/translations.py --check --compile || exit $?
     # PyInstaller from the same Python as the app, so it bundles the venv's PyQt6 and other packages
@@ -84,7 +84,20 @@ if [ $RUN_BUILD -eq 1 ]; then
         echo "PyInstaller is not installed for $PYTHON. Install it: $PYTHON -m pip install pyinstaller" >&2
         exit 1
     fi
-    "$PYTHON" -m PyInstaller  -F --onefile --windowed  -y  --clean --name="ElPartsDB" --icon="icons/ElPartsCatalog.icns" --add-data="translations:translations" --add-data="ElPartsPluginApi:ElPartsPluginApi" --add-data="ElPluginMgr:ElPluginMgr" main.py || exit $?
+    build_metadata_dir=$(mktemp -d "${TMPDIR:-/tmp}/partsdb-build.XXXXXX") || exit $?
+    trap 'rm -rf -- "$build_metadata_dir"' EXIT
+    build_metadata_file=$("$PYTHON" -c 'from ElConstants import APP_BUILD_FILE; print(APP_BUILD_FILE)') || exit $?
+    build_number=$(date -u +%Y%m%d%H%M%S) || exit $?
+    printf '%s\n' "$build_number" > "$build_metadata_dir/$build_metadata_file" || exit $?
+    echo "PartsDB build $build_number"
+    "$PYTHON" -m PyInstaller --onefile --windowed --noconfirm --clean \
+        --name ElPartsDB --specpath "$build_metadata_dir" \
+        --icon "$PWD/icons/ElPartsCatalog.icns" \
+        --add-data "$PWD/translations:translations" \
+        --add-data "$PWD/ElPartsPluginApi:ElPartsPluginApi" \
+        --add-data "$PWD/ElPluginMgr:ElPluginMgr" \
+        --add-data "$build_metadata_dir/$build_metadata_file:." "$PWD/main.py"
+) || exit $?
 fi
 
 build_plugin() {

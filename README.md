@@ -1,4 +1,4 @@
-# PartsDB 3.2
+# PartsDB 3.3
 
 [Русская версия](README.ru.md)
 
@@ -14,9 +14,10 @@ received parts to the catalog.
 
 ![Catalog: Main window.](docs/images/main_win.png)
 
-Version **3.2** adds order descriptions and lets you link project positions to
-existing orders. The database schema is **23**. See the
-[3.2 changelog](CHANGELOG.md#32--2026-12-13),
+Version **3.3** adds menus for the three main tabs, an About dialog with build
+details, and shipment tracking through the Magnit plugin. The database schema is
+**26**. See the
+[3.3 changelog](CHANGELOG.md#33--2026-12-23),
 [reservation guide](docs/project-reservations.en.md) and
 [variable templates and browser setup](docs/string-templates.en.md).
 

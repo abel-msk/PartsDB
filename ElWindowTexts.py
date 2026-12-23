@@ -3,6 +3,7 @@
 Call the matching function after setupUi and again when the language changes.
 Only interface texts are updated; user input and widget state are preserved.
 """
+from ElConstants import APP_PROJECT_URL
 from ElTranslations import currentLanguage, translate
 
 
@@ -27,6 +28,25 @@ def mainWindowTexts(window):
     window.fileMenu.setTitle(translate("PartsDB", "File"))
     window.setupMenu.setTitle(translate("PartsDB", "Setup"))
     window.languageMenu.setTitle(translate("PartsDB", "Language"))
+    if window.helpMenu is not None:
+        window.helpMenu.setTitle(translate("About", "Help"))
+    window.aboutAction.setText(translate("About", "About PartsDB"))
+
+
+def aboutWindowTexts(version, build):
+    """Translate the title and contents of the About dialog.
+
+    @param version [str] Application release version.
+    @param build [str] Build number for the running application.
+    @return [tuple[str, str]] Dialog title and formatted details.
+    """
+    title = translate("About", "About PartsDB")
+    release = translate("About", "Version {version} · Build {build}").format(version=version, build=build)
+    description = translate("About", "PartsDB helps you manage electronic components, project parts and orders.")
+    return title, (
+        f'<p><b>PartsDB</b><br>{release}</p><p>{description}</p>'
+        f'<p><a href="{APP_PROJECT_URL}">GitHub</a></p>'
+    )
 
 
 def tabMenuTexts(window):

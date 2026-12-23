@@ -2,6 +2,25 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="ru" sourcelanguage="en">
   <context>
+    <name>About</name>
+    <message>
+      <source>About PartsDB</source>
+      <translation>О программе PartsDB</translation>
+    </message>
+    <message>
+      <source>Help</source>
+      <translation>Справка</translation>
+    </message>
+    <message>
+      <source>PartsDB helps you manage electronic components, project parts and orders.</source>
+      <translation>PartsDB помогает вести учёт электронных компонентов, деталей проектов и заказов.</translation>
+    </message>
+    <message>
+      <source>Version {version} · Build {build}</source>
+      <translation>Версия {version} · Сборка {build}</translation>
+    </message>
+  </context>
+  <context>
     <name>AppPathDialog</name>
     <message>
       <source>...</source>

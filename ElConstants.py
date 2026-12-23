@@ -2,6 +2,11 @@
 import re
 from PyQt6.QtCore import Qt
 
+APP_VERSION = "3.3"
+APP_PROJECT_URL = "https://github.com/abel-msk/PartsDB"
+APP_BUILD_FILE = "partsdb-build.txt"
+SOURCE_BUILD_NUMBER = "0"
+
 SUBTITLE_ROLE = Qt.ItemDataRole.UserRole + 1
 TWO_LINE_MARGIN = 6
 TWO_LINE_GAP = 2
