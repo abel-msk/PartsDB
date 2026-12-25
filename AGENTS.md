@@ -46,6 +46,14 @@ for new documents in `docs/`, use `<name>.md` for Russian and `<name>.en.md`
 for English. Link each version to its counterpart. Link `README.md` to English
 documentation and `README.ru.md` to Russian documentation.
 
+## Тестирование новых функций / Testing new functionality
+
+При добавлении каждой новой функции обязательно добавлять автоматические тесты,
+покрывающие её поведение, и запускать их перед завершением задачи.
+
+For every new feature or function, add automated tests covering its behavior
+and run them before completing the task.
+
 ## Тестовые базы и резервные копии
 
 После успешного полного прогона тестов удалять временную `test_db.sqlite` в корне
