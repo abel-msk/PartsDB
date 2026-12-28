@@ -2,7 +2,7 @@
 import re
 from PyQt6.QtCore import Qt
 
-APP_VERSION = "3.3"
+APP_VERSION = "3.4"
 APP_PROJECT_URL = "https://github.com/abel-msk/PartsDB"
 APP_BUILD_FILE = "partsdb-build.txt"
 SOURCE_BUILD_NUMBER = "0"

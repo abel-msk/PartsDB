@@ -2,6 +2,12 @@
 
 [Русская версия](CHANGELOG.ru.md)
 
+## 3.4 — 2026-12-04
+
+- - Added shop and delivery-service settings, order creation and editing, tracking numbers, and links between project positions and existing orders.
+- - Added order details and project quantities, shared URL/file/order template handling, and cross-platform browser launching.
+- - Improved project matching, reservations and purchase calculations; added schema migrations and bilingual order/database guides.
+- - Updated order and project workflows, UI, translations and regression coverage.
 ## 3.3 — 2026-12-23
 
 - Run commands from the Catalog, Projects and Orders menus. Selection-sensitive commands check the focused list and selected item before running.
