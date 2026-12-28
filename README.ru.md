@@ -305,6 +305,11 @@ python main.py -c tests/elworks.test.conf -v
 `python tools/cleanup_test_databases.py --success` при успехе или `--failed`
 при ошибке.
 
+GitHub Actions запускает полный набор тестов при создании pull request в `main`,
+изменениях в `main` и отправке тегов версии вида `v*`. Публикуйте релиз GitHub
+после успешной проверки **Tests** для соответствующего тега. Workflow также можно
+запустить вручную на вкладке **Actions**.
+
 ### Документация плагинов
 
 - [Автоматическое и ручное сопоставление деталей](docs/parts-matching.md) · [English version](docs/parts-matching.en.md).

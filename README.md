@@ -310,6 +310,11 @@ The source `tests/imported.sqlite`, input data and archived fixtures are preserv
 For direct unittest runs, use `python tools/cleanup_test_databases.py --success`
 after success or `--failed` after failure.
 
+GitHub Actions runs the same full suite on pull requests to `main`, pushes to
+`main`, and pushes of version tags matching `v*`. Publish a GitHub Release after
+the corresponding tag's **Tests** check passes. You can also start the workflow
+manually from the **Actions** tab.
+
 ### Documentation
 
 - [Automatic and manual matching, search and ignored positions](docs/parts-matching.en.md).
