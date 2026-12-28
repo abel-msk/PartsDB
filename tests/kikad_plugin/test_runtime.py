@@ -76,14 +76,14 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(len(self.repo.changes(self.project, project_id).unchanged), 31)
         self.assertEqual(self.conn.execute('SELECT quantity FROM PARTS WHERE id=?', (self.part_id,)).fetchone(), (100,))
 
-    def test_changed_requirements_keep_match_and_mark_review(self):
+    def test_changed_requirements_remove_stock_link(self):
         project_id = self.save()
         component_id = self.match(project_id)
         self.project.components[0].properties['Voltage'] = '50 V'
         self.assertEqual(len(self.repo.changes(self.project, project_id).changed), 1)
         self.save(project_id)
-        self.assertEqual(self.conn.execute('SELECT component_id,needs_review FROM PROJECT_COMPONENT_MATCHES').fetchone(),
-                         (component_id, 1))
+        self.assertIn(component_id, {row['id'] for row in self.repo.components(project_id)})
+        self.assertEqual(self.repo.matches(project_id), {})
 
     def test_reference_rename_preserves_match_without_review(self):
         project_id = self.save()

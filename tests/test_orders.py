@@ -81,7 +81,9 @@ class OrdersTests(unittest.TestCase):
         window.prj_parts_all.setModel(model)
         window.prj_parts_all.setCurrentIndex(model.index(0, 0))
         window.projWindow = SimpleNamespace(project=SimpleNamespace(id=project_id),
-            sectionSelector=SimpleNamespace(currentTypeId=None))
+            sectionSelector=SimpleNamespace(currentTypeId=None),
+            componentsModel=SimpleNamespace(canOrder=lambda _component_id: True,
+                                            componentValue=lambda _component_id, _field: 1))
         return OrderProcessing(self.factory, window)
 
     def test_track_selected_order_with_existing_tracking_number(self):
@@ -227,13 +229,36 @@ class OrdersTests(unittest.TestCase):
         """
         dialog = OrderDialog(self.factory.scheme, quantity=0)
         self.addCleanup(dialog.close)
-        ok = dialog.ui.buttons.button(QDialogButtonBox.StandardButton.Ok)
+        ok = dialog.ui.buttonBox.button(QDialogButtonBox.StandardButton.Ok)
         self.assertEqual(dialog.ui.quantity.value(), 0)
         self.assertFalse(ok.isEnabled())
         dialog.ui.quantity.setValue(3)
         self.assertTrue(ok.isEnabled())
         dialog.ui.quantity.setValue(0)
         self.assertFalse(ok.isEnabled())
+
+    def test_project_quantity_warning_blocks_zero_and_below_minimum(self):
+        """Validate the project quantity when the user presses OK and allow a larger quantity."""
+        dialog = OrderDialog(self.factory.scheme, quantity=4, project_position=(1, 2))
+        self.addCleanup(dialog.close)
+        dialog.ui.order_id.setText('PROJECT-MINIMUM')
+        self.assertEqual(dialog.ui.quantity.value(), 4)
+        ok = dialog.ui.buttonBox.button(QDialogButtonBox.StandardButton.Ok)
+        with patch('ElOrderDialog.QMessageBox.warning') as warning:
+            for quantity in (0, 3):
+                with self.subTest(quantity=quantity):
+                    warning.reset_mock()
+                    dialog.ui.quantity.setValue(quantity)
+                    ok.click()
+                    warning.assert_called_once()
+                    self.assertIn('4', warning.call_args.args[2])
+                    self.assertIsNone(dialog.orderId)
+                    self.assertEqual(self.store.orders(), [])
+            warning.reset_mock()
+            dialog.ui.quantity.setValue(6)
+            ok.click()
+            warning.assert_not_called()
+        self.assertEqual(self.store.orders()[0]['quantity'], 6)
 
     def test_saved_designer_form_initializes_order_controller(self):
         """Load the saved Designer source to catch renamed or missing controller widgets.
@@ -247,6 +272,27 @@ class OrdersTests(unittest.TestCase):
         self.assertIs(window.cur_order_tbl.model(), controller.ordersModel)
         self.assertNotIn('order_detail_tbl', controller.layouts)
         self.assertTrue(window.orders_tab.isAncestorOf(window.order_splitter))
+
+    def test_saved_designer_order_dialog_supports_both_modes(self):
+        """Exercise the saved .ui against the controller before regenerating Python."""
+        from PyQt6 import uic
+
+        ui_path = Path(__file__).resolve().parents[1] / 'qt' / 'ElOrderWnd.ui'
+        form_class, _ = uic.loadUiType(str(ui_path))
+        order_id = self.store.create(self.market_id, 'DESIGNER')
+        with patch('ElOrderDialog.Ui_OrderWnd', form_class):
+            dialog = OrderDialog(self.factory.scheme, project_position=(1, 1), quantity=3)
+        self.addCleanup(dialog.close)
+        ui = dialog.ui
+        self.assertTrue(ui.new_order_radio.isChecked())
+        self.assertFalse(ui.order_mode_frm.isHidden())
+        self.assertEqual(ui.quantity.value(), 3)
+        ui.exist_order_radio.click()
+        self.assertTrue(ui.new_order_frm.isHidden())
+        self.assertFalse(ui.exist_order_frm.isHidden())
+        self.assertIsNone(dialog.selectedOrderId())
+        ui.exist_order_tbl.selectRow(0)
+        self.assertEqual(dialog.selectedOrderId(), order_id)
 
     def test_create_order_button_uses_nested_section_keys_and_si_units(self):
         """Create a manual order through the Orders button using a dynamic SI key row."""
@@ -269,6 +315,8 @@ class OrdersTests(unittest.TestCase):
             @return [int] Qt dialog result.
             """
             from ElCommonUI import SiUnitComboBox
+            self.assertTrue(dialog.ui.order_mode_frm.isHidden())
+            self.assertTrue(dialog.ui.exist_order_frm.isHidden())
             combo = dialog.ui.part_type
             index = combo.findText('Components/Resistors')
             self.assertGreaterEqual(index, 0)
@@ -473,7 +521,7 @@ class OrdersTests(unittest.TestCase):
         def accept_order():
             """Accept the real creation dialog. @return [None] Persist its captured purchase."""
             dialog = app.activeModalWidget()
-            dialog.ui.number.setText('LINKED')
+            dialog.ui.order_id.setText('LINKED')
             dialog.accept()
         with patch('ElOrderProcessing.ElDBDataParts.projectOrderSnapshot', return_value=(part.id, snapshot)):
             QTimer.singleShot(0, accept_order)
@@ -648,7 +696,7 @@ class OrdersTests(unittest.TestCase):
         def accept_order():
             """Save the live order dialog. @return [None] Capture its pending part snapshot."""
             dialog = app.activeModalWidget()
-            dialog.ui.number.setText('DRAFT-ORDER')
+            dialog.ui.order_id.setText('DRAFT-ORDER')
             dialog.accept()
         with patch('ElOrderProcessing.ElDBDataParts.projectOrderSnapshot', return_value=(None, snapshot)):
             QTimer.singleShot(0, accept_order)
@@ -739,7 +787,7 @@ class OrdersTests(unittest.TestCase):
         self.addCleanup(dialog.close)
         self.assertEqual(dialog.ui.quantity.value(), 1)
         dialog.ui.quantity.setValue(7)
-        dialog.ui.number.setText('QUANTITY')
+        dialog.ui.order_id.setText('QUANTITY')
         dialog.accept()
         order_id = dialog.orderId
         self.assertEqual(self.store.orders()[0]['quantity'], 7)
@@ -1007,7 +1055,7 @@ class OrdersTests(unittest.TestCase):
         self.assertEqual(self.store.orders()[0]['part_data'], order['part_data'])
 
     def test_delivered_order_updates_catalog_once_and_moves_to_green_history(self):
-        """Receive the edited snapshot and increment existing stock through the real completion prompt.
+        """Increment existing stock and retain catalog fields through the real completion prompt.
 
         @return [None] Verify atomic receipt, catalog parameters, history color and duplicate protection.
         """
@@ -1029,7 +1077,7 @@ class OrdersTests(unittest.TestCase):
         self.assertEqual(list(catalog_signal), [[part.id]])
         stored = self.factory.loadElementById(part.id)
         self.assertEqual(stored['quantity'], 8)
-        self.assertEqual(stored['part_num'], 'Received snapshot')
+        self.assertEqual(stored['part_num'], 'Original')
         self.assertTrue(stored['present'])
         self.assertEqual(self.store.orders()[0]['status'], 'completed')
         self.assertEqual(controller.ordersModel.rowCount(), 0)
@@ -1156,17 +1204,17 @@ class OrdersTests(unittest.TestCase):
         """
         dialog = OrderDialog(self.factory.scheme)
         self.addCleanup(dialog.close)
-        self.assertEqual(dialog.ui.market.currentData(), self.market_id)
+        self.assertEqual(dialog.ui.shop_name.currentData(), self.market_id)
         with patch.object(QMessageBox, 'critical') as error, self.assertLogs('ElOrderDialog', level='ERROR'):
             dialog.accept()
         error.assert_called_once()
         self.assertIsNone(dialog.orderId)
-        dialog.ui.number.setText('0001')
+        dialog.ui.order_id.setText('0001')
         dialog.reject()
         self.assertEqual(self.store.orders(), [])
         dialog = OrderDialog(self.factory.scheme)
         self.addCleanup(dialog.close)
-        dialog.ui.number.setText('0002')
+        dialog.ui.order_id.setText('0002')
         dialog.accept()
         self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
         dialog.accept()
@@ -1174,8 +1222,8 @@ class OrdersTests(unittest.TestCase):
         self.markets.delete(self.market_id)
         empty = OrderDialog(self.factory.scheme)
         self.addCleanup(empty.close)
-        self.assertFalse(empty.ui.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled())
-        self.assertFalse(empty.ui.hint.isHidden())
+        self.assertFalse(empty.ui.buttonBox.button(QDialogButtonBox.StandardButton.Ok).isEnabled())
+        self.assertTrue(empty.ui.shop_name.toolTip())
 
     def test_start_button_creates_order_and_populates_details(self):
         """Use the actual modal creation path and select a row by its number cell.
@@ -1190,7 +1238,7 @@ class OrdersTests(unittest.TestCase):
             """
             dialog = app.activeModalWidget()
             self.assertIsInstance(dialog, OrderDialog)
-            dialog.ui.number.setText('00123')
+            dialog.ui.order_id.setText('00123')
             dialog.accept()
         QTimer.singleShot(0, complete_dialog)
         controller.ui.order_part_cmd.click()

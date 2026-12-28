@@ -153,6 +153,7 @@ ORDER_TABLE_COLUMNS = {
 }
 
 ORDER_PROJECT_PART_FIELDS = ('model', 'value_raw', 'footprint', 'quantity', 'reference', 'description')
+ORDER_DIRECT_SOURCE_FIELD = 'direct_order'
 ORDER_PURCHASE_SOURCE_FIELDS = ('project_id', 'component_id', 'kind', 'value_raw', 'footprint',
                                'model', 'nominal_value', 'nominal_unit')
 

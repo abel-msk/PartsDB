@@ -1,6 +1,7 @@
 """Data access for project table layouts, grouped imports, matches and reservations."""
 import ElCommon
-from ElConstants import PROJECT_TABLE_DEFAULT_WIDTH, PROJECT_TABLE_PROPORTION_TOTAL
+from ElConstants import (ORDER_STATUS_COMPLETED,
+                         PROJECT_TABLE_DEFAULT_WIDTH, PROJECT_TABLE_PROPORTION_TOTAL)
 
 
 logger = ElCommon.setLogger(__name__)
@@ -13,11 +14,19 @@ def componentTableStates(factory, project_id):
     @return [dict] Raw state maps; an empty selection supplies empty maps without querying SQLite.
     """
     if project_id is None:
-        return dict(matches={}, shortages={}, reserved=set(), ordered=set())
+        return dict(matches={}, shortages={}, reserved=set(), ordered={}, received=set(), closed=False)
+    closed = factory.scheme.projectClosed(project_id)
+    shortages = factory.scheme.projectOrderQuantities(project_id)
+    received = factory.scheme.orderedProjectComponents(
+        project_id, (ORDER_STATUS_COMPLETED,), dict.fromkeys(shortages, 1))
     return dict(matches=factory.scheme.loadProjectMatches(project_id),
-                shortages=factory.scheme.projectOrderQuantities(project_id),
+                shortages=shortages,
                 reserved=factory.scheme.reservedProjectComponents(project_id),
-                ordered=factory.scheme.orderedProjectComponents(project_id))
+                ordered=factory.scheme.activeProjectOrderParts(
+                    project_id,
+                    {component_id: shortage for component_id, shortage in shortages.items()
+                     if shortage or component_id in received}),
+                received=received, closed=closed)
 
 
 def componentTableData(factory, project_id):
@@ -43,13 +52,14 @@ def componentMatchingRows(factory, project_id):
             if not row['ignored'] and row['id'] not in reserved]
 
 
-def setComponentMatch(factory, component_id, part_id):
+def setComponentMatch(factory, component_id, part_id, *, reset_orders=False):
     """Save a table position's confirmed catalog link.
 
     @param factory [DBFactory]; component_id [int]; part_id [int, None] None clears the link.
-    @return [None] Reconcile existing reservation membership through the schema layer.
+    @param reset_orders [bool] Detach saved orders while clearing the catalog link.
+    @return [int] Number of orders detached.
     """
-    factory.scheme.setProjectMatch(component_id, part_id)
+    return factory.scheme.setProjectMatch(component_id, part_id, reset_orders=reset_orders)
 
 
 def columnWidths(factory, table_name):
@@ -199,6 +209,16 @@ def orderedComponents(factory, project_id):
 def projectReserved(factory, project_id):
     """Read reservation state. @param factory [DBFactory]; project_id [int] project identity."""
     return factory.scheme.projectReserved(project_id)
+
+
+def projectClosed(factory, project_id):
+    """Read lifecycle state. @param factory [DBFactory]; project_id [int] Project identity."""
+    return factory.scheme.projectClosed(project_id)
+
+
+def setProjectClosed(factory, project_id, closed):
+    """Change lifecycle state. @param factory [DBFactory]; project_id [int]; closed [bool]."""
+    factory.scheme.setProjectClosed(project_id, closed)
 
 
 def projectById(factory, project_id):

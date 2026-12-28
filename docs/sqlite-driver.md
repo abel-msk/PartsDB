@@ -96,7 +96,7 @@ AUTOINCREMENT и импорт без Qt. Архитектурная провер
 в `ElData/ElDBConnect.py`. Прямой SQL в тестах разрешён.
 
 После полного прогона очистка или ротация тестовых БД выполняется `build.sh`
-по правилам [AGENTS.md](../AGENTS.md).
+по правилам правилам проекта.
 
 
 ## Qt item roles and drag data

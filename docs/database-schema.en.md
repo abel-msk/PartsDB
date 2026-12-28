@@ -2,8 +2,8 @@
 
 [Русская версия](database-schema.md)
 
-Updated: December 13, 2026. Application version **3.2**, database
-schema **23**. This reference covers every application table, field, default,
+Updated: December 18, 2026. Application version **3.2**, database
+schema **27**. This reference covers every application table, field, default,
 constraint, seeded reference and storage convention. It was checked against
 `ElData/ElDBScheme.py`, `ElConstants.py` and a new disposable database; the personal
 stock database was not opened or changed for this update.
@@ -346,8 +346,10 @@ Imported project metadata, source, import state and reservation state.
 | `needs_reload` | INTEGER NOT NULL DEFAULT 1 | 0: current import; 1: reimport required. |
 | `properties_json` | TEXT NOT NULL DEFAULT '{}' | ImportedProject extra properties serialized as JSON. |
 | `reserved` | INTEGER NOT NULL DEFAULT 0 | 0/1: persisted reservation state, introduced in schema 13. |
+| `closed` | INTEGER NOT NULL DEFAULT 0 | 1 for a closed project, introduced in schema 27. |
 
-`id` uses AUTOINCREMENT; needs_reload and reserved have CHECK IN (0,1).
+`id` uses AUTOINCREMENT. The `needs_reload`, `reserved` and `closed` flags accept 0 or 1.
+Closing a project releases all its reservations. Reopening leaves it unreserved.
 plugin_id has no foreign key so project data survives plugin removal. PartsDB
 owns the internal ID, importer selection, source URI and service flags. The plugin
 supplies ImportedProject metadata. There are no page/sheet tracking fields or
@@ -702,8 +704,8 @@ Shop orders introduced in schema 17.
 
 **New order** (`order_part_cmd`) accepts a shop, external number and positive
 whole quantity for the selected `prj_parts_all` row. Confirmed matches prefill the current
-shortage after other reservations; own reservation is excluded. Unmatched rows start at 1.
-A calculated 0 remains visible and disables OK until positive input. **OK** saves atomically; **Cancel** writes
+shortage after other reservations; own reservation is excluded. Unmatched rows start at full demand.
+The proposed quantity is the minimum for a new order and is at least one. **OK** saves atomically; **Cancel** writes
 nothing. An empty shop directory disables OK. The external number is text.
 `cur_order_tbl` displays shop, number, quantity, status, creation date and description.
 Both creation forms accept the description, which can be edited in an active order.
@@ -712,19 +714,24 @@ the selected catalog section's headers. Hidden fields are omitted and key
 captions are bold. Total order quantity replaces the stock quantity field.
 Use **Link to existing order** in the project position's context menu to assign
 it to an active order. An order's quantity covers linked positions in their
-saved order. Quantities from non-cancelled orders are combined for the same
-requirement, and **Ordered** appears when they cover the expected quantity.
+saved order. **Ordered** appears when orders cover the requirement and some
+quantity is still pending. Receipt confirms the catalog link for current source
+positions. It shows **Found** on unreserved or closed projects. On reserved
+projects, the received position enters the reservation and shows **Reserved**
+when available stock covers it or **Not enough** when stock remains short.
 The order's project part list displays the imported description saved in each
 source snapshot.
 The selected project position supplies its section and available properties. Edits,
 including icons, update only the order. Internal IDs remain hidden. Renaming or
 deleting a shop preserves its original order name. Creating an order does not
-change stock quantities. Source purchase positions are hidden for active and
-delivered orders and restored after revocation. Changed requirements and new
-positions remain available for purchase.
+change stock quantities. Active orders offset purchase demand. After receipt,
+that demand is recalculated from available stock and reservations. Changed
+requirements remain available for purchase.
 
-Delivery updates or creates the catalog card and adds its quantity in the same
-transaction that closes the order. Cancellation changes only its status.
+Delivery adds the order quantity to the linked or matching catalog card. If no
+card matches, it creates one with the saved properties. The inventory credit,
+project links, reservation adjustments and order completion commit together.
+Cancellation changes only the order status.
 Closed orders appear only in history, newest creation date first; Cancel is red,
 Completed is green. History property editors permit copying but discard all edits.
 

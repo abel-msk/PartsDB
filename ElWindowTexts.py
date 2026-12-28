@@ -58,7 +58,7 @@ def tabMenuTexts(window):
     menu_captions = {
         window.addTypeBtn: translate("PartsDB", "Add Section"),
         window.delTypeBtn: translate("PartsDB", "Delete Section"),
-        window.reset_cmd: translate("ProjectSelector", "Unlink from Catalog"),
+        window.reset_cmd: translate("ProjectSelector", "Reset"),
         window.p_link_cmd: translate("ProjectSelector", "Link to Catalog"),
     }
     edit, copy, paste = editMenuTexts()
@@ -544,14 +544,23 @@ def projectImportDateText(value, locale=None):
     return (locale or QLocale.system()).toString(timestamp.toLocalTime(), QLocale.FormatType.ShortFormat)
 
 
-def projectReservationStatusText(reserved):
+def projectReservationStatusText(reserved, closed=False):
     """Translate the persisted project reservation state.
 
     @param reserved [bool] True when project requirements are reserved.
-    @return [str] Localized Reserved or Not reserved caption.
+    @param closed [bool] Closed lifecycle state, which takes precedence.
+    @return [str] Localized project status.
     """
+    if closed:
+        return translate('ProjectSelector', 'Closed')
     return (translate('ProjectSelector', 'Reserved') if reserved
             else translate('ProjectSelector', 'Not reserved'))
+
+
+def projectClosureActionText(closed):
+    """Translate the lifecycle action. @param closed [bool] True offers to reopen the project."""
+    return (translate('ProjectSelector', 'Reopen project') if closed
+            else translate('ProjectSelector', 'Close project'))
 
 
 def orderedProjectPartHeaders():
@@ -625,15 +634,6 @@ def projectReleaseAllReservationsText():
     return translate('ProjectSelector', 'Release project reservations')
 
 
-def orderStockWarningTexts():
-    """Warn before creating an order for a linked part already present in stock.
-
-    @return [tuple[str, str]] Localized warning title and confirmation question.
-    """
-    return (translate('Orders', 'Part already in stock'),
-            translate('Orders', 'This part is already in stock. Continue creating an order?'))
-
-
 def orderPropertyHeaders():
     """Return the order property table titles. @return [list[str]] Field name and value."""
     return [translate('PartsDB', 'Field'), translate('Orders', 'Value')]
@@ -697,29 +697,21 @@ def marketsDialogErrorText(message):
 
 
 def orderDialogTexts(window):
-    """Translate the form for a shop order.
+    """Translate the shared order form and its current catalog key labels.
 
-    @param window [OrderDialog] Initialized shop, number and quantity form.
-    @return [None] Update captions without changing input.
-    """
-    window.setWindowTitle(translate('Orders', 'New order'))
-    window.ui.marketLabel.setText(translate('Orders', 'Shop'))
-    window.ui.numberLabel.setText(translate('Orders', 'Order number'))
-    window.ui.quantityLabel.setText(orderQuantityText())
-    window.ui.descriptionLabel.setText(orderDescriptionText())
-    window.ui.hint.setText(translate('Orders', 'Add a shop in Setup → Shops before creating an order.'))
-    dialogButtonTexts(window.ui.buttons)
-
-
-def manualOrderDialogTexts(window):
-    """Translate the manual order form and its current catalog key labels.
-
-    @param window [ManualOrderDialog] Initialized section and order form.
-    @return [None] Preserve current selections and input.
+    @param window [OrderDialog] Initialized new and existing order form.
+    @return [None] Preserve selections and input.
     """
     from ElTranslations import defaultHeaderText
     ui = window.ui
-    window.setWindowTitle(translate('Orders', 'New order'))
+    new_order = translate('Orders', 'New order')
+    window.setWindowTitle(translate('Orders', 'Order') if window.projectPosition else new_order)
+    ui.new_order_radio.setText(new_order)
+    ui.exist_order_radio.setText(linkOrderText())
+    ui.label_2.setText(translate('Orders', 'Existing orders'))
+    window.existingOrdersModel.setHorizontalHeaderLabels(
+        [translate('Orders', 'Order number'), orderDescriptionText(detail=True)])
+    ui.quantityLabel.setText(orderQuantityText())
     ui.label.setText(orderSectionText())
     ui.label_4.setText(translate('Orders', 'Shop'))
     ui.label_3.setText(translate('Orders', 'Order number'))
@@ -759,20 +751,15 @@ def linkOrderText():
     return translate('Orders', 'Link to existing order')
 
 
-def linkOrderDialogTexts(window):
-    """Apply the existing-order chooser's captions.
-
-    @param window [LinkOrderDialog] Initialized chooser.
-    @return [None] Update the title, label and buttons.
-    """
-    window.setWindowTitle(linkOrderText())
-    window.ui.label.setText(translate('Orders', 'Order'))
-    dialogButtonTexts(window.ui.buttons)
-
-
 def orderQuantityText():
     """Name the total order quantity. @return [str] Localized quantity caption."""
     return translate('Orders', 'Order quantity')
+
+
+def projectOrderMinimumTexts(quantity):
+    """Translate the order quantity warning. @param quantity [int] Minimum required for the project position."""
+    return (orderQuantityText(),
+            translate('Orders', 'Enter at least {quantity} for this project item.').format(quantity=quantity))
 
 
 def orderTrackingNumberText():

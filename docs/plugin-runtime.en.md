@@ -234,7 +234,7 @@ python tools/cleanup_test_databases.py --success  # only after every test passed
 python tools/cleanup_test_databases.py --failed   # after failure
 ```
 
-`--keep-backups N` sets failure retention. The rule is recorded in `AGENTS.md`;
+`--keep-backups N` sets failure retention. This project rule is documented alongside the test cleanup workflow;
 cleanup is covered by `tests/test_cleanup_test_databases.py`.
 
 Tests use temporary databases and environments. They cover real-wheel installation,

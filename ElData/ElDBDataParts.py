@@ -293,23 +293,6 @@ def projectOrderQuantities(factory, project_id):
     return factory.scheme.projectOrderQuantities(project_id)
 
 
-def orderPartInStock(factory, part_id):
-    """Check whether an order's linked card already has stock before opening creation.
-
-    @param factory [DBFactory] Active catalog; part_id [int, None] Confirmed catalog identity.
-    @return [bool] Positive stock, or presence marked with an unknown count.
-    """
-    if part_id is None:
-        return False
-    part = factory.loadElementById(part_id)
-    stock = part['quantity']
-    result = (part['present'] in (1, 'True') if stock is None or str(stock).strip() == ''
-              else float(stock) > 0)
-    logger.debug('Order stock presence checked: part=%s stock=%r present=%r result=%s',
-                 part_id, stock, part['present'], result)
-    return result
-
-
 def projectOrderSnapshot(factory, project_id, component_id, type_id):
     """Capture the selected project position for order creation without changing catalog data.
 
@@ -338,7 +321,9 @@ def projectOrderSnapshot(factory, project_id, component_id, type_id):
         project = ElDBDataProj.projectById(factory, project_id)
         source['project_name'] = project.name if project is not None else ''
     match = repository.matches(project_id).get(component_id)
-    requirement = dict(component, part_id=match['part_id'] if match else None, sources=[source])
+    from ElConstants import ORDER_DIRECT_SOURCE_FIELD
+    requirement = dict(component, part_id=match['part_id'] if match else None,
+                       sources=[dict(source, **{ORDER_DIRECT_SOURCE_FIELD: True})])
     import json
     requirement['properties'] = json.loads(component.get('properties_json') or '{}')
     logger.debug('Capturing project order: project=%s component=%s part=%s type=%s',

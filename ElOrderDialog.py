@@ -1,7 +1,7 @@
 """Create a shop order with an external order number."""
-from types import SimpleNamespace
-
-from PyQt6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel, QLineEdit, QMessageBox, QSpinBox
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QStandardItem, QStandardItemModel
+from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QHeaderView, QLabel, QLineEdit, QMessageBox
 
 import ElCommon
 from ElCommonUI import SiUnitComboBox
@@ -10,152 +10,132 @@ from ElData.ElDBDataOrders import OrdersDataStore
 from ElData.ElDBDataUnits import UnitsDataStore
 from ElOrderWnd import Ui_Dialog as Ui_OrderWnd
 from ElTranslations import TranslatedDialogMixin, translate
-from ElWindowTexts import linkOrderDialogTexts, manualOrderDialogTexts, orderDialogTexts, orderErrorText
-from ElConstants import ORDER_QUANTITY_MAX
+from ElWindowTexts import linkOrderText, orderDialogTexts, orderErrorText, projectOrderMinimumTexts
+from ElConstants import ORDER_QUANTITY_MAX, ORDER_STATUS_IN_PROGRESS
 
 logger = ElCommon.setLogger(__name__)
 
 
 class OrderDialog(TranslatedDialogMixin, QDialog):
-    """Collect a shop and order number, persisting only on successful acceptance.
+    """Create an order or attach a project position using the shared Designer form.
 
-    @attr store [OrdersDataStore] Borrowed order persistence facade.
-    @attr ui [SimpleNamespace] Handwritten form widgets.
-    @attr orderId [int, None] Created order ID after acceptance.
-    @attr partId [int, None] Captured catalog identity.
-    @attr partData [dict] Selected purchase properties captured before opening the modal dialog.
-    """
-
-    def __init__(self, database, parent=None, *, part_id=None, part_data=None, quantity=1):
-        """Load available shops and build the shop, number and quantity form.
-
-        @param database [DBScheme, sqlite3.Connection] Connected active database.
-        @param parent [QWidget, None] Optional dialog owner.
-        @param part_id [int, None] Catalog link; part_data [dict, None] Captured selected purchase.
-        @param quantity [int] Initial calculated quantity, 0..ORDER_QUANTITY_MAX; 0 requires editing before save.
-        @return [None] Disable creation when the shop directory is empty.
-        """
-        super().__init__(parent)
-        self.store = OrdersDataStore(database)
-        self.orderId = None
-        self.partId = part_id
-        self.partData = dict(part_data or {})
-        self.ui = SimpleNamespace(market=QComboBox(self), number=QLineEdit(self), quantity=QSpinBox(self),
-                                  quantityLabel=QLabel(self), description=QLineEdit(self),
-                                  descriptionLabel=QLabel(self),
-                                  marketLabel=QLabel(self), numberLabel=QLabel(self),
-                                  hint=QLabel(self), buttons=QDialogButtonBox(
-                                      QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self))
-        layout = QFormLayout(self)
-        layout.addRow(self.ui.marketLabel, self.ui.market)
-        layout.addRow(self.ui.numberLabel, self.ui.number)
-        self.ui.quantity.setRange(0, ORDER_QUANTITY_MAX)
-        self.ui.quantity.setValue(quantity)
-        layout.addRow(self.ui.quantityLabel, self.ui.quantity)
-        layout.addRow(self.ui.descriptionLabel, self.ui.description)
-        self.ui.hint.setWordWrap(True)
-        layout.addRow(self.ui.hint)
-        layout.addRow(self.ui.buttons)
-        markets = self.store.markets()
-        for market in markets:
-            self.ui.market.addItem(market[1], market[0])
-        self.ui.hint.setVisible(not markets)
-        self.ui.quantity.valueChanged.connect(self.updateAcceptState)
-        self.updateAcceptState()
-        self.ui.buttons.accepted.connect(self.accept)
-        self.ui.buttons.rejected.connect(self.reject)
-        self.retranslate()
-        self.ui.number.setFocus()
-        logger.debug('Order dialog opened: shops=%s part=%s quantity=%s',
-                     len(markets), part_id, self.ui.quantity.value())
-
-    def updateAcceptState(self):
-        """Enable saving only with an available shop and positive order quantity.
-
-        @return [None] Keep a calculated zero visible until the user chooses a positive quantity.
-        """
-        self.ui.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(
-            self.ui.market.count() > 0 and self.ui.quantity.value() > 0)
-
-    def retranslate(self):
-        """Apply active language labels without changing the selected shop or number.
-
-        @return [None] Refresh form captions.
-        """
-        orderDialogTexts(self)
-
-    def accept(self):
-        """Create an order before closing; preserve input when saving fails.
-
-        @return [None] Accept only after the database transaction commits.
-        """
-        if self.orderId is not None:
-            logger.debug('Duplicate order acceptance skipped: id=%s', self.orderId)
-            return
-        try:
-            self.orderId = self.store.create(self.ui.market.currentData(), self.ui.number.text(),
-                                             self.partId, self.partData, self.ui.quantity.value(),
-                                             description=self.ui.description.text())
-        except Exception as exc:
-            logger.exception('Cannot create order from dialog')
-            QMessageBox.critical(self, translate('Orders', 'Cannot create order'), orderErrorText(str(exc)))
-            return
-        logger.debug('Order dialog saved: id=%s', self.orderId)
-        super().accept()
-
-    def reject(self):
-        """Close without creating an order.
-
-        @return [None] Discard the pending shop selection and order number.
-        """
-        logger.debug('Order dialog cancelled')
-        super().reject()
-
-
-class ManualOrderDialog(TranslatedDialogMixin, QDialog):
-    """Create an order from catalog keys entered directly in the Designer form.
-
-    @attr factory [DBFactory] Active catalog used to resolve sections and headers.
     @attr store [OrdersDataStore] Order persistence facade.
-    @attr units [UnitsDataStore] Section-specific unit reference data.
-    @attr ui [Ui_OrderWnd] Generated manual order form.
-    @attr headers [list[Header]] Current section's key fields and optional SI fields.
-    @attr requiredFields [set[str]] Key fields required to save the order.
-    @attr labels [dict[str, QLabel]] Captions by field name.
-    @attr editors [dict[str, QLineEdit, SiUnitComboBox]] Pending values by field name.
-    @attr orderId [int, None] Order created upon acceptance.
+    @attr ui [Ui_OrderWnd] New and existing order controls.
+    @attr projectPosition [tuple[int, int], None] Owning project and position IDs.
+    @attr orderId [int, None] Persisted order selected after acceptance.
+    @attr partId [int, None] Catalog identity for the captured purchase.
+    @attr partData [dict] Purchase snapshot for a new project order.
+    @attr minimumProjectQuantity [int, None] Minimum for a new project order.
+    @attr requiredFields [set[str]] Required catalog keys for manual entry.
+    @attr editors [dict[str, QWidget]] Manual catalog value inputs.
+    @attr existingOrdersModel [QStandardItemModel] Existing orders with hidden database IDs.
     """
 
-    def __init__(self, factory, parent=None):
-        """Load catalog section paths and shops, then initialize the selected section.
+    def __init__(self, database, parent=None, *, part_id=None, part_data=None, quantity=1,
+                 project_position=None, existing=False, factory=None):
+        """Set up the shared form and initialize the appropriate order inputs.
 
-        @param factory [DBFactory] Connected catalog factory.
+        @param database [DBScheme, sqlite3.Connection] Active database.
         @param parent [QWidget, None] Dialog owner.
-        @return [None] Connect the form without creating an order.
+        @param part_id [int, None] Catalog link for a captured purchase.
+        @param part_data [dict, None] Captured purchase and its project sources.
+        @param quantity [int] Initial quantity in 0..ORDER_QUANTITY_MAX and minimum for a project order.
+        @param project_position [tuple[int, int], None] Project and component IDs for linking.
+        @param existing [bool] Initially select existing order mode for a project position.
+        @param factory [DBFactory, None] Catalog factory for manual order entry.
         """
         super().__init__(parent)
         self.factory = factory
-        self.store = OrdersDataStore(factory.scheme)
-        self.units = UnitsDataStore(factory.scheme)
+        self.store = OrdersDataStore(database)
+        self.units = UnitsDataStore(database) if factory is not None else None
+        self.partId = part_id
+        self.partData = dict(part_data or {})
+        self.projectPosition = project_position
+        self.minimumProjectQuantity = max(1, quantity) if project_position is not None else None
         self.headers = []
         self.requiredFields = set()
         self.labels = {}
         self.editors = {}
         self.orderId = None
-        self.ui = Ui_OrderWnd()
-        self.ui.setupUi(self)
-        for type_id, path in sorted(ElDBDataParts.sectionPaths(factory).items(),
-                                    key=lambda item: item[1].casefold()):
-            self.ui.part_type.addItem(path, type_id)
+        self.ui = ui = Ui_OrderWnd()
+        ui.setupUi(self)
+        self.existingOrdersModel = QStandardItemModel(0, 2, self)
+        ui.exist_order_tbl.setModel(self.existingOrdersModel)
+        ui.order_mode_frm.setVisible(project_position is not None)
+        ui.quantityLabel.setVisible(factory is None)
+        ui.quantity.setVisible(factory is None)
+        ui.quantity.setRange(0, ORDER_QUANTITY_MAX)
+        ui.quantity.setValue(quantity)
+        ui.label.setVisible(factory is not None)
+        ui.part_type.setVisible(factory is not None)
+        ui.l1.hide()
+        ui.p1.hide()
         for market in self.store.markets():
-            self.ui.shop_name.addItem(market[1], market[0])
-        self.ui.part_type.currentIndexChanged.connect(self.loadSection)
-        self.ui.shop_name.currentIndexChanged.connect(self.updateAcceptState)
-        self.ui.order_id.textChanged.connect(self.updateAcceptState)
-        self.ui.p1.textChanged.connect(self.updateAcceptState)
-        self.loadSection()
-        logger.debug('Manual order opened: sections=%s shops=%s',
-                     self.ui.part_type.count(), self.ui.shop_name.count())
+            ui.shop_name.addItem(market[1], market[0])
+        ui.shop_name.currentIndexChanged.connect(self.updateAcceptState)
+        ui.quantity.valueChanged.connect(self.updateAcceptState)
+        if factory is not None:
+            for type_id, path in sorted(ElDBDataParts.sectionPaths(factory).items(),
+                                        key=lambda item: item[1].casefold()):
+                ui.part_type.addItem(path, type_id)
+            ui.part_type.currentIndexChanged.connect(self.loadSection)
+            ui.order_id.textChanged.connect(self.updateAcceptState)
+            ui.p1.textChanged.connect(self.updateAcceptState)
+            self.loadSection()
+        if project_position is not None:
+            self.loadExistingOrders()
+            (ui.exist_order_radio if existing else ui.new_order_radio).setChecked(True)
+        ui.exist_order_radio.toggled.connect(self.updateMode)
+        ui.exist_order_tbl.selectionModel().selectionChanged.connect(self.updateAcceptState)
+        self.updateMode()
+        self.retranslate()
+        if not existing:
+            ui.order_id.setFocus()
+        logger.debug('Order dialog opened: project_position=%s existing=%s manual=%s shops=%s quantity=%s',
+                     project_position, existing, factory is not None, ui.shop_name.count(), quantity)
+
+    def loadExistingOrders(self):
+        """List orders with their internal IDs and disable closed rows.
+
+        @return [None] Clear the selection and require an explicit choice.
+        """
+        table = self.ui.exist_order_tbl
+        orders = self.store.orders()
+        self.existingOrdersModel.setRowCount(0)
+        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        table.verticalHeader().hide()
+        for order in orders:
+            number = QStandardItem(order['order_number'])
+            description = QStandardItem(order['description'])
+            number.setData(order['id'], Qt.ItemDataRole.UserRole)
+            if order['status'] != ORDER_STATUS_IN_PROGRESS:
+                number.setFlags(Qt.ItemFlag.NoItemFlags)
+                description.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.existingOrdersModel.appendRow([number, description])
+        table.clearSelection()
+        logger.debug('Orders listed for project linkage: count=%s', len(orders))
+
+    def selectedOrderId(self):
+        """Read the selected active order's internal ID.
+
+        @return [int, None] Eligible selection, if any.
+        """
+        rows = self.ui.exist_order_tbl.selectionModel().selectedRows()
+        if not rows or not rows[0].flags() & Qt.ItemFlag.ItemIsEnabled:
+            return None
+        return rows[0].data(Qt.ItemDataRole.UserRole)
+
+    def updateMode(self):
+        """Show the frame for the selected mode and refresh validation.
+
+        @return [None] Preserve current inputs and order selection.
+        """
+        existing = self.ui.exist_order_radio.isChecked()
+        self.ui.new_order_frm.setVisible(not existing)
+        self.ui.exist_order_frm.setVisible(existing)
+        self.updateAcceptState()
+        logger.debug('Order dialog mode set: existing=%s', existing)
 
     def loadSection(self):
         """Replace key fields and optional SI inputs using the newly selected section.
@@ -220,14 +200,19 @@ class ManualOrderDialog(TranslatedDialogMixin, QDialog):
                 for field, editor in self.editors.items()}
 
     def updateAcceptState(self):
-        """Enable OK when the selected section, key fields, shop and order number are ready.
+        """Enable OK when the current mode has the required inputs.
 
         @return [None] Refresh the accept button as inputs change.
         """
         ui = self.ui
-        values = self.keyValues()
-        valid = (bool(self.requiredFields) and all(values.get(field) for field in self.requiredFields) and
-                 ui.shop_name.currentData() is not None and bool(ui.order_id.text().strip()))
+        if ui.exist_order_radio.isChecked():
+            valid = self.selectedOrderId() is not None
+        elif self.factory is not None:
+            values = self.keyValues()
+            valid = (bool(self.requiredFields) and all(values.get(field) for field in self.requiredFields) and
+                     ui.shop_name.currentData() is not None and bool(ui.order_id.text().strip()))
+        else:
+            valid = ui.shop_name.count() > 0 and (self.minimumProjectQuantity is not None or ui.quantity.value() > 0)
         ui.buttonBox.button(QDialogButtonBox.StandardButton.Ok).setEnabled(valid)
 
     def retranslate(self):
@@ -235,17 +220,52 @@ class ManualOrderDialog(TranslatedDialogMixin, QDialog):
 
         @return [None] Apply the active language to the form.
         """
-        manualOrderDialogTexts(self)
+        orderDialogTexts(self)
 
     def accept(self):
-        """Validate catalog key values and save a manual order with its part snapshot.
+        """Persist the selected operation and close after the transaction succeeds.
 
-        @return [None] Close after successful persistence, or preserve inputs on error.
+        @return [None] Keep the form open on validation or persistence errors.
         """
         ui = self.ui
         if self.orderId is not None or not ui.buttonBox.button(QDialogButtonBox.StandardButton.Ok).isEnabled():
-            logger.debug('Manual order acceptance skipped: incomplete form or already saved')
+            logger.debug('Order acceptance skipped: incomplete form or already saved')
             return
+        existing = ui.exist_order_radio.isChecked()
+        if not existing and self.minimumProjectQuantity is not None and ui.quantity.value() < self.minimumProjectQuantity:
+            logger.debug('Project order blocked below minimum: position=%s quantity=%s minimum=%s',
+                         self.projectPosition, ui.quantity.value(), self.minimumProjectQuantity)
+            QMessageBox.warning(self, *projectOrderMinimumTexts(self.minimumProjectQuantity))
+            ui.quantity.setFocus()
+            return
+        try:
+            if existing:
+                order_id = self.selectedOrderId()
+                covered = self.store.linkProjectPart(order_id, *self.projectPosition)
+                self.orderId = order_id
+                logger.debug('Project position linked: order=%s position=%s covered=%s',
+                             order_id, self.projectPosition, covered)
+            elif self.factory is not None:
+                self.orderId = self.createManualOrder()
+            else:
+                self.orderId = self.store.create(ui.shop_name.currentData(), ui.order_id.text(),
+                                                 self.partId, self.partData, ui.quantity.value(),
+                                                 description=ui.description.text())
+        except Exception as exc:
+            logger.exception('Could not save order dialog: existing=%s project=%s', existing, self.projectPosition)
+            title = linkOrderText() if existing else translate('Orders', 'Cannot create order')
+            QMessageBox.critical(self, title, orderErrorText(str(exc)))
+            return
+        if self.orderId is not None:
+            logger.debug('Order dialog saved: id=%s', self.orderId)
+            super().accept()
+
+    def createManualOrder(self):
+        """Validate typed catalog values and create a manual order.
+
+        @return [int, None] New order ID, or None after an invalid field value.
+        """
+        ui = self.ui
         type_id = ui.part_type.currentData()
         values = {'type_id': type_id}
         for field, text in self.keyValues().items():
@@ -260,56 +280,25 @@ class ManualOrderDialog(TranslatedDialogMixin, QDialog):
                 QMessageBox.warning(self, title, message.format(self.labels[field].text()))
                 self.editors[field].setFocus()
                 return
-        try:
-            self.orderId = self.store.create(ui.shop_name.currentData(), ui.order_id.text(),
-                                             part_data=self.units.normalizePart(values),
-                                             description=ui.description.text())
-        except Exception as exc:
-            logger.exception('Cannot create manual order: type_id=%s', type_id)
-            QMessageBox.critical(self, translate('Orders', 'Cannot create order'), orderErrorText(str(exc)))
-            return
-        logger.debug('Manual order saved: id=%s type_id=%s', self.orderId, type_id)
-        super().accept()
+        return self.store.create(ui.shop_name.currentData(), ui.order_id.text(),
+                                 part_data=self.units.normalizePart(values), description=ui.description.text())
 
     def reject(self):
-        """Discard the pending manual order.
+        """Discard the pending order operation.
 
         @return [None] Close the form without saving.
         """
-        logger.debug('Manual order cancelled')
+        logger.debug('Order dialog cancelled: project_position=%s', self.projectPosition)
         super().reject()
 
 
-class LinkOrderDialog(TranslatedDialogMixin, QDialog):
-    """Choose one existing active order using its public details.
+class ManualOrderDialog(OrderDialog):
+    """Open the shared order form with editable catalog keys for the Orders tab."""
 
-    @attr ui [SimpleNamespace] Order selector, label and dialog buttons.
-    """
+    def __init__(self, factory, parent=None):
+        """Initialize the new-order form for manual catalog entry.
 
-    def __init__(self, parent, orders):
-        """Create a selector with hidden order IDs.
-
-        @param parent [QWidget] Dialog owner.
-        @param orders [list[dict]] Active orders available for linkage.
-        @return [None] Prepare choices without saving.
+        @param factory [DBFactory] Active catalog factory.
+        @param parent [QWidget, None] Dialog owner.
         """
-        super().__init__(parent)
-        self.ui = SimpleNamespace(orders=QComboBox(self), label=QLabel(self),
-                                  buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
-                                                           QDialogButtonBox.StandardButton.Cancel, self))
-        layout = QFormLayout(self)
-        layout.addRow(self.ui.label, self.ui.orders)
-        layout.addRow(self.ui.buttons)
-        for order in orders:
-            parts = (order['order_number'], order['market_name'], order['description'], str(order['quantity']))
-            self.ui.orders.addItem(' · '.join(filter(None, parts)), order['id'])
-        self.ui.buttons.accepted.connect(self.accept)
-        self.ui.buttons.rejected.connect(self.reject)
-        self.retranslate()
-
-    def retranslate(self):
-        """Apply localized captions while preserving the choice.
-
-        @return [None] Update labels and buttons.
-        """
-        linkOrderDialogTexts(self)
+        super().__init__(factory.scheme, parent, factory=factory)

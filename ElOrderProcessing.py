@@ -17,7 +17,7 @@ from ElImportTask import run_import_task
 from ElPluginMgr.runner import PluginRunner
 from ElPartsPluginApi import PLUGIN_TYPE_SHIPMENT_TRACKING
 from ElPartsPluginApi.importers import ImportCancelled, PluginError
-from ElOrderDialog import LinkOrderDialog, ManualOrderDialog, OrderDialog
+from ElOrderDialog import ManualOrderDialog, OrderDialog
 from ElConstants import (ORDER_TABLE_COLUMNS, ORDER_PROJECT_PART_FIELDS, CONFIG_BROWSER_PATH,
                          CONFIG_BROWSER_PARAMS, DEFAULT_BROWSER_PARAMS, ORDER_QUANTITY_MAX,
                          ORDER_STATUS_IN_PROGRESS, ORDER_STATUS_COLORS, ORDER_SORT_ROLE,
@@ -29,7 +29,7 @@ from ElWindowTexts import (orderHeaders,
                            orderStatusText, projectImportDateText, orderOpenErrorText, orderWindowTexts,
                            orderPropertyHeaders, orderSectionText, iconDropErrorText,
                            orderedProjectPartHeaders, orderQuantityText, orderErrorText, orderCompletionTexts,
-                           orderStockWarningTexts, orderTrackingNumberText, orderDescriptionText, linkOrderText,
+                           orderTrackingNumberText, orderDescriptionText,
                            orderDeliveryServiceText, orderDeliveryIdText, orderTrackingTexts, trackingBrowserPathWarningText)
 
 logger = ElCommon.setLogger(__name__)
@@ -347,22 +347,32 @@ class OrderProcessing(QObject):
             logger.debug('Order creation skipped: no selected project row')
             return
         component_id = current.siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
-        part_id, data = ElDBDataParts.projectOrderSnapshot(self.factory,
-            project.project.id, component_id, project.sectionSelector.currentTypeId)
-        quantity = ElDBDataParts.projectOrderQuantity(self.factory, project.project.id, component_id)
-        if ElDBDataParts.orderPartInStock(self.factory, part_id):
-            title, message = orderStockWarningTexts()
-            answer = QMessageBox.warning(self.ui, title, message,
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
-            if answer != QMessageBox.StandardButton.Yes:
-                logger.debug('Order creation cancelled at stock warning: component=%s part=%s', component_id, part_id)
-                return
-            logger.debug('Order creation confirmed despite existing stock: component=%s part=%s', component_id, part_id)
-        logger.debug('Opening selected project order: project=%s component=%s part=%s quantity=%s',
-                     project.project.id, component_id, part_id, quantity)
-        dialog = OrderDialog(self.factory.scheme, self.ui, part_id=part_id, part_data=data,
-                             quantity=1 if quantity is None else quantity)
-        self.runOrderDialog(dialog)
+        self.openProjectOrder(project.project.id, component_id)
+
+    def openProjectOrder(self, project_id, component_id, *, existing=False):
+        """Open the shared form with the current project position and purchase quantity.
+
+        @param project_id [int] Owning project.
+        @param component_id [int] Selected position.
+        @param existing [bool] Open directly in existing-order mode.
+        @return [None] Refresh the application after a successful operation.
+        """
+        project = self.ui.projWindow
+        if not project.componentsModel.canOrder(component_id):
+            logger.debug('Project order blocked: project=%s component=%s', project_id, component_id)
+            return
+        part_id, data = ElDBDataParts.projectOrderSnapshot(
+            self.factory, project_id, component_id, project.sectionSelector.currentTypeId)
+        quantity = ElDBDataParts.projectOrderQuantity(self.factory, project_id, component_id)
+        if quantity is None:
+            quantity = project.componentsModel.componentValue(component_id, 'quantity')
+        quantity = max(1, quantity)
+        logger.debug('Opening project order: project=%s component=%s part=%s quantity=%s existing=%s',
+                     project_id, component_id, part_id, quantity, existing)
+        self.runOrderDialog(OrderDialog(
+            self.factory.scheme, self.ui, part_id=part_id, part_data=data,
+            quantity=quantity, project_position=(project_id, component_id),
+            existing=existing))
 
     def startManualOrder(self):
         """Open order creation from catalog fields on the Orders tab.
@@ -373,17 +383,18 @@ class OrderProcessing(QObject):
         self.runOrderDialog(ManualOrderDialog(self.factory, self.ui))
 
     def runOrderDialog(self, dialog):
-        """Refresh the Orders tab after either creation dialog saves.
+        """Refresh orders and project statuses after the shared dialog saves.
 
-        @param dialog [OrderDialog, ManualOrderDialog] Modal order creation form.
+        @param dialog [OrderDialog, ManualOrderDialog] Modal order form.
         @return [None] Select the saved order and release the dialog.
         """
         try:
             if dialog.exec() == QDialog.DialogCode.Accepted:
                 self.refreshOrders(dialog.orderId)
                 self.ordersChanged.emit()
-                self.ui.view.setCurrentWidget(self.ui.orders_tab)
-                self.ui.toolBox_3.setCurrentWidget(self.ui.cur_order_tab)
+                if not dialog.ui.exist_order_radio.isChecked():
+                    self.ui.view.setCurrentWidget(self.ui.orders_tab)
+                    self.ui.toolBox_3.setCurrentWidget(self.ui.cur_order_tab)
             else:
                 logger.debug('Order creation cancelled')
         finally:
@@ -395,28 +406,7 @@ class OrderProcessing(QObject):
         @param project_id [int] Owning project. @param component_id [int] Selected position.
         @return [None] Preserve current order and project selections on cancellation.
         """
-        logger.debug('Opening order link chooser: project=%s component=%s', project_id, component_id)
-        orders = [order for order in self.ordersStore.orders() if order['status'] == ORDER_STATUS_IN_PROGRESS]
-        if not orders:
-            logger.debug('Order link skipped: no active orders')
-            QMessageBox.information(self.ui, linkOrderText(), translate('Orders', 'There are no active orders.'))
-            return
-        dialog = LinkOrderDialog(self.ui, orders)
-        try:
-            if dialog.exec() != QDialog.DialogCode.Accepted:
-                logger.debug('Order link cancelled: project=%s component=%s', project_id, component_id)
-                return
-            order_id = dialog.ui.orders.currentData()
-            covered = self.ordersStore.linkProjectPart(order_id, project_id, component_id)
-        except Exception as exc:
-            logger.exception('Could not link project position: project=%s component=%s', project_id, component_id)
-            QMessageBox.critical(self.ui, linkOrderText(), orderErrorText(str(exc)))
-            return
-        finally:
-            dialog.deleteLater()
-        self.refreshOrders(order_id)
-        self.ordersChanged.emit()
-        logger.debug('Order link displayed: order=%s component=%s covered=%s', order_id, component_id, covered)
+        self.openProjectOrder(project_id, component_id, existing=True)
 
     def openOrder(self):
         """Open the selected order page in the globally configured browser.
@@ -802,8 +792,7 @@ class OrderProcessing(QObject):
             QMessageBox.critical(self.ui, translate('Orders', 'Cannot save part'), orderErrorText(str(exc)))
             return False
         self.refreshOrders(order['id'])
-        if field == 'order_quantity':
-            self.ordersChanged.emit()
+        self.ordersChanged.emit()
         return True
 
     def retranslatePartProperties(self):
@@ -844,6 +833,7 @@ class OrderProcessing(QObject):
             logger.exception('Could not persist ordered part icon: order=%s', data['_order_id'])
             raise
         self.refreshOrders(data['_order_id'])
+        self.ordersChanged.emit()
         logger.debug('Ordered part icon saved: order=%s path=%s', data['_order_id'], filename)
         return True
 

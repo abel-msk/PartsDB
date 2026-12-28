@@ -319,10 +319,6 @@ p, li { white-space: pre-wrap; }
       <translation>Привязать</translation>
     </message>
     <message>
-      <source>Open</source>
-      <translation>Открыть</translation>
-    </message>
-    <message>
       <source>Open App</source>
       <translation>Открыть приложение</translation>
     </message>
@@ -678,6 +674,14 @@ p, li { white-space: pre-wrap; }
       <translation>Описание</translation>
     </message>
     <message>
+      <source>Enter at least {quantity} for this project item.</source>
+      <translation>Для этой позиции проекта укажите количество не меньше {quantity}.</translation>
+    </message>
+    <message>
+      <source>Existing orders</source>
+      <translation>Существующие заказы</translation>
+    </message>
+    <message>
       <source>Fill in all key fields.</source>
       <translation>Заполните все ключевые поля.</translation>
     </message>
@@ -742,10 +746,6 @@ p, li { white-space: pre-wrap; }
       <translation>Деталь / Модель</translation>
     </message>
     <message>
-      <source>Part already in stock</source>
-      <translation>Деталь уже есть на складе</translation>
-    </message>
-    <message>
       <source>Revoked / deleted</source>
       <translation>Отозван / удалён</translation>
     </message>
@@ -786,16 +786,8 @@ p, li { white-space: pre-wrap; }
       <translation>Магазин этого заказа больше не существует</translation>
     </message>
     <message>
-      <source>There are no active orders.</source>
-      <translation>Нет активных заказов.</translation>
-    </message>
-    <message>
       <source>This delivery service has no enabled tracking plugin.</source>
       <translation>Для этой службы доставки не включён плагин отслеживания.</translation>
-    </message>
-    <message>
-      <source>This part is already in stock. Continue creating an order?</source>
-      <translation>Эта деталь уже есть на складе. Продолжить создание заказа?</translation>
     </message>
     <message>
       <source>Track delivery</source>
@@ -1667,7 +1659,7 @@ Document files will remain on disk. The icon file in the icons folder will be de
     </message>
     <message>
       <source>Not enough</source>
-      <translation>Недостаточно</translation>
+      <translation>Не хватает</translation>
     </message>
     <message>
       <source>Ordered</source>
@@ -1691,6 +1683,14 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>Clear DNP</source>
       <translation>Снять DNP</translation>
+    </message>
+    <message>
+      <source>Close project</source>
+      <translation>Закрыть проект</translation>
+    </message>
+    <message>
+      <source>Closed</source>
+      <translation>Закрыт</translation>
     </message>
     <message>
       <source>Could not change DNP</source>
@@ -1749,6 +1749,10 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Снять резервирование</translation>
     </message>
     <message>
+      <source>Reopen project</source>
+      <translation>Открыть проект снова</translation>
+    </message>
+    <message>
       <source>Reservation error</source>
       <translation>Ошибка резервирования</translation>
     </message>
@@ -1779,10 +1783,6 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>This component already has matches. Replace the match?</source>
       <translation>Для этого компонента уже есть сопоставления. Заменить сопоставление?</translation>
-    </message>
-    <message>
-      <source>Unlink from Catalog</source>
-      <translation>Отменить привязку к Каталогу</translation>
     </message>
   </context>
   <context>

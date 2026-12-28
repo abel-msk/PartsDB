@@ -293,7 +293,7 @@ class ProjectSelectorTests(unittest.TestCase):
             state = statuses()
             self.assertEqual(state['R1'].data(), 'Зарезервировано' if language == 'ru' else 'Reserved')
             self.assertEqual(state['R1'].data(Qt.ItemDataRole.ForegroundRole).name(), PROJECT_RESERVED_COLOR)
-            self.assertEqual(state['R2'].data(), 'Недостаточно' if language == 'ru' else 'Not enough')
+            self.assertEqual(state['R2'].data(), 'Не хватает' if language == 'ru' else 'Not enough')
             self.assertEqual(state['R2'].data(Qt.ItemDataRole.ForegroundRole).name(), PROJECT_SHORTAGE_COLOR)
             self.assertEqual(state['R3'].data(), 'Не найдено' if language == 'ru' else 'Not Found')
         reopened = DBFactory(self.factory.db_file)
@@ -302,14 +302,14 @@ class ProjectSelectorTests(unittest.TestCase):
                          {components['R1'], components['R2']})
         self.window.reserve_cmd.click()
         self.assertEqual(statuses()['R1'].data(), 'Найдено')
-        self.assertEqual(statuses()['R2'].data(), 'Недостаточно')
+        self.assertEqual(statuses()['R2'].data(), 'Не хватает')
         self.assertEqual(statuses()['R3'].data(), 'Не найдено')
         self.assertEqual(ElDBDataProj.reservedComponents(self.factory, self.project_id), set())
 
     def test_context_order_uses_clicked_row_and_shared_creation_path(self):
         """Order the right-clicked row even while another project row is selected.
 
-        @return [None] Preserve shared shortage/warning behavior and localized menu captions.
+        @return [None] Preserve shared shortage behavior and localized menu captions.
         """
         from PyQt6.QtWidgets import QDialog
         self.repo.save(ImportedProject('Test', components=[
@@ -319,7 +319,7 @@ class ProjectSelectorTests(unittest.TestCase):
         rows = self.repo.components(self.project_id)
         target = next(row for row in rows if row['reference'] == 'R2')
         self.repo.set_match(target['id'], self.second.id)
-        self.second['quantity'] = 5
+        self.second['quantity'] = 0
         self.second.save()
         self.controller.refreshMatching()
         self.window.view.setCurrentWidget(self.window.project_tab)
@@ -339,14 +339,11 @@ class ProjectSelectorTests(unittest.TestCase):
             self.window.languageManager.setLanguage(language)
             self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 0))
             with mock.patch('ElProjWindow.QMenu.exec', new=choose_order), \
-                    mock.patch('ElOrderProcessing.QMessageBox.warning',
-                               return_value=QMessageBox.StandardButton.Yes) as warning, \
                     mock.patch('ElOrderProcessing.OrderDialog') as dialog:
                 dialog.return_value.exec.return_value = QDialog.DialogCode.Rejected
                 self.controller.matchMenu(point)
-                warning.assert_called_once()
                 self.assertEqual(dialog.call_args.kwargs['part_id'], self.second.id)
-                self.assertEqual(dialog.call_args.kwargs['quantity'], 0)
+                self.assertEqual(dialog.call_args.kwargs['quantity'], 1)
                 self.assertEqual(self.controller.selectedComponentId, target['id'])
 
     def test_confirmed_match_status_compares_current_stock_and_uses_requested_colors(self):
@@ -366,7 +363,7 @@ class ProjectSelectorTests(unittest.TestCase):
             self.assertEqual(status.data(), expected)
             self.assertEqual(status.data(Qt.ItemDataRole.ForegroundRole).name(), color)
             self.window.languageManager.setLanguage('ru')
-            self.assertEqual(status.data(), {'Found': 'Найдено', 'Not enough': 'Недостаточно'}[expected])
+            self.assertEqual(status.data(), {'Found': 'Найдено', 'Not enough': 'Не хватает'}[expected])
             self.window.languageManager.setLanguage('en')
             self.assertEqual(list(self.factory.scheme.db.conn.iterdump()), before)
         self.repo.set_match(self.component_id, None)
@@ -375,29 +372,47 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertEqual(status.data(), 'Not Found')
         self.assertEqual(status.data(Qt.ItemDataRole.ForegroundRole).name(), PROJECT_UNMATCHED_COLOR)
 
-    def test_existing_stock_warning_can_cancel_before_order_dialog(self):
-        """Require confirmation before opening creation for a part already on the shelf.
-
-        @return [None] Default to cancellation and open creation only after explicit Yes.
-        """
+    def test_found_and_reserved_stock_must_be_unlinked_before_ordering(self):
+        """Block both order entry paths and restore ordering after Reset removes the stock link."""
         from PyQt6.QtWidgets import QDialog
+
         self.first['quantity'] = 6
         self.first.save()
         self.repo.set_match(self.component_id, self.first.id)
         self.controller.refreshMatching()
-        self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 0))
-        with mock.patch('ElOrderProcessing.QMessageBox.warning',
-                        return_value=QMessageBox.StandardButton.No) as warning, \
-                mock.patch('ElOrderProcessing.OrderDialog') as dialog:
-            self.window.order_part_cmd.click()
+        model = self.controller.componentsModel
+        table = self.window.prj_parts_all
+        table.setCurrentIndex(model.indexForComponent(self.component_id))
+        status = model.indexForComponent(self.component_id, PROJECT_MATCH_STATUS_COLUMN)
+        order_button = self.window.order_part_cmd
+        self.assertEqual(status.data(), 'Found')
+        with mock.patch('ElOrderProcessing.OrderDialog') as dialog:
+            self.assertFalse(order_button.isEnabled())
+            self.window.ordersUi.startOrder()
+            self.window.ordersUi.linkProjectPart(self.project_id, self.component_id)
             dialog.assert_not_called()
-            self.assertEqual(warning.call_args.args[-1], QMessageBox.StandardButton.No)
-            warning.return_value = QMessageBox.StandardButton.Yes
+
+            self.window.reset_cmd.click()
+            self.assertEqual(self.repo.matches(self.project_id), {})
+            self.assertEqual(status.data(), 'Not Found')
+            self.assertTrue(order_button.isEnabled())
             dialog.return_value.exec.return_value = QDialog.DialogCode.Rejected
-            self.window.order_part_cmd.click()
-            dialog.assert_called_once()
-            self.assertEqual(dialog.call_args.kwargs['quantity'], 0)
-        self.assertEqual(self.factory.scheme.orderedProjectComponents(self.project_id), set())
+            order_button.click()
+            self.assertIsNone(dialog.call_args.kwargs['part_id'])
+
+            model.setMatch(self.component_id, self.first.id)
+            self.assertFalse(order_button.isEnabled())
+            model.setReserved(self.component_id, True)
+            self.assertEqual(status.data(), 'Reserved')
+            dialog.reset_mock()
+            self.window.ordersUi.startOrder()
+            self.window.ordersUi.linkProjectPart(self.project_id, self.component_id)
+            dialog.assert_not_called()
+
+            self.window.reset_cmd.click()
+            self.assertEqual(self.repo.matches(self.project_id), {})
+            self.assertFalse(model.isReserved(self.component_id))
+            self.assertTrue(order_button.isEnabled())
 
     def test_selected_matched_row_prefills_and_saves_current_shortage(self):
         """Use the selected table row and save its calculated shortage through the real dialog.
@@ -425,13 +440,11 @@ class ProjectSelectorTests(unittest.TestCase):
             """Record the displayed quantity and accept the modal order. @return [None]."""
             dialog = app.activeModalWidget()
             observed.append(dialog.ui.quantity.value())
-            dialog.ui.number.setText('CALCULATED')
+            dialog.ui.order_id.setText('CALCULATED')
             dialog.accept()
 
         QTimer.singleShot(0, accept_order)
-        with mock.patch('ElOrderProcessing.QMessageBox.warning', return_value=QMessageBox.StandardButton.Yes) as warning:
-            self.window.order_part_cmd.click()
-        warning.assert_called_once()
+        self.window.order_part_cmd.click()
         order = OrdersDataStore(self.factory.scheme).orders()[0]
         self.assertEqual(observed, [4])
         self.assertEqual((order['part_id'], order['quantity']), (self.first.id, 4))
@@ -474,15 +487,19 @@ class ProjectSelectorTests(unittest.TestCase):
     def test_unmatched_order_stays_manual_and_empty_selection_opens_nothing(self):
         """Skip stock arithmetic for unmatched rows and require a selected prj_parts_all row.
 
-        @return [None] Open with quantity 1 and never reuse a stale sidebar selection.
+        @return [None] Open with the full project demand and never reuse a stale sidebar selection.
         """
         from PyQt6.QtWidgets import QDialog
+        scheme = self.factory.scheme
+        with scheme.db.conn:
+            scheme.db.conn.execute('UPDATE PROJECT_COMPONENTS SET quantity=4 WHERE id=?', (self.component_id,))
+        self.controller.loadComponents(self.controller.project)
         self.window.prj_parts_all.setCurrentIndex(self.controller.componentsModel.index(0, 0))
         with mock.patch('ElOrderProcessing.OrderDialog') as dialog:
             dialog.return_value.exec.return_value = QDialog.DialogCode.Rejected
             self.window.order_part_cmd.click()
             self.assertIsNone(dialog.call_args.kwargs['part_id'])
-            self.assertEqual(dialog.call_args.kwargs['quantity'], 1)
+            self.assertEqual(dialog.call_args.kwargs['quantity'], 4)
             self.window.prj_parts_all.clearSelection()
             self.window.order_part_cmd.click()
             self.assertEqual(dialog.call_count, 1)
@@ -618,10 +635,10 @@ class ProjectSelectorTests(unittest.TestCase):
         error.assert_not_called()
         self.assertEqual(list(matching_signal), [[part_id], [part_id]])
         self.assertEqual(list(catalog_signal), [[part_id], [part_id]])
-        self.assertEqual(self.controller.matchingCandidates[self.component_id], [])
+        self.assertIn(part_id, [candidate.part_id for candidate in self.controller.matchingCandidates[self.component_id]])
         self.assertEqual(self.window.partsTable.getSelected().id, part_id)
         self.assertEqual(self.window.partsTable.getSelected()['quantity'], 6)
-        self.assertEqual(self.window.partsTable.getSelected()['part_num'], 'Changed received model')
+        self.assertEqual(self.window.partsTable.getSelected()['part_num'], 'missing')
 
     def test_order_creation_removes_purchase_until_cancelled(self):
         """Move a purchase position into a persisted order, restoring it only on order cancellation.
@@ -644,7 +661,7 @@ class ProjectSelectorTests(unittest.TestCase):
         def create_order():
             """Create the selected purchase order. @return [None] Accept the real form."""
             dialog = QApplication.activeModalWidget()
-            dialog.ui.number.setText('PURCHASE-MOVED')
+            dialog.ui.order_id.setText('PURCHASE-MOVED')
             dialog.ui.description.setText('From the project')
             dialog.accept()
 
@@ -656,6 +673,7 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertEqual(status.data(), 'Ordered')
         self.assertTrue(status.data(PROJECT_ORDERED_ROLE))
         self.assertEqual(status.data(Qt.ItemDataRole.ForegroundRole).name(), PROJECT_ORDERED_COLOR.lower())
+        self.assertEqual(self.propertyIndex('part_num').data(), 'missing')
         self.controller.loadComponents(self.controller.project)
         self.assertEqual(self.controller.componentsModel.index(0, PROJECT_MATCH_STATUS_COLUMN).data(), 'Ordered')
         self.window.languageManager.setLanguage('ru')
@@ -689,6 +707,7 @@ class ProjectSelectorTests(unittest.TestCase):
         from PyQt6.QtWidgets import QApplication
         from ElData.ElDBDataMarkets import MarketsDataStore
         from ElData.ElDBDataOrders import OrdersDataStore
+        from ElWindowTexts import projectOrderedStatusText
         from ElConstants import PROJECT_MATCH_STATUS_COLUMN, PROJECT_ORDERED_ROLE, PROJECT_TABLE_FIELDS
 
         scheme = self.factory.scheme
@@ -707,8 +726,12 @@ class ProjectSelectorTests(unittest.TestCase):
         scheme.setProjectReserved(self.project_id, True)
         shop = MarketsDataStore(scheme).save(None, 'Source shop', '', '')
         store = OrdersDataStore(scheme)
-        first = store.create(shop, 'PARTIAL', quantity=2)
-        second = store.create(shop, 'REMAINDER', quantity=3)
+        first = store.create(shop, 'PARTIAL', quantity=2,
+                             part_data={'type_id': self.child.recId, 'part_num': 'First shipment'})
+        second = store.create(shop, 'REMAINDER', quantity=3,
+                              part_data={'type_id': self.child.recId, 'part_num': 'Second shipment'})
+        closed = store.create(shop, 'CANCELLED')
+        store.complete(closed, False)
 
         def link(order_id):
             """Choose the order in the real modal form and commit the project link.
@@ -719,11 +742,30 @@ class ProjectSelectorTests(unittest.TestCase):
             def choose():
                 """Select the specified order. @return [None] Accept the chooser."""
                 dialog = QApplication.activeModalWidget()
-                dialog.ui.orders.setCurrentIndex(dialog.ui.orders.findData(order_id))
+                ui = dialog.ui
+                self.assertFalse(ui.order_mode_frm.isHidden())
+                self.assertTrue(ui.new_order_radio.isChecked())
+                self.assertFalse(ui.new_order_frm.isHidden())
+                self.assertTrue(ui.exist_order_frm.isHidden())
+                ui.exist_order_radio.click()
+                self.assertTrue(ui.new_order_frm.isHidden())
+                self.assertFalse(ui.exist_order_frm.isHidden())
+                ok = ui.buttonBox.button(ui.buttonBox.StandardButton.Ok)
+                self.assertFalse(ok.isEnabled())
+                table = ui.exist_order_tbl
+                model = table.model()
+                self.assertEqual((model.rowCount(), model.columnCount()), (3, 2))
+                rows = {model.index(row, 0).data(Qt.ItemDataRole.UserRole): row
+                        for row in range(model.rowCount())}
+                self.assertFalse(model.index(rows[closed], 0).flags() & Qt.ItemFlag.ItemIsEnabled)
+                table.selectRow(rows[order_id])
+                self.assertTrue(ok.isEnabled())
                 dialog.accept()
 
             QTimer.singleShot(0, choose)
-            self.window.ordersUi.linkProjectPart(self.project_id, self.component_id)
+            self.window.prj_parts_all.setCurrentIndex(
+                self.controller.componentsModel.indexForComponent(self.component_id, 0))
+            self.window.order_part_cmd.click()
 
         link(first)
         order_parts = self.window.ordersUi.projectPartsModel
@@ -735,11 +777,136 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertEqual(len(store.projectSources(next(row for row in store.orders() if row['id'] == first))), 1)
         link(second)
         self.assertTrue(status.data(PROJECT_ORDERED_ROLE))
+        self.assertEqual(status.data(), projectOrderedStatusText())
+        self.assertEqual(self.propertyIndex('part_num').data(), 'First shipment')
         self.assertEqual(scheme.loadPurchaseRows(), [])
         store.complete(first, False)
         self.controller.refreshOrderStatuses()
         self.assertFalse(status.data(PROJECT_ORDERED_ROLE))
         self.assertEqual([row['quantity'] for row in scheme.loadPurchaseRows()], [2])
+
+    def test_direct_order_requires_minimum_and_displays_saved_part_properties(self):
+        """Reject a quantity below the shortage and display the accepted order snapshot."""
+        from PyQt6.QtCore import QTimer
+        from PyQt6.QtWidgets import QApplication
+        from ElData.ElDBDataMarkets import MarketsDataStore
+        from ElData.ElDBDataOrders import OrdersDataStore
+
+        scheme = self.factory.scheme
+        with scheme.db.conn:
+            scheme.db.conn.execute('UPDATE PROJECT_COMPONENTS SET quantity=4 WHERE id=?', (self.component_id,))
+            scheme.db.conn.execute('UPDATE PARTS SET quantity=1 WHERE id=?', (self.first.id,))
+        self.repo.set_match(self.component_id, self.first.id)
+        self.controller.refreshMatching()
+        MarketsDataStore(scheme).save(None, 'Order shop', '', '')
+        model = self.controller.componentsModel
+        status = model.indexForComponent(self.component_id, PROJECT_MATCH_STATUS_COLUMN)
+        self.window.prj_parts_all.setCurrentIndex(status)
+
+        quantities = []
+        store = OrdersDataStore(scheme)
+
+        def place_order():
+            """Record the proposed minimum and retry after an undersized order is rejected."""
+            dialog = QApplication.activeModalWidget()
+            quantities.append(dialog.ui.quantity.value())
+            dialog.ui.order_id.setText('DIRECT-MINIMUM')
+            dialog.ui.quantity.setValue(1)
+            dialog.accept()
+            quantities.append(len(store.orders()))
+            dialog.ui.quantity.setValue(3)
+            dialog.accept()
+
+        QTimer.singleShot(0, place_order)
+        with mock.patch('ElOrderDialog.QMessageBox.warning') as warning:
+            self.window.order_part_cmd.click()
+        self.assertEqual(quantities, [3, 0])
+        warning.assert_called_once()
+        self.assertIn('3', warning.call_args.args[2])
+        self.assertEqual(status.data(), 'Ordered')
+        self.assertEqual(self.propertyIndex('part_num').data(), 'First')
+        self.assertEqual(store.orders()[0]['quantity'], 3)
+        order_id = store.orders()[0]['id']
+        orders = self.window.ordersUi
+        order_model = orders.orderedPartModel
+        part_num = next(order_model.index(row, 1) for row in range(order_model.rowCount())
+                        if order_model.index(row, 0).data(Qt.ItemDataRole.UserRole)[1] == 'part_num')
+        self.assertTrue(order_model.setData(part_num, 'Supplier model'))
+        self.assertEqual(self.propertyIndex('part_num').data(), 'Supplier model')
+        self.choose(self.second)
+        self.assertEqual(self.propertyIndex('part_num').data(), 'Supplier model')
+        store.complete(order_id, False)
+        self.controller.refreshOrderStatuses()
+        self.assertFalse(status.data(PROJECT_ORDERED_ROLE))
+        self.assertEqual(self.propertyIndex('part_num').data(), 'Second')
+
+    def test_reset_unlinks_ordered_position_without_removing_other_sources(self):
+        """Reset a selected position and keep the active order and its other project links."""
+        from ElData.ElDBDataMarkets import MarketsDataStore
+        from ElData.ElDBDataOrders import OrdersDataStore
+
+        scheme = self.factory.scheme
+        self.repo.set_match(self.component_id, self.first.id)
+        other_id = self.repo.save(ImportedProject('Other', components=[
+            ImportedComponent('other', 'R2', kind='resistor', value_raw='missing')]),
+            'test', 'file:///tmp/reset-order-other')
+        other_component = self.repo.components(other_id)[0]['id']
+        shop = MarketsDataStore(scheme).save(None, 'Reset shop', '', '')
+        store = OrdersDataStore(scheme)
+        order_id = store.create(shop, 'RESET-ORDER', part_id=self.first.id, quantity=2)
+        store.linkProjectPart(order_id, self.project_id, self.component_id)
+        store.linkProjectPart(order_id, other_id, other_component)
+        self.controller.refreshMatching()
+        model = self.controller.componentsModel
+        status = model.indexForComponent(self.component_id, PROJECT_MATCH_STATUS_COLUMN)
+        self.window.prj_parts_all.setCurrentIndex(status)
+        self.assertEqual(status.data(), 'Ordered')
+
+        self.window.reset_cmd.click()
+
+        self.assertEqual(status.data(), 'Not Found')
+        self.assertFalse(status.data(PROJECT_ORDERED_ROLE))
+        self.assertNotIn(self.component_id, self.repo.matches(self.project_id))
+        order, = store.orders()
+        self.assertEqual(order['status'], 'in_progress')
+        self.assertEqual(order['quantity'], 2)
+        self.assertEqual([source['component_id'] for source in store.projectSources(order)], [other_component])
+        store.complete(order_id, True)
+        self.controller.refreshOrderStatuses()
+        self.assertEqual(status.data(), 'Not Found')
+        self.assertEqual(self.repo.matches(other_id)[other_component]['part_id'], self.first.id)
+
+    def test_reset_only_order_source_keeps_order_in_current_list(self):
+        """Reset the only linked position and retain the active order and its original quantity."""
+        from ElData.ElDBDataMarkets import MarketsDataStore
+        from ElData.ElDBDataOrders import OrdersDataStore
+
+        scheme = self.factory.scheme
+        shop = MarketsDataStore(scheme).save(None, 'Reset shop', '', '')
+        store = OrdersDataStore(scheme)
+        order_id = store.create(shop, 'RESET-ONLY-SOURCE', part_id=self.first.id, quantity=7)
+        store.linkProjectPart(order_id, self.project_id, self.component_id)
+        self.window.ordersUi.refreshOrders(order_id)
+        self.controller.refreshOrderStatuses()
+        model = self.controller.componentsModel
+        status = model.indexForComponent(self.component_id, PROJECT_MATCH_STATUS_COLUMN)
+        self.window.prj_parts_all.setCurrentIndex(status)
+        self.assertEqual(status.data(), 'Ordered')
+        self.assertEqual(len(store.projectSources(store.orders()[0])), 1)
+
+        self.window.reset_cmd.click()
+
+        self.assertEqual(status.data(), 'Not Found')
+        order, = store.orders()
+        self.assertEqual(order['id'], order_id)
+        self.assertEqual(order['quantity'], 7)
+        self.assertEqual(store.projectSources(order), [])
+        current_orders = self.window.cur_order_tbl.model()
+        self.assertEqual(current_orders.rowCount(), 1)
+        displayed_order = current_orders.index(0, 0).data(Qt.ItemDataRole.UserRole)
+        self.assertEqual(displayed_order['id'], order_id)
+        self.assertEqual(displayed_order['quantity'], 7)
+        self.assertEqual(self.window.hist_order_tbl.model().rowCount(), 0)
 
     def test_orders_cover_only_original_purchase_requirements(self):
         """Keep changed requirements and new projects visible while retaining delivered positions as covered.
@@ -764,9 +931,28 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertEqual([row['project_id'] for row in self.factory.scheme.loadPurchaseRows()], [other_id])
         store.updatePartField(order_id, 'value', 3)
         store.updatePartField(order_id, 'units', 'kR')
-        store.complete(order_id, True)
+        model = self.controller.componentsModel
+        self.controller.refreshOrderStatuses()
+        status = model.indexForComponent(self.component_id, PROJECT_MATCH_STATUS_COLUMN)
+        self.window.languageManager.setLanguage('en')
+        self.assertEqual(status.data(), 'Ordered')
+        received_id = store.complete(order_id, True)
+        self.controller.refreshOrderStatuses()
+        self.assertFalse(status.data(PROJECT_ORDERED_ROLE))
+        self.assertEqual(status.data(), 'Reserved')
+        self.window.languageManager.setLanguage('ru')
+        self.assertEqual(status.data(), 'Зарезервировано')
+        self.assertEqual(self.repo.matches(self.project_id)[self.component_id]['part_id'], received_id)
         self.assertEqual(self.factory.scheme.orderedProjectComponents(self.project_id), {self.component_id})
         self.assertEqual([row['project_id'] for row in self.factory.scheme.loadPurchaseRows()], [other_id])
+        self.repo.set_match(self.component_id, received_id)
+        self.factory.scheme.setProjectComponentReserved(self.component_id, True)
+        self.controller.refreshOrderStatuses()
+        self.assertEqual(status.data(), 'Зарезервировано')
+        self.window.languageManager.setLanguage('en')
+        self.assertEqual(status.data(), 'Reserved')
+        self.repo.set_match(self.component_id, None)
+        self.factory.scheme.setProjectReserved(self.project_id, True)
         self.repo.save(ImportedProject('Test', components=[
             ImportedComponent('a', 'R1', kind='resistor', value_raw='changed')]), 'test', 'file:///tmp/sidebar',
             self.project_id)
@@ -774,6 +960,122 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertEqual(self.factory.scheme.orderedProjectComponents(self.project_id), set())
         self.assertEqual({row['project_id'] for row in rows}, {self.project_id, other_id})
         self.assertEqual(next(row['value_raw'] for row in rows if row['project_id'] == self.project_id), 'changed')
+
+    def test_receipt_reuses_catalog_card_and_reserves_linked_demand(self):
+        """Credit existing stock and distinguish a short reservation from a fulfilled one."""
+        from ElData.ElDBDataMarkets import MarketsDataStore
+        from ElData.ElDBDataOrders import OrdersDataStore
+
+        scheme = self.factory.scheme
+        with scheme.db.conn:
+            scheme.db.conn.execute('UPDATE PROJECT_COMPONENTS SET quantity=4 WHERE id=?', (self.component_id,))
+            scheme.db.conn.execute('UPDATE PARTS SET quantity=0 WHERE id=?', (self.first.id,))
+        self.controller.loadComponents(self.controller.project)
+        self.window.reserve_cmd.click()
+        shop = MarketsDataStore(scheme).save(None, 'Receipt shop', '', '')
+        store = OrdersDataStore(scheme)
+        snapshot = dict(type_id=self.child.recId, part_num='first', value=1, units='kR', description='Order notes')
+        order = store.create(shop, 'PARTIAL-RECEIPT', part_data=snapshot, quantity=2)
+        store.linkProjectPart(order, self.project_id, self.component_id)
+        self.assertEqual(store.complete(order, True), self.first.id)
+        self.controller.refreshOrderStatuses()
+        status = self.controller.componentsModel.indexForComponent(self.component_id, PROJECT_MATCH_STATUS_COLUMN)
+        self.assertEqual(status.data(), 'Not enough')
+        self.assertEqual(self.repo.matches(self.project_id)[self.component_id]['part_id'], self.first.id)
+        self.assertEqual(scheme.reservedQuantities(), {self.first.id: 4})
+        self.assertEqual([row['quantity'] for row in scheme.loadPurchaseRows()], [2])
+        self.assertEqual(self.factory.loadElementById(self.first.id)['description'], 'hidden')
+
+        order = store.create(shop, 'REMAINDER', part_id=self.first.id, quantity=2)
+        store.linkProjectPart(order, self.project_id, self.component_id)
+        self.assertEqual(store.complete(order, True), self.first.id)
+        self.controller.refreshOrderStatuses()
+        self.assertEqual(status.data(), 'Reserved')
+        self.assertEqual(self.factory.loadElementById(self.first.id)['quantity'], 4)
+        self.assertEqual(scheme.reservedQuantities(), {self.first.id: 4})
+        self.assertEqual(scheme.loadPurchaseRows(), [])
+
+    def test_closing_project_releases_reservations_and_receipt_keeps_it_closed(self):
+        """Close through the project button and retain only order and confirmed-link status."""
+        from ElData.ElDBDataMarkets import MarketsDataStore
+        from ElData.ElDBDataOrders import OrdersDataStore
+
+        scheme = self.factory.scheme
+        with scheme.db.conn:
+            scheme.db.conn.execute('UPDATE PARTS SET quantity=0 WHERE id=?', (self.first.id,))
+        self.repo.set_match(self.component_id, self.first.id)
+        self.controller.refreshMatching()
+        self.window.reserve_cmd.click()
+        shop = MarketsDataStore(scheme).save(None, 'Closure shop', '', '')
+        store = OrdersDataStore(scheme)
+        order = store.create(shop, 'CLOSED-PROJECT', part_id=self.first.id)
+        store.linkProjectPart(order, self.project_id, self.component_id)
+        self.window.project_closure_cmd.click()
+        self.assertEqual(self.window.d_reserv_status.text(), 'Closed')
+        self.assertFalse(self.window.reserve_cmd.isEnabled())
+        self.assertEqual(scheme.reservedQuantities(), {})
+        self.assertEqual(scheme.projectOrderQuantities(self.project_id), {})
+        self.assertEqual(scheme.loadPurchaseRows(), [])
+        self.assertFalse(self.controller.componentsModel.canReserve(self.component_id))
+        with self.assertLogs('ElData.ElDBScheme', level='ERROR'), self.assertRaisesRegex(ValueError, 'Closed'):
+            scheme.setProjectComponentReserved(self.component_id, True)
+        status = self.controller.componentsModel.indexForComponent(self.component_id, PROJECT_MATCH_STATUS_COLUMN)
+        self.assertEqual(status.data(), 'Ordered')
+        store.complete(order, True)
+        self.controller.refreshOrderStatuses()
+        self.assertEqual(status.data(), 'Found')
+        self.assertEqual(scheme.reservedQuantities(), {})
+        reopened = DBFactory(self.factory.db_file)
+        self.addCleanup(reopened.disconnect)
+        self.assertTrue(reopened.scheme.projectClosed(self.project_id))
+        self.window.languageManager.setLanguage('ru')
+        self.assertEqual(self.window.d_reserv_status.text(), 'Закрыт')
+        self.window.project_closure_cmd.click()
+        self.assertEqual(self.window.d_reserv_status.text(), 'Не зарезервировано')
+        self.assertTrue(self.window.reserve_cmd.isEnabled())
+
+    def test_closing_project_makes_shared_stock_available_to_other_project(self):
+        """Release one project's demand and recalculate another project's purchase shortage."""
+        scheme = self.factory.scheme
+        with scheme.db.conn:
+            scheme.db.conn.execute('UPDATE PARTS SET quantity=1 WHERE id=?', (self.first.id,))
+        self.repo.set_match(self.component_id, self.first.id)
+        other_id = self.repo.save(ImportedProject('Other', components=[
+            ImportedComponent('other', 'R2', kind='resistor', value_raw='missing')]),
+            'test', 'file:///tmp/shared-stock')
+        other_component = self.repo.components(other_id)[0]['id']
+        self.repo.set_match(other_component, self.first.id)
+        scheme.setProjectReserved(self.project_id, True)
+        scheme.setProjectReserved(other_id, True)
+        self.assertEqual(scheme.reservedQuantities(), {self.first.id: 2})
+        self.assertEqual(scheme.projectOrderQuantity(other_id, other_component), 1)
+        self.assertEqual([row['project_id'] for row in scheme.loadPurchaseRows()], [other_id])
+
+        scheme.setProjectClosed(self.project_id, True)
+
+        self.assertEqual(scheme.reservedQuantities(), {self.first.id: 1})
+        self.assertEqual(scheme.projectOrderQuantity(other_id, other_component), 0)
+        self.assertEqual(scheme.loadPurchaseRows(), [])
+
+    def test_receipt_links_unreserved_position_without_reserving_stock(self):
+        """Create a catalog card from the order and confirm its unreserved project link."""
+        from ElData.ElDBDataMarkets import MarketsDataStore
+        from ElData.ElDBDataOrders import OrdersDataStore
+
+        scheme = self.factory.scheme
+        shop = MarketsDataStore(scheme).save(None, 'New part shop', '', '')
+        store = OrdersDataStore(scheme)
+        order = store.create(shop, 'NEW-PART', part_data={
+            'type_id': self.child.recId, 'part_num': 'New', 'value': 3, 'units': 'kR',
+            'description': 'Ordered part description'})
+        store.linkProjectPart(order, self.project_id, self.component_id)
+        part_id = store.complete(order, True)
+        self.controller.refreshOrderStatuses()
+        status = self.controller.componentsModel.indexForComponent(self.component_id, PROJECT_MATCH_STATUS_COLUMN)
+        self.assertEqual(status.data(), 'Found')
+        self.assertEqual(self.repo.matches(self.project_id)[self.component_id]['part_id'], part_id)
+        self.assertEqual(self.factory.loadElementById(part_id)['description'], 'Ordered part description')
+        self.assertEqual(scheme.reservedQuantities(), {})
 
     def test_manual_link_refreshes_reserved_catalog_and_shortages(self):
         """Link a reserved row and refresh purchases immediately without a release. @return [None]."""
@@ -822,10 +1124,11 @@ class ProjectSelectorTests(unittest.TestCase):
         self.assertEqual(self.window.parts_list.currentIndex().data(Qt.ItemDataRole.UserRole).id, self.first.id)
 
     def test_project_component_table_keeps_all_rows_after_form_regeneration(self):
-        """Keep unmatched positions in the sole Used Parts table.
+        """Keep unmatched positions in the Used Parts table with the filter frame hidden.
 
-        @return [None] Verify the direct component table binding and visible NO status.
+        @return [None] Verify the filter visibility, component table binding and unmatched status.
         """
+        self.assertTrue(self.window.filter_frm.isHidden())
         self.assertIs(self.window.prj_parts_all.model(), self.controller.componentsModel)
         self.assertEqual(self.controller.componentsModel.rowCount(), 1)
         self.assertEqual(self.controller.componentsModel.index(0, 0).data(), 'Not Found')

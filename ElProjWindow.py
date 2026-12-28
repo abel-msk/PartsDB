@@ -18,7 +18,8 @@ from ElPartsMatching import PartsMatching
 from ElMatchingLog import MatchingLogDialog
 from ElWindowTexts import (projWindowTexts, projectMatchTexts, linkOrderText,
                            projectSelectorTexts, projectIgnoreTexts, projectIgnoreErrorTexts, projectImportDateText,
-                           projectReservationStatusText, projectComponentReservationText, projectReservationErrorTexts,
+                           projectReservationStatusText, projectClosureActionText,
+                           projectComponentReservationText, projectReservationErrorTexts,
                            projectClearDnpText, projectDnpErrorTexts, projectReleaseAllReservationsText)
 from ElTemplates import templateArguments
 from ElTranslations import translate, defaultHeaderText
@@ -64,6 +65,7 @@ class ProjWindow(QObject):
         self.project = None
         self.importerName = ''
         self.reserved = False
+        self.closed = False
         self.fullyReserved = False
         self.matchingResults = {}
         self.matchingLog = None
@@ -97,17 +99,20 @@ class ProjWindow(QObject):
         self.sectionSelector.selected.connect(self.loadSectionParts)
         window.parts_list.selectionModel().currentChanged.connect(self.showPartProperties)
         window.p_link_cmd.clicked.connect(self.linkSelectedPart)
-        window.reset_cmd.clicked.connect(self.resetSelectors)
+        window.reset_cmd.clicked.connect(self.resetStockLink)
         logger.debug('Project controls connected: table=%s reset=%s',
                      window.prj_parts_all.objectName(), window.reset_cmd.objectName())
         window.search_cmd.clicked.connect(self.searchCatalog)
         window.search_pattern.returnPressed.connect(self.searchCatalog)
         window.reserve_cmd.clicked.connect(self.toggleReservation)
+        window.project_closure_cmd.clicked.connect(self.toggleProjectClosure)
         window.candidats_list.currentIndexChanged.connect(self.selectCandidate)
         self.populateCandidates([])
         for table in (window.prj_parts_all,):
             table.selectionModel().currentChanged.connect(self.selectComponent)
             table.clicked.connect(self.selectComponent)
+            table.selectionModel().currentChanged.connect(self.refreshOrderAction)
+            table.selectionModel().selectionChanged.connect(self.refreshOrderAction)
         self.matchingRequested.connect(self.selectComponentById)
         self.projList = ProjList(factory, window.proj_list)
         self.projList.projectSelected.connect(self.onProjectSelected)
@@ -200,12 +205,29 @@ class ProjWindow(QObject):
         if reload:
             self.reserved = bool(self.project and ElDBDataProj.projectReserved(self.projList.factory, self.project.id))
             self.fullyReserved = bool(self.project and ElDBDataProj.projectFullyReserved(self.projList.factory, self.project.id))
+            self.closed = bool(self.project and ElDBDataProj.projectClosed(self.projList.factory, self.project.id))
         full = self.fullyReserved
-        self.ui.d_reserv_status.setText(projectReservationStatusText(self.reserved) if self.project else '--')
-        self.ui.reserve_cmd.setEnabled(self.project is not None)
+        self.ui.d_reserv_status.setText(projectReservationStatusText(self.reserved, self.closed) if self.project else '--')
+        self.ui.project_closure_cmd.setEnabled(self.project is not None)
+        self.ui.project_closure_cmd.setText(projectClosureActionText(self.closed))
+        self.ui.reserve_cmd.setEnabled(self.project is not None and not self.closed)
         self.ui.reserve_cmd.setText(translate('ProjectSelector', 'Release reservations') if full
                                    else translate('ProjectSelector', 'Reserve parts'))
         self.ui.d_proj_link_cmd.setEnabled(self.project is not None)
+        self.refreshOrderAction()
+
+    def toggleProjectClosure(self):
+        """Close or reopen the selected project and refresh reservations and position statuses."""
+        if self.project is None:
+            return
+        try:
+            ElDBDataProj.setProjectClosed(self.projList.factory, self.project.id, not self.closed)
+        except Exception as exc:
+            logger.exception('Could not change project closure: project=%s', self.project.id)
+            QMessageBox.critical(self.ui, projectClosureActionText(self.closed), str(exc))
+            return
+        self.refreshOrderStatuses()
+        self.reservationsChanged.emit()
 
     def updateImporterName(self, *args):
         """Display the importer name from cached installation or saved database metadata.
@@ -309,6 +331,7 @@ class ProjWindow(QObject):
         self.catalogModel.clear()
         self.propertyModel.removeRows(0, self.propertyModel.rowCount())
         if type_id is None:
+            self.showPartProperties(self.ui.parts_list.currentIndex())
             return
         self.populateParts(ElDBDataParts.sectionParts(self.sectionSelector.factory, type_id))
 
@@ -337,6 +360,8 @@ class ProjWindow(QObject):
             item.setData(value if value is not None else '', CATALOG_SORT_ROLE)
             self.catalogModel.appendRow(item)
         self.catalogModel.sort(0, Qt.SortOrder.AscendingOrder)
+        if self.componentsModel.orderedPart(self.selectedComponentId) is not None:
+            self.showPartProperties(self.ui.parts_list.currentIndex())
         logger.debug('Catalog selector populated: cards=%s', self.catalogModel.rowCount())
 
     def searchCatalog(self):
@@ -345,6 +370,33 @@ class ProjWindow(QObject):
         self.sectionSelector.select(None, notify=False)
         self.populateParts(ElDBDataParts.searchParts(self.sectionSelector.factory, pattern))
         logger.debug('Project catalog search completed: pattern=%r', pattern)
+
+    def refreshOrderAction(self, *_):
+        """Enable ordering for the selected eligible project position.
+
+        @param _ [tuple] Selection signal arguments, unused.
+        @return [None] Update the project order button.
+        """
+        table = self.ui.prj_parts_all
+        index = table.currentIndex()
+        component_id = self.componentsModel.componentId(index)
+        self.ui.order_part_cmd.setEnabled(
+            table.selectionModel().isSelected(index) and self.componentsModel.canOrder(component_id))
+
+    def resetStockLink(self):
+        """Clear the selected position's order and stock links and reload its sidebar."""
+        table = self.ui.prj_parts_all
+        index = table.currentIndex()
+        component_id = self.componentsModel.componentId(index)
+        if component_id is not None and table.selectionModel().isSelected(index):
+            try:
+                self.componentsModel.setMatch(component_id, None, reset_orders=True)
+            except Exception as exc:
+                logger.exception('Could not reset project stock link: component=%s', component_id)
+                QMessageBox.critical(self.ui, translate('PluginWorkflow', 'Stock match'), str(exc))
+                return
+            logger.debug('Project stock link reset: component=%s', component_id)
+        self.resetSelectors()
 
     def resetSelectors(self):
         """Reload the entire right frame for the selected component. @return [None]."""
@@ -356,7 +408,7 @@ class ProjWindow(QObject):
 
     def toggleReservation(self):
         """Reserve or release the selected project and refresh visible catalog totals. @return [None]."""
-        if self.project is None:
+        if self.project is None or self.closed:
             return
         factory = self.projList.factory
         try:
@@ -375,7 +427,7 @@ class ProjWindow(QObject):
             QMessageBox.critical(self.ui, translate('ProjectSelector', 'Reservation error'), str(exc))
 
     def showPartProperties(self, current, previous=None):
-        """Render each visible field with its name on the left and value on the right.
+        """Render the ordered part snapshot or the selected catalog card in Properties.
 
         @param current [QModelIndex] Selected catalog card, or invalid index to clear properties.
         @param previous [QModelIndex, None] Previous selection supplied by Qt.
@@ -384,20 +436,26 @@ class ProjWindow(QObject):
         part = current.data(Qt.ItemDataRole.UserRole) if current.isValid() else None
         with QSignalBlocker(self.ui.candidats_list):
             self.ui.candidats_list.setCurrentIndex(self.ui.candidats_list.findData(part.id) if part else -1)
-        if part is None:
+        ordered = self.componentsModel.orderedPart(self.selectedComponentId)
+        data = ordered if ordered is not None else part
+        if data is None:
             return
         self.propertyDelegate.defaultIcons.reload()
-        for header in ElDBDataParts.visibleHeaders(self.sectionSelector.factory, part['type_id']):
+        type_id = ordered.get('type_id') if ordered is not None else part['type_id']
+        for header in ElDBDataParts.visibleHeaders(self.sectionSelector.factory, type_id):
             field = header['field_name']
-            value = '' if part[field] is None else str(part[field])
+            if ordered is not None and (field not in ordered or field == 'quantity'):
+                continue
+            raw_value = data[field]
+            value = '' if raw_value is None else str(raw_value)
             item = QStandardItem(defaultHeaderText(header, field))
             item.setData((header, field), Qt.ItemDataRole.UserRole)
             value_item = QStandardItem(value)
             if field == 'icon':
-                value_item.setData(part, Qt.ItemDataRole.UserRole)
-                logger.debug('Property icon prepared: part=%s path=%r fallback=%s', part.id, value, not bool(value.strip()))
+                value_item.setData(data, Qt.ItemDataRole.UserRole)
             self.propertyModel.appendRow([item, value_item])
-        logger.debug('Catalog properties shown: part=%s fields=%s', part.id, self.propertyModel.rowCount())
+        logger.debug('Properties shown: component=%s ordered=%s fields=%s',
+                     self.selectedComponentId, ordered is not None, self.propertyModel.rowCount())
 
     def selectComponent(self, current, previous=None):
         """Synchronize catalog selectors with the latest selected row in either project table.
@@ -607,17 +665,25 @@ class ProjWindow(QObject):
         """
         self.componentsModel.refreshState()
         self.refreshReservationControls(reload=True)
+        self.showPartProperties(self.ui.parts_list.currentIndex())
 
 
     def onComponentTableChanged(self, component_id, field):
         """Coordinate matching and other views after the model commits a row edit.
 
-        @param component_id [int] Changed position; field [str] dnp, ignored or reserved.
+        @param component_id [int] Changed position; field [str] Changed property or reset operation.
         @return [None] Invalidate stale matching passes; keep table presentation inside the model.
         """
         if self.matchingLog is not None and self.matchingLog.running:
             self.matchingLog.finish(cancelled=True)
         self.ignoreRevision += 1
+        if field == 'match':
+            self.rematchProjectComponents(self.project.id, component_id)
+            _, candidates = self.matchingResults.get((self.project.id, component_id), (None, []))
+            self.componentsModel.updateCandidates(component_id, candidates)
+        if field == 'order_reset':
+            self.matchingResults.pop((self.project.id, component_id), None)
+            self.ui.ordersUi.refreshOrders()
         if field in ('dnp', 'ignored'):
             self.matchingResults.pop((self.project.id, component_id), None)
             if self.selectedComponentId == component_id:
@@ -642,6 +708,29 @@ class ProjWindow(QObject):
             logger.exception('Ignore edit failed: component=%s', component_id)
             QMessageBox.critical(self.ui, *projectIgnoreErrorTexts(str(exc)))
 
+
+    def rematchProjectComponents(self, project_id, component_id=None):
+        """Refresh candidate results after a reload or a manual stock-link edit.
+
+        @param project_id [int] Saved project; component_id [int, None] One edited row or all unmatched rows.
+        @return [None] Cache candidates for display and subsequent confirmation.
+        """
+        factory = self.projList.factory
+        repository = ProjectRepository(factory.scheme)
+        matches = repository.matches(project_id)
+        matcher = PartsMatching(factory)
+        if component_id is None:
+            for key in tuple(self.matchingResults):
+                if key[0] == project_id:
+                    self.matchingResults.pop(key)
+        for row in repository.components(project_id):
+            identity = row['id']
+            if row['ignored'] or (identity != component_id if component_id is not None else identity in matches):
+                continue
+            candidates = matcher.findCandidates(row)
+            self.matchingResults[(project_id, identity)] = (dict(row), candidates)
+            logger.debug('Refreshed candidates after stock link update: project=%s component=%s candidates=%s',
+                         project_id, identity, len(candidates))
 
     def refreshMatching(self):
         """Reload project matching after an external catalog link change. @return [None]."""
@@ -742,10 +831,9 @@ class ProjWindow(QObject):
         reserve = menu.addAction(projectComponentReservationText(reserved))
         reserve.setEnabled(self.componentsModel.canReserve(component_id))
         order = menu.addAction(self.ui.order_part_cmd.text())
-        order.setEnabled(not ignored and self.ui.order_part_cmd.isEnabled())
+        order.setEnabled(self.componentsModel.canOrder(component_id))
         existing_order = menu.addAction(linkOrderText())
-        existing_order.setEnabled(not ignored and not dnp and
-                                  bool(self.componentsModel.componentValue(component_id, 'on_board')))
+        existing_order.setEnabled(order.isEnabled())
         menu.addSeparator()
         release_all = menu.addAction(projectReleaseAllReservationsText())
         release_all.setEnabled(self.reserved)

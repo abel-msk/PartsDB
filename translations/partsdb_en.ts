@@ -326,10 +326,6 @@ p, li { white-space: pre-wrap; }
       <translation>Link</translation>
     </message>
     <message>
-      <source>Open</source>
-      <translation>Open</translation>
-    </message>
-    <message>
       <source>Open App</source>
       <translation>Open App</translation>
     </message>
@@ -685,6 +681,14 @@ p, li { white-space: pre-wrap; }
       <translation>Description</translation>
     </message>
     <message>
+      <source>Enter at least {quantity} for this project item.</source>
+      <translation>Enter at least {quantity} for this project item.</translation>
+    </message>
+    <message>
+      <source>Existing orders</source>
+      <translation>Existing orders</translation>
+    </message>
+    <message>
       <source>Fill in all key fields.</source>
       <translation>Fill in all key fields.</translation>
     </message>
@@ -749,10 +753,6 @@ p, li { white-space: pre-wrap; }
       <translation>Part / Model</translation>
     </message>
     <message>
-      <source>Part already in stock</source>
-      <translation>Part already in stock</translation>
-    </message>
-    <message>
       <source>Revoked / deleted</source>
       <translation>Revoked / deleted</translation>
     </message>
@@ -793,16 +793,8 @@ p, li { white-space: pre-wrap; }
       <translation>The order shop no longer exists</translation>
     </message>
     <message>
-      <source>There are no active orders.</source>
-      <translation>There are no active orders.</translation>
-    </message>
-    <message>
       <source>This delivery service has no enabled tracking plugin.</source>
       <translation>This delivery service has no enabled tracking plugin.</translation>
-    </message>
-    <message>
-      <source>This part is already in stock. Continue creating an order?</source>
-      <translation>This part is already in stock. Continue creating an order?</translation>
     </message>
     <message>
       <source>Track delivery</source>
@@ -1700,6 +1692,14 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Clear DNP</translation>
     </message>
     <message>
+      <source>Close project</source>
+      <translation>Close project</translation>
+    </message>
+    <message>
+      <source>Closed</source>
+      <translation>Closed</translation>
+    </message>
+    <message>
       <source>Could not change DNP</source>
       <translation>Could not change DNP</translation>
     </message>
@@ -1756,6 +1756,10 @@ Document files will remain on disk. The icon file in the icons folder will be de
       <translation>Release reservations</translation>
     </message>
     <message>
+      <source>Reopen project</source>
+      <translation>Reopen project</translation>
+    </message>
+    <message>
       <source>Reservation error</source>
       <translation>Reservation error</translation>
     </message>
@@ -1786,10 +1790,6 @@ Document files will remain on disk. The icon file in the icons folder will be de
     <message>
       <source>This component already has matches. Replace the match?</source>
       <translation>This component already has matches. Replace the match?</translation>
-    </message>
-    <message>
-      <source>Unlink from Catalog</source>
-      <translation>Unlink from Catalog</translation>
     </message>
   </context>
   <context>

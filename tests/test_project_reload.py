@@ -127,15 +127,42 @@ class ProjectReloadTests(unittest.TestCase):
         self.assertEqual(self.conn.execute('SELECT * FROM PROJECT_RESERVATIONS WHERE purchase_quantity>0').fetchall(), [])
         self.assertTrue(self.scheme.projectReserved(self.project_id))
 
-    def test_split_group_retains_ignore_and_match_for_every_surviving_member(self):
-        """Propagate local choices when a formerly grouped position splits by footprint."""
+    def test_footprint_split_keeps_ignore_but_only_unchanged_member_keeps_link(self):
+        """Keep local Ignore and retain the link for the unchanged footprint only."""
         changed = ImportedProject('Split', components=[
             self.component('b1', 'R4', '10K'), self.component('b2', 'R5', '10K', footprint='0805')])
         self.reload(changed)
         rows = self.repo.components(self.project_id)
         self.assertEqual(len(rows), 2)
         self.assertTrue(all(row['ignored'] for row in rows))
-        self.assertEqual({match['part_id'] for match in self.repo.matches(self.project_id).values()}, {self.second_stock.id})
+        unchanged = next(row for row in rows if row['reference'] == 'R4')
+        self.assertEqual(set(self.repo.matches(self.project_id)), {unchanged['id']})
+        self.assertEqual(self.repo.matches(self.project_id)[unchanged['id']]['part_id'], self.second_stock.id)
+
+    def test_reload_unlinks_legacy_review_marker_even_when_source_is_unchanged(self):
+        """Repair links previously flagged by a reload in an older version of PartsDB."""
+        component_id = self.old['1K']['id']
+        with self.conn:
+            self.conn.execute('UPDATE PROJECT_COMPONENT_MATCHES SET needs_review=1 WHERE component_id=?',
+                              (component_id,))
+        self.scheme.setProjectReserved(self.project_id, True)
+        self.reload(self.initial)
+        self.assertNotIn(component_id, self.repo.matches(self.project_id))
+        self.assertNotIn(self.first_stock.id, self.scheme.reservedQuantities())
+
+    def test_footprint_split_releases_only_changed_stock_demand(self):
+        """Keep the old reservation on the unchanged members even when the anchor changes footprint."""
+        self.scheme.setProjectReserved(self.project_id, True)
+        updated = ImportedProject('Split', components=[
+            self.component('a1', 'R1', '1K', footprint='0805'),
+            self.component('a2', 'R2', '1K'),
+            self.component('a3', 'R3', '1K'),
+        ])
+        self.reload(updated)
+        rows = {row['reference']: row['id'] for row in self.repo.components(self.project_id)}
+        self.assertEqual(rows['R2, R3'], self.old['1K']['id'])
+        self.assertEqual(set(self.repo.matches(self.project_id)), {rows['R2, R3']})
+        self.assertEqual(self.scheme.reservedQuantities(), {self.first_stock.id: 2})
 
     def test_local_choices_prevent_merging_groups_with_different_links_or_ignore(self):
         """Keep distinct saved choices even after source requirements become identical."""
@@ -148,7 +175,7 @@ class ProjectReloadTests(unittest.TestCase):
         self.assertTrue(rows['R4']['ignored'])
         matches = self.repo.matches(self.project_id)
         self.assertEqual(matches[rows['R1']['id']]['part_id'], self.first_stock.id)
-        self.assertEqual(matches[rows['R4']['id']]['part_id'], self.second_stock.id)
+        self.assertNotIn(rows['R4']['id'], matches)
 
     def test_reload_button_shows_import_date_plugin_name_and_refreshed_catalog_demand(self):
         """Exercise accepted and cancelled repeat imports through the actual reserved-project UI."""
@@ -168,6 +195,7 @@ class ProjectReloadTests(unittest.TestCase):
         self.assertEqual(window.d_proj_refrash_date.text(),
                          projectImportDateText('2026-11-27T10:00:00.000Z', window.languageManager.locale()))
         self.assertTrue(window.d_prj_reload_cmd.isEnabled())
+        new_stock = self.factory.createPart(self.section, {'value': 9, 'units': 'kR', 'quantity': 1})
         window.partsTable.loadData(self.section)
         plugin = SimpleNamespace(manifest=SimpleNamespace(id='test.import'))
         controller = window.projectImports
@@ -182,6 +210,9 @@ class ProjectReloadTests(unittest.TestCase):
                          projectImportDateText('2026-11-27T11:00:00.000Z', window.languageManager.locale()))
         self.assertEqual(window.d_proj_plugin_name.text(), 'Fixture Importer')
         self.assertEqual(window.partsTable.tableModel.reservations, {self.first_stock.id: 2})
+        new_id = next(row['id'] for row in self.repo.components(self.project_id) if row['reference'] == 'R9')
+        self.assertEqual([item.part_id for item in window.projWindow.matchingCandidates[new_id]], [new_stock.id])
+        self.assertNotIn(new_id, self.repo.matches(self.project_id))
         self.assertTrue(window.d_prj_reload_cmd.isEnabled())
         self.assertIn('Ignored', [window.projWindow.componentsModel.index(row, 0).data()
                                  for row in range(window.projWindow.componentsModel.rowCount())])
@@ -230,8 +261,8 @@ class ProjectReloadTests(unittest.TestCase):
         self.assertEqual(self.conn.execute('SELECT * FROM PROJECT_RESERVATIONS WHERE project_id=?', (other,)).fetchall(),
                          other_before)
 
-    def test_distinct_saved_stock_cards_do_not_merge_even_without_ignore(self):
-        """Preserve two active local stock selections when their new requirements become identical."""
+    def test_changed_requirement_clears_one_of_two_distinct_active_links(self):
+        """Keep the unchanged link when two active requirements become identical."""
         changed = ImportedProject('Keep distinct links', components=[
             self.component('a1', 'R1', '1K'), self.component('c', 'R6', '1K')])
         self.reload(changed)
@@ -240,4 +271,4 @@ class ProjectReloadTests(unittest.TestCase):
         self.assertTrue(all(not row['ignored'] for row in rows.values()))
         matches = self.repo.matches(self.project_id)
         self.assertEqual(matches[rows['R1']['id']]['part_id'], self.first_stock.id)
-        self.assertEqual(matches[rows['R6']['id']]['part_id'], self.second_stock.id)
+        self.assertNotIn(rows['R6']['id'], matches)

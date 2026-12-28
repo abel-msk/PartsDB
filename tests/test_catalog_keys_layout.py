@@ -12,12 +12,12 @@ from ElConfig import ElConfig
 from ElConstants import PROJECT_TABLE_FIELDS, SUBTITLE_ROLE
 from ElData.ElDBScheme import DBFactory, ELEMENT_FLD_NAMES, DB_VERSION
 from ElData import ElDBDataParts, ElDBDataProj
-from ElCommonUI import PartValuesDialog, ElTreeEditDlg
+from ElCommonUI import PartValuesDialog
 from ElHdrEditDialog import HeaderEditDialog
 from ElPartsTable import PartsTableModel, TableView
 from ElTableLayout import SimpleTableLayout
 from ElCommonUI import TwoLineDelegate
-from ElTypesTree import TypesTree
+from ElTypesTree import TypesTree, ElTreeEditDlg
 from tests.qt_support import application
 
 app = application()

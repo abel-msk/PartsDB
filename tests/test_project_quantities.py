@@ -55,7 +55,7 @@ class ProjectQuantityTests(unittest.TestCase):
         self.repo.save(project, 'test', 'file:///tmp/group', identity)
         updated = self.repo.components(identity)[0]
         self.assertEqual((updated['id'],updated['reference'],updated['quantity']), (rows[0]['id'],'R2',1))
-        self.assertEqual(self.repo.matches(identity)[rows[0]['id']]['needs_review'], 1)
+        self.assertEqual(self.repo.matches(identity)[rows[0]['id']]['needs_review'], 0)
 
     def legacy(self):
         """Build a v11 component fixture containing duplicates and an excluded BOM row.

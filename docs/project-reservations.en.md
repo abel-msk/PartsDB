@@ -97,6 +97,8 @@ rows with purchase_quantity equal to full demand without a catalog reference. Sh
 
 ## Orders
 
+[Step-by-step guide to creating, tracking and receiving orders](orders.en.md).
+
 The **Order part** button (`order_part_cmd`) on Projects opens the order creation dialog.
 The same command is available from a row's right-click menu. It selects the clicked
 row and uses the same quantity calculation and stock warning. Ordering is disabled
@@ -108,8 +110,8 @@ For a confirmed catalog match, the quantity is the row demand minus available st
 Available stock excludes other positions' reservations; the selected row's own reservation
 is not subtracted again. The calculation uses current quantities even before project reservation.
 A present card with an unknown count follows reservation rules and produces no calculated shortage.
-Zero shortage is displayed as 0 and disables OK until a positive quantity is entered.
-Unmatched rows skip stock calculation and start at 1 for manual input.
+Unmatched rows start at the full project requirement. The proposed quantity is the minimum
+for a new order and is at least one unit. Saving a lower quantity displays a warning and leaves the order unsaved.
 The dialog accepts a shop, order number and editable positive whole quantity.
 Before opening order creation for a part already in stock, a warning asks whether to continue.
 This includes partial stock and presence with an unknown count. No cancels before the order dialog.
@@ -125,18 +127,11 @@ when the language changes. Shop, quantity, status and date widths are saved unde
 `cur_order_tbl_fixed`; the order number fills the remaining space. The 500-pixel
 threshold does not apply.
 
-The proposed quantity can be edited; only a positive whole quantity can be saved.
-Saving an order immediately covers its source requirements. Shortage calculations
-exclude positions covered by active or delivered orders, including after
-refresh or restart. Revoking an order restores its positions. Dismissing the
-creation dialog changes nothing. New positions in other projects and changed
-source requirements remain available for purchase.
-Creating an order marks its source positions in `prj_parts_all` with green
-**Ordered** status. Refreshing or restarting restores the status from durable
-`_purchase_sources` links in the order without changing confirmed catalog matches.
-Active and delivered orders retain the status; cancelling restores the usual
-matching status. Changed requirements do not inherit Ordered from an earlier
-order. Ignored rows keep their fixed grey status (`#808080`) in every theme. Ordered is shown as «Заказано» in Russian and Ordered in English.
+The proposed quantity is editable and must be a positive whole number. An active
+order offsets its saved requirements in the purchase list. The project table
+shows **Ordered** after creating an order from the row or when linked orders cover its requirement. Revoking an order
+removes its coverage. Changed requirements and new positions in other projects
+remain available for purchase.
 
 `ordered_detail_tbl` displays the section, total order quantity and part properties
 saved with the order. Stock parts copy their properties; unmatched parts use the
@@ -149,13 +144,14 @@ snapshot; editing the order leaves the catalog unchanged. Orders without a part
 still allow editing their section and quantity.
 
 `order_complete_cmd` offers Delivered, Revoked / deleted and Back. Revocation
-sets status `Cancel` without changing the catalog. Delivery applies the saved
-properties to the linked catalog card and adds the order quantity to current
-stock; an empty stock quantity is replaced with the received quantity. If the
-card is missing, a new card is created in the saved section. The part is marked
-present and the order becomes `completed`. Catalog changes and status commit
-atomically; repeated completion is rejected. Errors roll everything back;
-dismissing the prompt or choosing Back changes nothing.
+sets the order status to `Cancel`. Delivery credits the linked or matching catalog
+card, or creates one with the saved properties. An empty stock quantity becomes
+the received quantity. Receipt confirms the catalog link for positions whose
+requirements still match the order. A position in an unreserved or closed
+project shows **Found**. In a reserved project, its full requirement enters
+the reserve and the position shows **Reserved** or **Not enough**, depending
+on available stock. Catalog changes, project links, reservations and order
+completion commit together.
 
 `cur_order_tbl` contains only active orders. `hist_order_tbl` contains only
 Cancel and completed orders, newest creation date first. Cancel status is red;
@@ -195,6 +191,12 @@ revocation, prompt dismissal and failures emit neither signal.
 Shared table sizing lives in `ElTableLayout.py` (`SimpleTableLayout`).
 
 ## Project changes and Ignore
+
+**Close project** releases all project reservations and excludes the project
+from stock sufficiency calculations and the purchase list. In a closed project,
+positions show **Found**, **Not Found**, **Not Used** or **Ordered**. Ignored and
+unassembled positions show **Not Used**. **Reopen project** returns the project
+to **Not reserved**.
 
 **Link** saves manual matches in the same table as automatic matches.
 An already reserved position does not need to be released: its link, reservations

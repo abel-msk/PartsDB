@@ -57,11 +57,26 @@ class TestProjectImportSchema(unittest.TestCase):
         """Check all current project columns and repeatable schema creation. @return [None]."""
         self.scheme.createTables()
         self.assertEqual(self.columns('PROJECTS'), ['id', 'name', 'descr', 'plugin_id', 'external_id',
-                         'source_uri', 'last_imported_at', 'needs_reload', 'properties_json', 'reserved'])
+                         'source_uri', 'last_imported_at', 'needs_reload', 'properties_json', 'reserved', 'closed'])
         self.assertTrue({'PROJECT_COMPONENTS', 'PROJECT_COMPONENT_MATCHES', 'PROJECT_RESERVATIONS'} <= self.tables())
         self.assertTrue({'PROJECT_SOURCES', 'PROJECT_IMPORTS', 'PROJECT_PURCHASES'}.isdisjoint(self.tables()))
         self.assertNotIn('sheet_path', self.columns('PROJECT_COMPONENTS'))
         self.assertEqual(self.scheme.getDBVersion(), db.DB_VERSION)
+
+    def test_migrate_v26_keeps_existing_project_open_and_reserved(self):
+        """Add the closed flag during migration without changing an existing reservation."""
+        self.seed()
+        self.scheme.setProjectReserved(1, True)
+        with self.conn:
+            self.conn.execute('ALTER TABLE PROJECTS DROP COLUMN closed')
+        self.scheme.setEnvironment(db.ENV_DB_VERSION, 26)
+
+        self.scheme.migrate()
+
+        self.assertEqual(self.scheme.getDBVersion(), db.DB_VERSION)
+        self.assertFalse(self.scheme.projectClosed(1))
+        self.assertTrue(self.scheme.projectReserved(1))
+        self.assertEqual(self.scheme.reservedQuantities(), {1: 1})
 
     def test_defaults_unknown_fields_and_exact_nominal(self):
         """Check default flags, timestamp format and lossless nominal text. @return [None]."""
@@ -84,7 +99,7 @@ class TestProjectImportSchema(unittest.TestCase):
     def test_constraints(self):
         """Reject invalid boolean flags and foreign references. @return [None]."""
         self.seed()
-        for table, field in [('PROJECTS', 'needs_reload'), ('PROJECTS', 'reserved'),
+        for table, field in [('PROJECTS', 'needs_reload'), ('PROJECTS', 'reserved'), ('PROJECTS', 'closed'),
                              ('PROJECT_COMPONENTS', 'on_board'), ('PROJECT_COMPONENTS', 'dnp'),
                              ('PROJECT_COMPONENT_MATCHES', 'needs_review')]:
             with self.subTest(table=table, field=field), self.assertRaises(sqlite3.IntegrityError):

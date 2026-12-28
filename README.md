@@ -319,6 +319,7 @@ after success or `--failed` after failure.
 - [Step-by-step matching examples](docs/parts-matching-algorithm-examples.en.md).
 - [Plugin installation and Projects interface](docs/plugins-ui.en.md).
 - [Creating a shipment-tracking plugin](docs/shipment-tracking-plugin.en.md).
+- [Working with orders](docs/orders.en.md).
 - [Reservations and purchase requirements](docs/project-reservations.en.md).
 - [All database tables, reference data and import storage](docs/database-schema.en.md).
 - [Database migrations 1–18](docs/database-migrations.en.md).
@@ -329,9 +330,7 @@ Application SQL is implemented in `ElData/ElDBScheme.py`. SQLite connections,
 transactions, PRAGMA and system metadata are handled by `ElData/ElDBConnect.py`.
 Tests may use SQLite directly; the root `connector.py` has been removed.
 UI and import services call the database layer. See [storage and transactions](docs/database-schema.en.md#transactions-and-deletion).
-Further data-module naming, constants and class/method documentation rules are
-recorded in [AGENTS.md](AGENTS.md). Existing data classes and general constants
-will be moved only on a separate request.
+Further data-module naming, constants and class/method documentation follow the project contribution conventions. Existing data classes and general constants will be moved only on a separate request.
 
 ### Translations
 

@@ -130,12 +130,32 @@ class ProjectPartsModel(QStandardItemModel):
 
     def canReserve(self, component_id):
         """Check eligibility from raw flags. @param component_id [int]. @return [bool] Active confirmed stock link."""
-        return (component_id in self.states['matches'] and not self.componentValue(component_id, 'ignored')
+        return (not self.states['closed'] and component_id in self.states['matches']
+                and not self.componentValue(component_id, 'ignored')
                 and not self.componentValue(component_id, 'dnp') and self.componentValue(component_id, 'on_board'))
 
     def isReserved(self, component_id):
         """Read actual membership. @param component_id [int]. @return [bool] Position has a stock reservation."""
         return component_id in self.states['reserved']
+
+    def orderedPart(self, component_id):
+        """Return saved order properties. @param component_id [int, None] Selected project position."""
+        return self.states['ordered'].get(component_id)
+
+    def canOrder(self, component_id):
+        """Check order eligibility against the current position and its displayed stock state.
+
+        @param component_id [int, None] Selected project position.
+        @return [bool] Whether the shared order form can be opened.
+        """
+        if (component_id not in self.components or self.componentValue(component_id, 'ignored')
+                or self.componentValue(component_id, 'dnp') or not self.componentValue(component_id, 'on_board')):
+            return False
+        if not self.hasMatch(component_id) or component_id in self.states['ordered']:
+            return True
+        if component_id in self.states['received'] and not self.isReserved(component_id) and not self.states['closed']:
+            return False
+        return bool(self.states['shortages'].get(component_id))
 
     def hasMatch(self, component_id):
         """Read confirmed linkage. @param component_id [int]. @return [bool] Saved catalog link exists."""
@@ -160,12 +180,36 @@ class ProjectPartsModel(QStandardItemModel):
         logger.debug('Project model matching pass saved: project=%s links=%s', project_id, saved)
         return saved
 
-    def setMatch(self, component_id, part_id):
-        """Save a manual catalog link. @param component_id [int]; part_id [int, None]. @return [None]."""
+    def updateCandidates(self, component_id, candidates):
+        """Update the candidate display without resetting the table or current selection.
+
+        @param component_id [int] Imported position; candidates [list[CatalogMatch]] Fresh matching results.
+        @return [None] Redraw the position using the current confirmed link.
+        """
+        self.candidates[component_id] = candidates
+        if not self.hasMatch(component_id):
+            self.labels[component_id] = candidates[0].key_text if candidates else ''
+        index = self.indexForComponent(component_id)
+        if index.isValid():
+            self.renderRow(index.row())
+
+    def setMatch(self, component_id, part_id, *, reset_orders=False):
+        """Save a manual catalog link or reset a position's stock and order links.
+
+        @param component_id [int] Position; part_id [int, None] Catalog link to save.
+        @param reset_orders [bool] Detach orders if the catalog link is cleared.
+        @return [None] Refresh the display and announce a committed change.
+        """
         logger.debug('Saving project model stock link: component=%s part=%s', component_id, part_id)
-        ElDBDataProj.setComponentMatch(self.factory, component_id, part_id)
+        had_match = self.hasMatch(component_id)
+        detached = ElDBDataProj.setComponentMatch(self.factory, component_id, part_id, reset_orders=reset_orders)
+        if reset_orders and not detached and not had_match:
+            return
+        if detached:
+            self.candidates[component_id] = []
+            self.labels[component_id] = ''
         self.refreshState()
-        self.componentChanged.emit(component_id, 'match')
+        self.componentChanged.emit(component_id, 'order_reset' if detached else 'match')
         logger.debug('Project model stock link saved: component=%s part=%s', component_id, part_id)
 
     def flags(self, index):
@@ -215,6 +259,9 @@ class ProjectPartsModel(QStandardItemModel):
         for component_id, match in states['matches'].items():
             if match != self.states['matches'].get(component_id):
                 self.labels[component_id] = matcher.keyText(match['part_id'])
+        for component_id in self.states['matches'].keys() - states['matches'].keys():
+            candidates = self.candidates.get(component_id)
+            self.labels[component_id] = candidates[0].key_text if candidates else ''
         self.states = states
         self.retranslate()
         logger.debug('Project table state refreshed: project=%s rows=%s', self.projectId, self.rowCount())
@@ -250,6 +297,8 @@ class ProjectPartsModel(QStandardItemModel):
         candidates = self.candidates.get(component_id, [])
         confirmed = component_id in self.states['matches']
         ordered = component_id in self.states['ordered']
+        received = component_id in self.states['received']
+        closed = self.states['closed']
         reserved = confirmed and component_id in self.states['reserved']
         shortage = self.states['shortages'].get(component_id)
         status = self.item(row, PROJECT_MATCH_STATUS_COLUMN)
@@ -260,17 +309,22 @@ class ProjectPartsModel(QStandardItemModel):
         status.setData(reserved, PROJECT_RESERVED_ROLE)
         status.setData(shortage, PROJECT_SHORTAGE_ROLE)
         status.setData(self.labels.get(component_id, ''), MATCHING_LABEL_ROLE)
-        text = (projectOrderedStatusText() if ordered else
-                projectReservedStatusText() if reserved and not shortage else
-                projectStockStatusText(True, shortage) if confirmed else
-                projectCandidateStatusText(len(candidates)) if candidates else
-                projectStockStatusText(False, None))
-        color = (PROJECT_ORDERED_COLOR if ordered else PROJECT_SHORTAGE_COLOR if confirmed and shortage else
-                 PROJECT_RESERVED_COLOR if reserved else PROJECT_MATCHED_COLOR if confirmed else
-                 PROJECT_CANDIDATE_COLOR if candidates else PROJECT_UNMATCHED_COLOR)
-        if component['dnp'] or not component['on_board']:
+        if ordered:
+            text, color = projectOrderedStatusText(), PROJECT_ORDERED_COLOR
+        elif reserved and not shortage:
+            text, color = projectReservedStatusText(), PROJECT_RESERVED_COLOR
+        elif received and not reserved and not closed:
+            text, color = projectStockStatusText(True, None), PROJECT_MATCHED_COLOR
+        elif confirmed:
+            text = projectStockStatusText(True, shortage)
+            color = PROJECT_SHORTAGE_COLOR if shortage else PROJECT_MATCHED_COLOR
+        elif candidates and not closed:
+            text, color = projectCandidateStatusText(len(candidates)), PROJECT_CANDIDATE_COLOR
+        else:
+            text, color = projectStockStatusText(False, None), PROJECT_UNMATCHED_COLOR
+        if component['dnp'] or not component['on_board'] or (ignored and closed):
             text, color = projectNotUsedStatusText(), PROJECT_NOT_USED_COLOR
-        if ignored:
+        if ignored and not closed:
             text, color = projectIgnoreTexts(True)[1], PROJECT_IGNORED_COLOR
         status.setText(text)
         status.setData(QColor(color), Qt.ItemDataRole.ForegroundRole)

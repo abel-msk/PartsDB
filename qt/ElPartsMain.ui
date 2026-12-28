@@ -109,7 +109,7 @@
        <enum>QTabWidget::Rounded</enum>
       </property>
       <property name="currentIndex">
-       <number>2</number>
+       <number>1</number>
       </property>
       <property name="elideMode">
        <enum>Qt::ElideMiddle</enum>
@@ -964,7 +964,7 @@
               <property name="frameShadow">
                <enum>QFrame::Raised</enum>
               </property>
-              <layout class="QVBoxLayout" name="verticalLayout_6" stretch="0,0">
+              <layout class="QVBoxLayout" name="verticalLayout_6" stretch="0,0,0">
                <property name="spacing">
                 <number>0</number>
                </property>
@@ -988,7 +988,7 @@
                  <property name="frameShadow">
                   <enum>QFrame::Raised</enum>
                  </property>
-                 <layout class="QGridLayout" name="gridLayout_5" rowstretch="0,0,0,0,0,0,0,0,0" columnstretch="0,1,0">
+                 <layout class="QGridLayout" name="gridLayout_5" rowstretch="0,0,0,0,0,0,0,0,0" columnstretch="0,0,0,0">
                   <property name="leftMargin">
                    <number>12</number>
                   </property>
@@ -1065,64 +1065,6 @@
                     </property>
                    </widget>
                   </item>
-                  <item row="7" column="0" colspan="3">
-                   <layout class="QHBoxLayout" name="horizontalLayout_4">
-                    <property name="leftMargin">
-                     <number>0</number>
-                    </property>
-                    <property name="topMargin">
-                     <number>0</number>
-                    </property>
-                    <item>
-                     <spacer name="horizontalSpacer_7">
-                      <property name="orientation">
-                       <enum>Qt::Horizontal</enum>
-                      </property>
-                      <property name="sizeHint" stdset="0">
-                       <size>
-                        <width>10</width>
-                        <height>10</height>
-                       </size>
-                      </property>
-                     </spacer>
-                    </item>
-                    <item>
-                     <widget class="QToolButton" name="reserve_cmd">
-                      <property name="text">
-                       <string>Reserve parts</string>
-                      </property>
-                     </widget>
-                    </item>
-                    <item>
-                     <widget class="QToolButton" name="d_proj_link_cmd">
-                      <property name="text">
-                       <string>Auto Link Part</string>
-                      </property>
-                     </widget>
-                    </item>
-                    <item>
-                     <widget class="QToolButton" name="order_part_cmd">
-                      <property name="text">
-                       <string>Order part</string>
-                      </property>
-                     </widget>
-                    </item>
-                    <item>
-                     <widget class="QToolButton" name="d_prj_reload_cmd">
-                      <property name="text">
-                       <string>Reload Data</string>
-                      </property>
-                     </widget>
-                    </item>
-                   </layout>
-                  </item>
-                  <item row="2" column="2">
-                   <widget class="QPushButton" name="d_prj_open_cmd">
-                    <property name="text">
-                     <string>Open</string>
-                    </property>
-                   </widget>
-                  </item>
                   <item row="2" column="0" colspan="2">
                    <widget class="QLabel" name="d_proj_descr">
                     <property name="sizePolicy">
@@ -1192,6 +1134,152 @@
                      </property>
                     </layout>
                    </widget>
+                  </item>
+                  <item row="2" column="3">
+                   <widget class="QPushButton" name="d_prj_reload_cmd">
+                    <property name="text">
+                     <string>Reload Data</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="3">
+                   <widget class="QPushButton" name="d_prj_open_cmd">
+                    <property name="text">
+                     <string>Open App</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="3" column="3">
+                   <widget class="QPushButton" name="d_proj_link_cmd">
+                    <property name="text">
+                     <string>Auto Link Part</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="4" column="3">
+                   <widget class="QPushButton" name="reserve_cmd">
+                    <property name="text">
+                     <string>Reserve parts</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="5" column="3">
+                   <widget class="QPushButton" name="project_closure_cmd">
+                    <property name="text">
+                     <string notr="true">Close project</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="6" column="3">
+                   <widget class="QPushButton" name="order_part_cmd">
+                    <property name="text">
+                     <string>Order part</string>
+                    </property>
+                   </widget>
+                  </item>
+                 </layout>
+                </widget>
+               </item>
+               <item>
+                <widget class="QFrame" name="filter_frm">
+                 <property name="visible">
+                  <bool>false</bool>
+                 </property>
+                 <property name="palette">
+                  <palette>
+                   <active>
+                    <colorrole role="Base">
+                     <brush brushstyle="SolidPattern">
+                      <color alpha="255">
+                       <red>255</red>
+                       <green>255</green>
+                       <blue>255</blue>
+                      </color>
+                     </brush>
+                    </colorrole>
+                    <colorrole role="Window">
+                     <brush brushstyle="SolidPattern">
+                      <color alpha="255">
+                       <red>222</red>
+                       <green>222</green>
+                       <blue>222</blue>
+                      </color>
+                     </brush>
+                    </colorrole>
+                   </active>
+                   <inactive>
+                    <colorrole role="Base">
+                     <brush brushstyle="SolidPattern">
+                      <color alpha="255">
+                       <red>255</red>
+                       <green>255</green>
+                       <blue>255</blue>
+                      </color>
+                     </brush>
+                    </colorrole>
+                    <colorrole role="Window">
+                     <brush brushstyle="SolidPattern">
+                      <color alpha="255">
+                       <red>222</red>
+                       <green>222</green>
+                       <blue>222</blue>
+                      </color>
+                     </brush>
+                    </colorrole>
+                   </inactive>
+                   <disabled>
+                    <colorrole role="Base">
+                     <brush brushstyle="SolidPattern">
+                      <color alpha="255">
+                       <red>222</red>
+                       <green>222</green>
+                       <blue>222</blue>
+                      </color>
+                     </brush>
+                    </colorrole>
+                    <colorrole role="Window">
+                     <brush brushstyle="SolidPattern">
+                      <color alpha="255">
+                       <red>222</red>
+                       <green>222</green>
+                       <blue>222</blue>
+                      </color>
+                     </brush>
+                    </colorrole>
+                   </disabled>
+                  </palette>
+                 </property>
+                 <property name="autoFillBackground">
+                  <bool>true</bool>
+                 </property>
+                 <property name="frameShape">
+                  <enum>QFrame::StyledPanel</enum>
+                 </property>
+                 <property name="frameShadow">
+                  <enum>QFrame::Plain</enum>
+                 </property>
+                 <layout class="QHBoxLayout" name="horizontalLayout_4">
+                  <property name="leftMargin">
+                   <number>1</number>
+                  </property>
+                  <property name="topMargin">
+                   <number>8</number>
+                  </property>
+                  <item>
+                   <widget class="QComboBox" name="flt_status_sel"/>
+                  </item>
+                  <item>
+                   <spacer name="horizontalSpacer_7">
+                    <property name="orientation">
+                     <enum>Qt::Horizontal</enum>
+                    </property>
+                    <property name="sizeHint" stdset="0">
+                     <size>
+                      <width>10</width>
+                      <height>10</height>
+                     </size>
+                    </property>
+                   </spacer>
                   </item>
                  </layout>
                 </widget>
@@ -1676,7 +1764,7 @@
                 <rect>
                  <x>0</x>
                  <y>0</y>
-                 <width>98</width>
+                 <width>85</width>
                  <height>78</height>
                 </rect>
                </property>
@@ -1840,9 +1928,21 @@
      <height>30</height>
     </rect>
    </property>
-   <widget class="QMenu" name="catalogMenu"/>
-   <widget class="QMenu" name="projectsMenu"/>
-   <widget class="QMenu" name="ordersMenu"/>
+   <widget class="QMenu" name="catalogMenu">
+    <property name="title">
+     <string/>
+    </property>
+   </widget>
+   <widget class="QMenu" name="projectsMenu">
+    <property name="title">
+     <string/>
+    </property>
+   </widget>
+   <widget class="QMenu" name="ordersMenu">
+    <property name="title">
+     <string/>
+    </property>
+   </widget>
    <addaction name="catalogMenu"/>
    <addaction name="projectsMenu"/>
    <addaction name="ordersMenu"/>

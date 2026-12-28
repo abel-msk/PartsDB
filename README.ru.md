@@ -312,6 +312,7 @@ python main.py -c tests/elworks.test.conf -v
 - [Архитектура и публичный API](docs/plugin-architecture-and-api.md).
 - [Менеджер плагинов и интерфейс проектов](docs/plugins-ui.md) · [English version](docs/plugins-ui.en.md).
 - [Создание плагина отслеживания доставки](docs/shipment-tracking-plugin.md).
+- [Работа с заказами](docs/orders.md).
 - [Справочники единиц СИ и запуск приложения проекта](docs/units-and-project-applications.md).
 - [Резервирование и потребность в закупках](docs/project-reservations.md).
 - [Все таблицы и справочники БД](docs/database-schema.md).

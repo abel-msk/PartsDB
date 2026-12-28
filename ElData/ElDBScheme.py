@@ -487,6 +487,12 @@ def _createReservationTables(conn):
     conn.execute('CREATE INDEX IF NOT EXISTS idx_reservations_part ON PROJECT_RESERVATIONS(part_id)')
 
 
+def _ensureProjectClosedColumn(conn):
+    """Add the lifecycle flag if absent. @param conn [SQLiteConnector] Caller owns the transaction."""
+    if 'closed' not in {row[1] for row in conn.table_info('PROJECTS')}:
+        conn.execute('ALTER TABLE PROJECTS ADD COLUMN closed INTEGER NOT NULL DEFAULT 0 CHECK(closed IN (0,1))')
+
+
 EL_BY_PROJECT_TABLE_SQL = "CREATE TABLE IF NOT EXISTS " + EL_BY_PROJECT_TABLE + " (" \
                 "id INTEGER PRIMARY KEY AUTOINCREMENT," \
                 "project_id INTEGER, " \
@@ -530,7 +536,7 @@ ORDERS_TABLE_SQL = """CREATE TABLE IF NOT EXISTS orders (
 # Current DB structure version, stored in ENVIRONMENT under ENV_DB_VERSION.
 # On every scheme change: bump DB_VERSION and add a step for the new number to MIGRATIONS
 # (see the end of this class section). Steps run one by one from the DB's version up to DB_VERSION.
-DB_VERSION = 26
+DB_VERSION = 27
 BASE_DB_VERSION = 1  # Version of a DB that has no ENV_DB_VERSION row (made before versioning)
 
 ENV_DB_VERSION = "db_version"
@@ -548,7 +554,7 @@ COMPONENT_FIELDS = ('external_id', 'reference', 'kind', 'value_raw', 'nominal_va
                     'nominal_unit', 'model', 'symbol_id', 'footprint', 'description',
                     'quantity', 'on_board', 'dnp', 'properties_json')
 REQUIREMENTS = ('kind', 'value_raw', 'nominal_value', 'nominal_unit', 'model',
-                'symbol_id', 'footprint', 'description', 'quantity', 'on_board', 'dnp')
+                'footprint', 'description')
 PLUGIN_COLUMNS = ('id', 'plugin_type', 'name', 'version', 'api_version', 'system_id',
                   'system_name', 'description', 'author', 'enabled', 'manifest_json')
 
@@ -601,6 +607,7 @@ class DBScheme:
             self.db.exec(PROJECTS_TABLE_SQL)
             _createProjectImportTables(self.db)
             _createReservationTables(self.db)
+            _ensureProjectClosedColumn(self.db)
             self.db.exec(EL_BY_PROJECT_TABLE_SQL)
             self.db.exec(ENVIRONMENT_TABLE_SQL)
             self.db.commit()
@@ -1111,6 +1118,36 @@ class DBScheme:
         row = self.db.execute('SELECT reserved FROM PROJECTS WHERE id=?', (project_id,)).fetchone()
         return bool(row and row[0])
 
+    def projectClosed(self, project_id):
+        """Read whether a project is closed. @param project_id [int] Existing project ID."""
+        row = self.db.execute('SELECT closed FROM PROJECTS WHERE id=?', (project_id,)).fetchone()
+        return bool(row and row[0])
+
+    def setProjectClosed(self, project_id, closed):
+        """Close or reopen a project and release its demand in one transaction.
+
+        @param project_id [int] Existing project; closed [bool] Requested lifecycle state.
+        @return [None] Reopening leaves the project unreserved.
+        """
+        logger.debug('Changing project closure: project=%s closed=%s', project_id, closed)
+        try:
+            with self.db.transaction(require_idle=True, immediate=True, foreign_keys=True):
+                row = self.db.execute('SELECT closed FROM PROJECTS WHERE id=?', (project_id,)).fetchone()
+                if row is None:
+                    raise ValueError('Project no longer exists')
+                if bool(row[0]) != closed:
+                    if closed:
+                        parts = {row[0] for row in self.db.execute(
+                            'SELECT part_id FROM PROJECT_RESERVATIONS WHERE project_id=? AND part_id IS NOT NULL',
+                            (project_id,))}
+                        self._storeProjectReservation(project_id, False)
+                        self._refreshPurchaseShortages(parts)
+                    self.db.execute('UPDATE PROJECTS SET closed=? WHERE id=?', (int(closed), project_id))
+        except Exception:
+            logger.exception('Project closure change failed: project=%s closed=%s', project_id, closed)
+            raise
+        logger.debug('Project closure change committed: project=%s closed=%s', project_id, closed)
+
     def projectOrderQuantity(self, project_id, component_id):
         """Read the selected matched position's shortage from current project stock calculations.
 
@@ -1128,6 +1165,7 @@ class DBScheme:
         rows = self.db.execute("""SELECT c.id,c.quantity,m.part_id,p.quantity,p.present,
             COALESCE(r.quantity,0),COALESCE(t.quantity,0)
             FROM PROJECT_COMPONENTS c
+            JOIN PROJECTS project ON project.id=c.project_id AND project.closed=0
             JOIN PROJECT_COMPONENT_MATCHES m ON m.component_id=c.id
             JOIN PARTS p ON p.id=m.part_id
             LEFT JOIN PROJECT_RESERVATIONS r ON r.component_id=c.id AND r.part_id=m.part_id
@@ -1169,7 +1207,8 @@ class DBScheme:
             LEFT JOIN PARTS a ON a.id=u.part_id
             WHERE u.purchase_quantity>0 AND p.reserved=1 AND c.ignored=0 AND c.dnp=0 AND c.on_board=1
             ORDER BY u.project_id,u.component_id""").fetchall()
-        coverage = self.orderedPurchaseCoverage()
+        from ElConstants import ORDER_STATUS_IN_PROGRESS
+        coverage = self.orderedPurchaseCoverage((ORDER_STATUS_IN_PROGRESS,))
         sources = [dict(zip(fields, row)) for row in rows]
         result = []
         for source in sources:
@@ -1192,41 +1231,87 @@ class DBScheme:
         return tuple(source.get(field) for field in ORDER_PURCHASE_SOURCE_FIELDS) + (
             json.dumps(properties, ensure_ascii=False, sort_keys=True),)
 
-    def orderedPurchaseCoverage(self):
-        """Allocate each non-cancelled order's quantity among its saved sources in insertion order.
+    def orderedPurchaseCoverage(self, statuses=None):
+        """Allocate selected orders' quantities among their saved sources in insertion order.
 
+        @param statuses [tuple[str], None] Included statuses; None includes active and completed orders.
         @return [dict] Source keys mapped to allocated and expected quantities.
         """
-        from ElConstants import ORDER_STATUS_IN_PROGRESS, ORDER_STATUS_COMPLETED
+        return self._orderPurchaseAllocations(statuses)[0]
+
+    def _orderPurchaseAllocations(self, statuses):
+        """Allocate saved order quantities and retain the contributing part snapshots.
+
+        @param statuses [tuple[str], None] Included statuses; None includes active and completed orders.
+        @return [tuple[dict, dict, dict]] Coverage, first contributing snapshot and first directly placed order by source.
+        """
+        from ElConstants import ORDER_STATUS_IN_PROGRESS, ORDER_STATUS_COMPLETED, ORDER_DIRECT_SOURCE_FIELD
+        statuses = statuses or (ORDER_STATUS_IN_PROGRESS, ORDER_STATUS_COMPLETED)
+        placeholders = ','.join('?' for status in statuses)
         coverage = {}
-        for snapshot, remaining in self.db.execute('SELECT part_data,quantity FROM orders WHERE status IN (?,?) '
-                                                     'ORDER BY id',
-                                                     (ORDER_STATUS_IN_PROGRESS, ORDER_STATUS_COMPLETED)).fetchall():
-            for source in json.loads(snapshot).get('_purchase_sources', []):
+        snapshots = {}
+        direct = {}
+        for snapshot, remaining in self.db.execute(
+                f'SELECT part_data,quantity FROM orders WHERE status IN ({placeholders}) ORDER BY id',
+                statuses).fetchall():
+            part = json.loads(snapshot)
+            for source in part.get('_purchase_sources', []):
                 key = self.purchaseSourceKey(source)
                 requested = source.get('quantity', 1)
                 expected = source.get('required_quantity', requested)
                 allocated, required = coverage.get(key, (0, 0))
                 assigned = min(remaining, requested, max(0, max(required, expected) - allocated))
                 coverage[key] = (allocated + assigned, max(required, expected))
+                if assigned > 0:
+                    snapshots.setdefault(key, part)
+                if source.get(ORDER_DIRECT_SOURCE_FIELD):
+                    direct.setdefault(key, part)
                 remaining -= assigned
         logger.debug('Read ordered purchase coverage: sources=%s', len(coverage))
-        return coverage
+        return coverage, snapshots, direct
 
-    def orderedProjectComponents(self, project_id):
-        """Resolve current project positions covered by durable non-cancelled order snapshots.
+    def activeProjectOrderParts(self, project_id, required_quantities):
+        """Resolve the order snapshot displayed for each Ordered project position.
+
+        @param project_id [int] Existing imported project.
+        @param required_quantities [dict[int, int]] Current shortage for confirmed positions.
+        @return [dict[int, dict]] Direct orders and fully covered links with their saved part fields.
+        """
+        from ElConstants import ORDER_STATUS_IN_PROGRESS
+        coverage, snapshots, direct = self._orderPurchaseAllocations((ORDER_STATUS_IN_PROGRESS,))
+        parts = {}
+        for component in self.loadProjectComponents(project_id).values():
+            if component['ignored'] or component['dnp'] or not component['on_board']:
+                continue
+            component_id = component['id']
+            key = self.purchaseSourceKey(dict(component, project_id=project_id, component_id=component_id))
+            if key in direct:
+                parts[component_id] = direct[key]
+                continue
+            allocated, expected = coverage.get(key, (0, 0))
+            required = required_quantities.get(component_id, component['quantity'])
+            if required > 0 and allocated > 0 and allocated >= min(expected, required):
+                parts[component_id] = snapshots[key]
+        logger.debug('Resolved active project order properties: project=%s count=%s', project_id, len(parts))
+        return parts
+
+    def orderedProjectComponents(self, project_id, statuses=None, required_quantities=None):
+        """Resolve current project positions covered by orders with the requested statuses.
 
         @param project_id [int] Existing imported project identity.
+        @param statuses [tuple[str], None] Order statuses included in coverage.
+        @param required_quantities [dict[int, int], None] Current shortage per confirmed position.
         @return [set[int]] Component IDs whose current requirements match a saved order source.
         """
-        coverage = self.orderedPurchaseCoverage()
+        coverage = self.orderedPurchaseCoverage(statuses)
         result = set()
         for component in self.loadProjectComponents(project_id).values():
             source = dict(component, project_id=project_id, component_id=component['id'])
             allocated, expected = coverage.get(self.purchaseSourceKey(source), (0, 0))
-            if allocated > 0 and allocated >= min(expected, component['quantity']):
+            required = (required_quantities or {}).get(component['id'], component['quantity'])
+            if required > 0 and allocated >= min(expected, required) and allocated > 0:
                 result.add(component['id'])
-        logger.debug('Resolved ordered project components: project=%s count=%s', project_id, len(result))
+        logger.debug('Resolved project order coverage: project=%s statuses=%s count=%s', project_id, statuses, len(result))
         return result
 
 
@@ -1278,6 +1363,8 @@ class DBScheme:
                 if row is None:
                     raise ValueError('Project component no longer exists')
                 project_id, ignored, dnp, on_board = row
+                if reserved and self.projectClosed(project_id):
+                    raise ValueError('Closed projects cannot be reserved')
                 if reserved and (ignored or dnp or not on_board or
                                  component_id not in self.loadProjectMatches(project_id)):
                     raise ValueError('Only matched active components can be reserved')
@@ -1314,9 +1401,11 @@ class DBScheme:
         logger.debug('Changing project reservation: project=%s reserved=%s', project_id, reserved)
         try:
             with self.db.transaction(require_idle=True, foreign_keys=True, immediate=True):
-                row = self.db.execute('SELECT reserved FROM PROJECTS WHERE id=?', (project_id,)).fetchone()
+                row = self.db.execute('SELECT closed FROM PROJECTS WHERE id=?', (project_id,)).fetchone()
                 if row is None:
                     raise ValueError('Project no longer exists')
+                if reserved and row[0]:
+                    raise ValueError('Closed projects cannot be reserved')
                 self._storeProjectReservation(project_id, reserved)
         except Exception:
             logger.exception('Project reservation failed: project=%s', project_id)
@@ -1370,6 +1459,27 @@ class DBScheme:
                     logger.debug('Recorded unmatched purchase demand without stock reservation: component=%s quantity=%s',
                                  component['id'], quantity)
         self.db.execute('UPDATE PROJECTS SET reserved=? WHERE id=?', (int(reserved), project_id))
+
+    def _refreshPurchaseShortages(self, part_ids):
+        """Allocate current stock across reservations for the changed catalog cards.
+
+        @param part_ids [set[int]] Catalog identities affected by a receipt or released demand.
+        @return [None] Update purchase quantities in the caller's transaction.
+        """
+        logger.debug('Refreshing reserved purchase shortages: parts=%s', sorted(part_ids))
+        sql = """WITH demand AS (
+            SELECT component_id,r.quantity,p.quantity AS stock,p.present,
+                COALESCE(SUM(r.quantity) OVER (ORDER BY r.component_id ROWS BETWEEN
+                    UNBOUNDED PRECEDING AND 1 PRECEDING),0) AS previous
+            FROM PROJECT_RESERVATIONS r JOIN PARTS p ON p.id=r.part_id WHERE r.part_id=?
+        )
+        UPDATE PROJECT_RESERVATIONS AS r SET purchase_quantity=(
+            SELECT CASE WHEN TRIM(COALESCE(stock,''))='' AND present IN (1,'True') THEN 0
+                        ELSE MAX(0,quantity-MAX(0,CAST(COALESCE(stock,0) AS INTEGER)-previous)) END
+            FROM demand WHERE component_id=r.component_id)
+        WHERE r.component_id IN (SELECT component_id FROM demand)"""
+        for part_id in part_ids:
+            self.db.execute(sql, (part_id,))
 
     def setProjectComponentDnp(self, component_id, dnp):
         """Change a position's local DNP field without creating a reservation for a newly used position.
@@ -1454,6 +1564,18 @@ class DBScheme:
                 if key not in ('Reference', 'Value', 'Footprint', 'Description', 'Datasheet', 'kicad_symbol_uuids',
                                'source_external_ids', 'source_references')}
 
+    def _sameStockRequirements(self, first: dict, second: dict) -> bool:
+        """Compare requirements that determine whether a confirmed stock card is still applicable.
+
+        @param first [dict]; second [dict] Imported component groups.
+        @return [bool] Requirements and technical properties match.
+        """
+        first_properties = self._requirementProperties(first['properties_json'])
+        second_properties = self._requirementProperties(second['properties_json'])
+        return (all(first[key] == second[key] for key in REQUIREMENTS) and
+                {key: value for key, value in first_properties.items() if value not in (None, '')} ==
+                {key: value for key, value in second_properties.items() if value not in (None, '')})
+
     def saveImportedProject(self, project: dict, rows: list, plugin_id: str,
                             source_uri: str, project_id=None) -> int:
         """Atomically refresh source requirements while retaining local links, Ignore and reservation state.
@@ -1475,8 +1597,12 @@ class DBScheme:
                 from ElConstants import COMPONENT_PREVIOUS_ID
                 previous = self.loadProjectComponents(project_id)
                 original = {row['id']: row for row in previous.values()}
-                rows = groupedComponents(rows, previous=previous,
-                                         matches=self.loadProjectMatches(project_id) if project_id is not None else {})
+                matches = self.loadProjectMatches(project_id) if project_id is not None else {}
+                rows = groupedComponents(rows, previous=previous, matches=matches)
+                # Give unchanged members of a split group the existing identity and its reservation.
+                rows.sort(key=lambda row: not (
+                    (owner := original.get(row.get(COMPONENT_PREVIOUS_ID))) is not None and
+                    self._sameStockRequirements(row, owner)))
                 values = (project['name'], project['descr'], plugin_id, project['external_id'],
                           source_uri, now, project['properties_json'])
                 if project_id is None:
@@ -1497,10 +1623,11 @@ class DBScheme:
                     if old:
                         logger.debug('Refreshing imported group: project=%s component=%s reference=%r quantity=%s->%s ignored=%s',
                                      project_id, old['id'], row['reference'], old['quantity'], row['quantity'], old['ignored'])
-                        if (any(row[key] != old[key] for key in REQUIREMENTS) or
-                                self._requirementProperties(row['properties_json']) !=
-                                self._requirementProperties(old['properties_json'])):
-                            conn.execute('UPDATE PROJECT_COMPONENT_MATCHES SET needs_review=1 WHERE component_id=?', (old['id'],))
+                        match = matches.get(old['id'])
+                        if match and (match['needs_review'] or not self._sameStockRequirements(row, old)):
+                            conn.execute('DELETE FROM PROJECT_COMPONENT_MATCHES WHERE component_id=?', (old['id'],))
+                            logger.debug('Removed stale imported stock link: component=%s part=%s',
+                                         old['id'], match['part_id'])
                         conn.execute('UPDATE PROJECT_COMPONENTS SET ' +
                                      ', '.join(key + '=?' for key in COMPONENT_FIELDS) + ' WHERE id=?',
                                      tuple(row[key] for key in COMPONENT_FIELDS) + (old['id'],))
@@ -1513,12 +1640,11 @@ class DBScheme:
                                      ', '.join('?' for _ in range(len(COMPONENT_FIELDS) + 2)) + ')',
                                      (project_id,) + tuple(row[key] for key in COMPONENT_FIELDS) +
                                      (int(owner['ignored']) if owner else 0,))
-                        if owner:
+                        if owner and self._sameStockRequirements(row, owner):
                             conn.execute('INSERT INTO PROJECT_COMPONENT_MATCHES(component_id,part_id,needs_review,matched_at) '
-                                         'SELECT ?,part_id,1,matched_at FROM PROJECT_COMPONENT_MATCHES WHERE component_id=?',
+                                         'SELECT ?,part_id,0,matched_at FROM PROJECT_COMPONENT_MATCHES '
+                                         'WHERE component_id=? AND needs_review=0',
                                          (cursor.lastrowid, owner['id']))
-                            logger.debug('Inherited local state for split group: component=%s owner=%s ignored=%s',
-                                         cursor.lastrowid, owner['id'], owner['ignored'])
                 for removed in previous.values():
                     logger.debug('Removing imported group and dependent demand: project=%s component=%s reference=%r',
                                  project_id, removed['id'], removed['reference'])
@@ -1546,14 +1672,16 @@ class DBScheme:
             'JOIN PARTS p ON p.id=m.part_id WHERE c.project_id=?', (project_id,)).fetchall()
         return {row[0]: {'part_id': row[1], 'needs_review': row[2], 'part_num': row[3]} for row in rows}
 
-    def setProjectMatch(self, component_id: int, part_id=None):
+    def setProjectMatch(self, component_id: int, part_id=None, *, reset_orders=False):
         """Confirm or remove a stock link and reconcile an active reservation atomically.
 
         @param component_id [int] Existing imported component identity.
         @param part_id [int, None] Catalog identity; None removes the confirmed link.
-        @return [None] Preserve project reservation state and recalculate its shortages.
+        @param reset_orders [bool] Remove order links when clearing the catalog link.
+        @return [int] Number of orders detached; recalculate the project's reservations.
         """
         logger.debug('Saving manual stock match: component=%s part=%s', component_id, part_id)
+        detached = 0
         try:
             with self.transaction(foreign_keys=True):
                 project = self.db.execute('SELECT project_id,ignored FROM PROJECT_COMPONENTS WHERE id=?',
@@ -1564,12 +1692,15 @@ class DBScheme:
                     raise ValueError('Ignored components cannot be matched')
                 reserved = self.projectReserved(project[0])
                 if part_id is None:
-                    self.db.execute('DELETE FROM PROJECT_COMPONENT_MATCHES WHERE component_id=?', (component_id,))
+                    removed = self.db.execute(
+                        'DELETE FROM PROJECT_COMPONENT_MATCHES WHERE component_id=?', (component_id,)).rowcount
+                    if reset_orders:
+                        detached = self._detachProjectOrders(project[0], component_id)
+                        if not removed and not detached:
+                            logger.debug('Project reset skipped: component=%s has no saved links', component_id)
+                            return 0
                 else:
-                    self.db.execute(
-                        'INSERT INTO PROJECT_COMPONENT_MATCHES(component_id,part_id,needs_review) VALUES (?,?,0) '
-                        'ON CONFLICT(component_id) DO UPDATE SET part_id=excluded.part_id,needs_review=0,'
-                        "matched_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')", (component_id, part_id))
+                    self._storeProjectMatch(component_id, part_id)
                 if reserved:
                     self._refreshProjectReservation(project[0])
                 else:
@@ -1577,8 +1708,39 @@ class DBScheme:
         except Exception:
             logger.exception('Manual stock match failed: component=%s part=%s', component_id, part_id)
             raise
-        logger.debug('Manual stock match committed: project=%s component=%s part=%s reserved=%s',
-                     project[0], component_id, part_id, reserved)
+        logger.debug('Manual stock match committed: project=%s component=%s part=%s reserved=%s detached=%s',
+                     project[0], component_id, part_id, reserved, detached)
+        return detached
+
+    def _detachProjectOrders(self, project_id, component_id):
+        """Remove one position from saved order sources in the caller's transaction.
+
+        @param project_id [int] Owning project; component_id [int] Position to detach.
+        @return [int] Orders updated, including historical orders linked to the position.
+        """
+        detached = 0
+        for order_id, snapshot in self.db.execute('SELECT id,part_data FROM orders').fetchall():
+            data = json.loads(snapshot)
+            sources = data.get('_purchase_sources', [])
+            retained = [source for source in sources
+                        if (source.get('project_id'), source.get('component_id')) != (project_id, component_id)]
+            if len(retained) != len(sources):
+                data['_purchase_sources'] = retained
+                self.db.execute('UPDATE orders SET part_data=? WHERE id=?',
+                                (json.dumps(data, ensure_ascii=False), order_id))
+                detached += 1
+        return detached
+
+    def _storeProjectMatch(self, component_id, part_id):
+        """Upsert a confirmed link in the caller's transaction.
+
+        @param component_id [int] Imported position; part_id [int] Catalog identity.
+        @return [None] Clear review state and record the time the link was confirmed.
+        """
+        self.db.execute(
+            'INSERT INTO PROJECT_COMPONENT_MATCHES(component_id,part_id,needs_review) VALUES (?,?,0) '
+            'ON CONFLICT(component_id) DO UPDATE SET part_id=excluded.part_id,needs_review=0,'
+            "matched_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')", (component_id, part_id))
 
     def saveAutomaticMatches(self, project_id, results):
         """Atomically confirm unique candidates for unchanged component rows, preserving existing links.
@@ -1827,6 +1989,74 @@ class DBScheme:
         logger.debug('Remembered delivery lookup: order=%s saved=%s', order['id'], saved)
         return saved
 
+    def _findReceivedPart(self, type_id, values):
+        """Find a stock card by the section's visible keys and visible unit/package metadata.
+
+        @param type_id [int] Destination section; values [dict] Normalized order fields.
+        @return [int, None] Oldest matching card, or None if identity is missing or differs.
+        """
+        headers = Headers(self, type_id)
+        keys = [field for field in ELEMENT_FLD_NAMES[2:]
+                if headers[field]['is_key'] and not headers[field]['hidden']]
+        if not keys or any(values.get(field) in (None, '') for field in keys):
+            return None
+        from ElConstants import MATCHING_KEY_METADATA
+        metadata = [field for field in MATCHING_KEY_METADATA
+                    if field not in keys and not headers[field]['hidden']]
+        fields = keys + metadata
+        normalized_value = 'value' in keys and 'units' in fields and values.get('reduced_val') is not None
+        if normalized_value:
+            fields = [field for field in fields if field not in ('value', 'units')]
+        expressions = {field: f"TRIM(COALESCE({field},''))" if field in metadata else field
+                       for field in fields}
+        conditions = [expression + (' = ?' if field == 'units' else ' COLLATE NOCASE = ?')
+                      for field, expression in expressions.items()]
+        parameters = [str(values.get(field) or '').strip() if field in metadata else values[field]
+                      for field in fields]
+        if normalized_value:
+            conditions.append("""((reduced_val=? AND reduced_val_units=?) OR
+                (reduced_val IS NULL AND value=? AND TRIM(units)=?))""")
+            parameters.extend((values['reduced_val'], values['reduced_val_units'],
+                               values['value'], str(values['units']).strip()))
+        match = self.db.execute('SELECT id FROM PARTS WHERE type_id=? AND ' +
+                                ' AND '.join(conditions) + ' ORDER BY id LIMIT 1',
+                                (type_id, *parameters)).fetchone()
+        return match[0] if match else None
+
+    def _linkReceivedPart(self, part_id, sources):
+        """Confirm receipt links for current requirements and extend existing project reservations.
+
+        @param part_id [int] Credited catalog card; sources [list[dict]] Saved order requirements.
+        @return [None] Refresh purchases for the credited stock and any links it replaces.
+        """
+        affected_parts = {part_id}
+        linked = {}
+        for project_id in dict.fromkeys(source['project_id'] for source in sources):
+            current = {row['id']: row for row in self.loadProjectComponents(project_id).values()}
+            for source in sources:
+                if source['project_id'] != project_id:
+                    continue
+                component_id = source['component_id']
+                component = current.get(component_id)
+                if component is None or self.purchaseSourceKey(source) != self.purchaseSourceKey(
+                        dict(component, project_id=project_id, component_id=component_id)):
+                    logger.debug('Skipping stale receipt requirement: project=%s component=%s', project_id, component_id)
+                    continue
+                linked.setdefault(project_id, set()).add(component_id)
+        for project_id, component_ids in linked.items():
+            reserved = self.projectReserved(project_id)
+            if reserved:
+                previous = dict(self.db.execute('SELECT component_id,part_id FROM PROJECT_RESERVATIONS '
+                                                'WHERE project_id=? AND part_id IS NOT NULL', (project_id,)))
+                affected_parts.update(previous.values())
+            for component_id in component_ids:
+                self._storeProjectMatch(component_id, part_id)
+            if reserved:
+                self._storeProjectReservation(project_id, True, component_ids=previous.keys() | component_ids)
+            logger.debug('Linked receipt: part=%s project=%s components=%s reserved=%s',
+                         part_id, project_id, sorted(component_ids), reserved)
+        self._refreshPurchaseShortages(affected_parts)
+
     def finishOrder(self, expected, delivered, values):
         """Atomically close an active order and optionally credit its part to catalog stock once.
 
@@ -1852,19 +2082,17 @@ class DBScheme:
                     type_id = values.get('type_id')
                     if not self.db.execute('SELECT 1 FROM TYPES WHERE id=?', (type_id,)).fetchone():
                         raise ValueError('Select a catalog section')
-                    stock = self.db.execute('SELECT quantity FROM PARTS WHERE id=?', (row[1],)).fetchone()
-                    updated = dict(values, present=True)
-                    updated['quantity'] = (int(stock[0]) if stock and stock[0] not in (None, '') else 0) + row[3]
+                    part_id = row[1] if row[1] is not None else self._findReceivedPart(type_id, values)
+                    stock = self.db.execute('SELECT quantity FROM PARTS WHERE id=?', (part_id,)).fetchone()
+                    quantity = (int(stock[0]) if stock and stock[0] not in (None, '') else 0) + row[3]
                     if stock is not None:
-                        part_id = row[1]
-                        updated['modified_at'] = datetime.now(timezone.utc).isoformat(timespec='microseconds')
-                        fields = [field for field in updated if field in PART_TBL_COLUMN_TYPES and field not in ('id', 'created_at')]
-                        self.db.execute('UPDATE PARTS SET ' + ','.join(field + '=?' for field in fields) + ' WHERE id=?',
-                                        tuple(updated[field] for field in fields) + (part_id,))
+                        self.db.execute('UPDATE PARTS SET quantity=?,present=1,modified_at=? WHERE id=?',
+                                        (quantity, datetime.now(timezone.utc).isoformat(timespec='microseconds'), part_id))
                     else:
-                        part_id = self.addPart(type_id, updated, commit=False)
+                        part_id = self.addPart(type_id, dict(values, quantity=quantity, present=True), commit=False)
                     self.db.execute('UPDATE orders SET status=?,part_id=? WHERE id=?',
                                     (ORDER_STATUS_COMPLETED, part_id, order_id))
+                    self._linkReceivedPart(part_id, json.loads(row[2]).get('_purchase_sources', []))
                 else:
                     self.db.execute('UPDATE orders SET status=? WHERE id=?', (ORDER_STATUS_CANCEL, order_id))
         except Exception:
@@ -2809,6 +3037,19 @@ def _migrate_to_26(scheme):
     logger.debug('Delivery ID migration complete')
 
 
+def _migrate_to_27(scheme):
+    """Persist project closure. @param scheme [DBScheme] Version 26 database."""
+    logger.debug('Starting project closure migration')
+    try:
+        with scheme.db.transaction(require_idle=True, immediate=True):
+            _ensureProjectClosedColumn(scheme.db)
+            scheme.db.execute("UPDATE ENVIRONMENT SET value='27' WHERE name=?", (ENV_DB_VERSION,))
+    except Exception:
+        logger.exception('Project closure migration failed')
+        raise
+    logger.debug('Project closure migration complete')
+
+
 MIGRATIONS = {
     2: _migrate_to_2,
     3: _migrate_to_3,
@@ -2835,6 +3076,7 @@ MIGRATIONS = {
     24: _migrate_to_24,
     25: _migrate_to_25,
     26: _migrate_to_26,
+    27: _migrate_to_27,
 }
 
 

@@ -113,6 +113,8 @@ class ProjectImports(QObject):
             if not accepted:
                 return None
             saved_id = repository.save(result, plugin.manifest.id, source_uri, project_id)
+            if project_id is not None:
+                self.window.projWindow.rematchProjectComponents(saved_id)
             self.window.projWindow.refresh()
             self.window.projWindow.projList.selectByID(saved_id)
             self.window.statusbar.showMessage(translate('PluginWorkflow', 'Imported {} components').format(len(result.components)), 5000)

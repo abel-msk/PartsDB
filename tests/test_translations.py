@@ -20,7 +20,8 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from types import SimpleNamespace
 from PyQt6.QtWidgets import QDialogButtonBox
-from ElCommonUI import ElTreeEditDlg, PartValuesDialog
+from ElCommonUI import PartValuesDialog
+from ElTypesTree import ElTreeEditDlg
 from ElData import ElDBDataParts
 from ElPluginsDialog import PluginsDialog, PluginLogsDialog
 from ElImportTask import ImportProgressDialog
