@@ -295,7 +295,9 @@ python main.py -c tests/elworks.test.conf -v
 ./build.sh -t
 ```
 
-Тесты работают с тестовой базой в `tests/` и платформой Qt offscreen.
+Тесты используют временные базы и платформу Qt offscreen. Тесты drag-and-drop
+создают небольшую синтетическую базу прямо в коде и не зависят от локального
+файла `tests/imported.sqlite`.
 
 После успешного прогона `./build.sh -t` удаляет временную `test_db.sqlite`
 в корне проекта вместе с SQLite sidecar-файлами и бэкапы тестовых БД

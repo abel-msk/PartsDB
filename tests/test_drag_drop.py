@@ -6,7 +6,7 @@
 4. Drag enter / move / leave feedback of the main window (status line, tree highlight).
 5. Starting a drag from the parts table.
 
-Each test works on a copy of tests/imported.sqlite in a temporary folder (icons go there too).
+Each test creates a small synthetic database in a temporary folder (icons go there too).
 Run from the project root:
     python -m unittest tests.test_drag_drop -v
 """
@@ -43,7 +43,6 @@ from ElData.ElDBScheme import DBFactory
 from ElMainWindow import MainWindow
 from ElPartsTable import ICON_COLUMN
 
-SOURCE_DB = os.path.join(TESTS_DIR, "imported.sqlite")
 NO_BUTTONS = Qt.MouseButton.NoButton
 NO_MODIFIERS = Qt.KeyboardModifier.NoModifier
 ACTIONS = Qt.DropAction.CopyAction | Qt.DropAction.MoveAction | Qt.DropAction.LinkAction
@@ -89,17 +88,21 @@ def makeImage(path: str, w: int = 900, h: int = 300, color: str = "blue") -> str
 
 
 class DBTestCase(unittest.TestCase):
-    """A fresh copy of the test DB and a main window on it for every test."""
+    """An isolated synthetic parts catalog and main window for each drag-and-drop test."""
 
     def setUp(self):
+        """Create a temporary database with two sections and enough parts for UI interactions."""
         self.tmp = tempfile.mkdtemp(prefix="partsdb-dnd-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.dbFile = os.path.join(self.tmp, "t.sqlite")
-        shutil.copy(SOURCE_DB, self.dbFile)
         self.src = os.path.join(self.tmp, "src")
         os.makedirs(self.src)
         self.factory = DBFactory(self.dbFile)
         self.addCleanup(self.factory.disconnect)
+        for section_name in ("Synthetic source", "Synthetic destination"):
+            section = self.factory.appendType(section_name, None)
+            for index in range(4):
+                self.factory.createPart(section, {"part_num": "{}-{:03d}".format(section_name, index + 1)})
         self.window = MainWindow(self.factory, ElConfig())
         self.window.view.setCurrentWidget(self.window.catalog_tab)
         self.window.resize(1400, 900)

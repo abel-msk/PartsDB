@@ -301,7 +301,9 @@ including through postprocessing scripts; class and method documentation rules a
 ./build.sh -t
 ```
 
-The tests use the test database in `tests/` and the offscreen Qt platform.
+The tests use temporary databases and the offscreen Qt platform. Drag-and-drop
+tests generate their small synthetic catalog in code; they do not depend on a
+local `tests/imported.sqlite` file.
 
 `./build.sh -t` removes the root scratch database `test_db.sqlite` (including
 SQLite sidecars) and test database backups directly in `tests/` after all tests
